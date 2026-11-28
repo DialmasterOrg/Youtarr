@@ -33,6 +33,7 @@ export interface ApiKey {
 export type ApiKeyRole = 'legacy_download' | 'status_read' | 'view' | 'request' | 'delete' | 'admin';
 export const DOWNLOAD_ROLE = 'legacy_download';
 export const STATUS_READ_ROLE = 'status_read';
+export const DASHBOARDS_DOCS_URL = 'https://dialmasterorg.github.io/Youtarr/docs/api-integration/#dashboards';
 
 // Download and read-only status keys reach one fixed endpoint each and carry no
 // external policy; every other role is an external access key.

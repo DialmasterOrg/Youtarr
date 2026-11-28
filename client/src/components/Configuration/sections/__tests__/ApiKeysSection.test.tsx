@@ -195,6 +195,21 @@ describe('ApiKeysSection', () => {
     expect(await screen.findByText(/give it a name like "Laptop browser", and click/i)).toBeInTheDocument();
   });
 
+  test('explains how to show Youtarr on a dashboard', async () => {
+    renderWithProviders(<ApiKeysSection {...props()} />);
+
+    expect(await screen.findByText('Show Youtarr on a dashboard')).toBeInTheDocument();
+  });
+
+  test('links the dashboard steps to the setup guide', async () => {
+    renderWithProviders(<ApiKeysSection {...props()} />);
+
+    expect(await screen.findByRole('link', { name: 'Dashboard setup guide' })).toHaveAttribute(
+      'href',
+      'https://dialmasterorg.github.io/Youtarr/docs/api-integration/#dashboards'
+    );
+  });
+
   test('warns that the Send to Youtarr button is only shown once', async () => {
     renderWithProviders(<ApiKeysSection {...props()} />);
 
