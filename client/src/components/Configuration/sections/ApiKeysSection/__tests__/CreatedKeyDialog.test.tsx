@@ -61,6 +61,54 @@ describe('CreatedKeyDialog', () => {
     expect(onCopy).toHaveBeenCalledWith(generateBookmarklet(createdKey.key), 'Bookmarklet');
   });
 
+  test('copies the Youtarr address a dashboard asks for', async () => {
+    const { onCopy } = renderDialog({ role: 'status_read' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Copy Youtarr address' }));
+
+    expect(onCopy).toHaveBeenCalledWith(window.location.origin, 'Youtarr address');
+  });
+
+  test('names the supported dashboards for a status key', () => {
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.getByText(/Homarr, LobsterBoard/)).toBeInTheDocument();
+  });
+
+  test('links a status key to the dashboard setup guide', () => {
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.getByRole('link', { name: 'Dashboard setup guide' })).toHaveAttribute(
+      'href',
+      'https://dialmasterorg.github.io/Youtarr/docs/api-integration/#dashboards'
+    );
+  });
+
+  test('labels the Youtarr address for a status key', () => {
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.getByText('Your Youtarr address')).toBeInTheDocument();
+  });
+
+  test('warns that a localhost address will not work from another machine', () => {
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.getByText(/only works for a dashboard running on this machine/)).toBeInTheDocument();
+  });
+
+  test('drops the localhost warning when Youtarr is opened by a network address', () => {
+    setMockLocation('http://192.168.1.20:3087/');
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.queryByText(/only works for a dashboard running on this machine/)).not.toBeInTheDocument();
+  });
+
+  test('keeps the status endpoint for tools without a Youtarr integration', () => {
+    renderDialog({ role: 'status_read' });
+
+    expect(screen.getByText(/\/api\/status\/summary/)).toBeInTheDocument();
+  });
+
   test('titles a regenerated key', () => {
     renderDialog({ action: 'regenerated', role: 'view' });
 

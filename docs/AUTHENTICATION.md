@@ -151,7 +151,7 @@ The schema and migration history are authoritative for field details. API-key va
 1. Navigate to **Settings -> API Keys & Bookmarklet** in the web UI
 2. Click **Create Key**
 3. Enter a descriptive name (e.g., "iPhone Shortcut", "Bookmarklet")
-4. For a dashboard or monitoring tool, tick **Read-only status key**. That key reads `GET /api/status/summary` and nothing else, so it cannot start downloads
+4. For a dashboard or monitoring tool, tick **Read-only status key**. That key reads `GET /api/status/summary` and nothing else, so it cannot start downloads. See [Dashboards](API_INTEGRATION.md#dashboards) for Homarr and LobsterBoard
 5. **Important**: Copy and save the key immediately - it will not be shown again!
 
 ### Using API Keys

@@ -737,7 +737,7 @@ The Videos and Channel pages have a **Max Rating** filter that hides videos rate
 Unrated videos are always shown, since most YouTube videos carry no rating. On a Channel page, a video that hasn't been downloaded is judged by the channel's default rating (the rating shown on its badge), so setting a channel default also controls how the filter treats that channel's undownloaded videos.
 
 ## External Access with API Keys
-Send videos to Youtarr from anywhere using API keys. This enables one-click downloads from browser bookmarklets, mobile shortcuts, and automation tools.
+Send videos to Youtarr from anywhere using API keys. This enables one-click downloads from browser bookmarklets, mobile shortcuts, and automation tools. A separate read-only key lets a dashboard such as Homarr or LobsterBoard show your library and download status; see [Dashboards](API_INTEGRATION.md#dashboards).
 
 > **Note**: API keys currently support **single video downloads only**. Playlists and channels require the web UI.
 
@@ -749,6 +749,7 @@ Send videos to Youtarr from anywhere using API keys. This enables one-click down
 2. **Create a new key**
    - Click "Create Key"
    - Enter a descriptive name (e.g., "iPhone Shortcut", "Work Laptop")
+   - For a dashboard, tick **Read-only status key**. That key reads your library and download status and cannot start downloads
    - Click "Create"
 
 3. **Save the key immediately**
@@ -823,7 +824,7 @@ For detailed setup instructions and code examples, see the [API Integration Guid
 Now that you know how to use Youtarr's features, check out these guides for advanced topics:
 
 - [Configuration Reference](CONFIG.md) - Detailed explanation of all settings
-- [API Integration Guide](API_INTEGRATION.md) - Bookmarklets, mobile shortcuts, and automation
+- [API Integration Guide](API_INTEGRATION.md) - Bookmarklets, mobile shortcuts, dashboards, and automation
 - [Media Server Setup](MEDIA_SERVERS.md) - Configure Plex, Kodi, Jellyfin, or Emby
 - [Media Server Playlists](MEDIA_SERVER_PLAYLISTS.md) - Sync subscribed playlists to Plex, Jellyfin, and Emby
 - [Troubleshooting Guide](TROUBLESHOOTING.md) - Solutions to common issues
