@@ -207,8 +207,8 @@ fix/zzz ──────┘
 
 1. **Feature development**: Branch from `dev`, create PR back to `dev`
 2. **RC builds**: Merging to `dev` automatically builds release candidate images
-3. **Releases**: PR from `dev` → `main` triggers a full release
-4. **Hotfixes**: Can merge directly to `main` (then merge back to `dev`)
+3. **Releases**: PR from `dev` → `main` triggers a full release, which ends by merging `main` back into `dev` automatically
+4. **Hotfixes**: Can merge directly to `main` (the release merges them back to `dev`)
 
 ## Pull Request Process
 
