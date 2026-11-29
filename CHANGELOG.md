@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.97.1](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.1) - 2026-11-29
+
+### Continuous Integration
+
+* automate merge-back and reorder release ([a2a707c](https://github.com/DialmasterOrg/Youtarr/commit/a2a707cc6daa81694024ac4a8a3200e0ea50b0d3))
+* bump anthropics/claude-code-action ([ac7b69c](https://github.com/DialmasterOrg/Youtarr/commit/ac7b69c9066913ded4d1d4620e74f8f649f2bd8c))
+
+
+### Documentation
+
+* update CHANGELOG for v1.97.0 [skip ci] ([f8e69af](https://github.com/DialmasterOrg/Youtarr/commit/f8e69af59d9b8b3aff2d690506e850f304684316))
+
+**Full Changelog**: https://github.com/DialmasterOrg/Youtarr/compare/v1.97.0...v1.97.1
+
 ## [v1.97.0](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.0) - 2026-11-29
 
 ### Features
