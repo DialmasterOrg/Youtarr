@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run (test mode - no tags, no Docker push)'
+        description: 'Dry run (test mode - no commits, no tags, no Docker push)'
         required: false
         default: false
         type: boolean
@@ -22,17 +22,28 @@ jobs:
     runs-on: ubuntu-latest
     # Skip if commit message contains [skip ci]
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    # Every write (commit, tag, release) goes through ACTION_RUNNER_TOKEN.
     permissions:
-      contents: write
-      packages: write
+      contents: read
+      actions: read
+    outputs:
+      # The image push is the point of no return: once it is public the release
+      # stands, and the merge-back runs even if a later step fails.
+      released: ${{ steps.push_images.outcome == 'success' }}
+      new_tag: ${{ steps.calculate_version.outputs.new_tag }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          # A dry run builds the branch it was dispatched from, so a workflow
+          # change can be tried before it reaches main. That branch's build must
+          # not find a write credential: a dry run gets the read-only token and
+          # nothing is left in the git config.
+          ref: ${{ inputs.dry_run && github.ref_name || 'main' }}
           fetch-depth: 0
-          token: ${{ secrets.ACTION_RUNNER_TOKEN }}
+          token: ${{ inputs.dry_run && github.token || secrets.ACTION_RUNNER_TOKEN }}
+          persist-credentials: ${{ !inputs.dry_run }}
 
       - name: Configure Git user
         run: |
@@ -43,17 +54,21 @@ jobs:
         id: calculate_version
         uses: mathieudutour/github-tag-action@af99e60ce8132224b8e6ebab5023449fe256ed46 # v7.0.0
         with:
-          github_token: ${{ secrets.ACTION_RUNNER_TOKEN }}
+          # This step only reads tags and commits; the tag is created further down.
+          github_token: ${{ github.token }}
           tag_prefix: v
           default_bump: patch
-          release_branches: main
+          # Off main the action appends the commit SHA to the version. A dry run
+          # never tags, so let it compute a normal version on any branch.
+          release_branches: ${{ inputs.dry_run && '.*' || 'main' }}
           fetch_all_tags: true
           dry_run: true  # Always dry run first to get the version
 
+      # The action sets no outputs when there are no commits since the last tag.
       - name: No changes since last release
-        if: ${{ steps.calculate_version.outputs.release_type == 'none' && !inputs.dry_run }}
+        if: ${{ steps.calculate_version.outputs.new_tag == '' }}
         run: |
-          echo "No conventional commit changes since last tag (${{ steps.calculate_version.outputs.previous_tag }}). Skipping release."
+          echo "No commits since the last release tag. Skipping release."
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -61,7 +76,7 @@ jobs:
           node-version: '22'
 
       - name: Prepare release notes
-        if: ${{ steps.calculate_version.outputs.new_tag != '' && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
         id: release_notes
         env:
           NEW_TAG: ${{ steps.calculate_version.outputs.new_tag }}
@@ -89,25 +104,24 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to Docker Hub
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Update version in package.json files
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+      # Working tree only: nothing is committed until the build is verified.
+      - name: Set version in package.json files
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
+        env:
+          NEW_TAG: ${{ steps.calculate_version.outputs.new_tag }}
         run: |
-          npm version ${{ steps.calculate_version.outputs.new_tag }} --no-git-tag-version
+          npm version "${NEW_TAG}" --no-git-tag-version
           cd client
-          npm version ${{ steps.calculate_version.outputs.new_tag }} --no-git-tag-version
-          cd ..
-          git add package.json package-lock.json client/package.json client/package-lock.json
-          git commit -m "Bump version to ${{ steps.calculate_version.outputs.new_tag }} [skip ci]"
-          git push
+          npm version "${NEW_TAG}" --no-git-tag-version
 
       - name: Build client (verification)
-        if: ${{ steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
         run: |
           cd client
           npm run build
@@ -115,7 +129,7 @@ jobs:
           echo "✅ Client build successful"
 
       - name: Verify MSW worker excluded from production bundle
-        if: ${{ steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
         run: |
           if [ -e client/build/mockServiceWorker.js ]; then
             echo "❌ client/build/mockServiceWorker.js should not exist in production output"
@@ -124,7 +138,7 @@ jobs:
           echo "✅ MSW worker correctly excluded from production bundle"
 
       - name: Build Docker image (verification)
-        if: ${{ steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -133,13 +147,55 @@ jobs:
           tags: ${{ vars.DOCKERHUB_USERNAME }}/youtarr:test-${{ github.run_id }}
           no-cache: true
 
-      - name: Record bump commit SHA
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+      - name: Update CHANGELOG.md
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
+        env:
+          CHANGELOG_ENTRY: ${{ steps.release_notes.outputs.entry }}
+        # Keep commit-message text in environment variables, not shell source.
+        run: node scripts/release-notes.js update
+
+      # CI already measured coverage on the pull request that was merged to
+      # start this release (the second parent of the merge commit), on the
+      # tree main became. Best effort: without it the badges keep their values.
+      - name: Download coverage from the merged pull request's CI run
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "BUMP_COMMIT=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          pr_head=$(git rev-parse --verify --quiet "${GITHUB_SHA}^2") || {
+            echo "${GITHUB_SHA} is not a merge commit; coverage badges stay unchanged."
+            exit 0
+          }
+          run_id=$(gh run list --workflow ci.yml --commit "${pr_head}" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "${run_id}" ]; then
+            echo "No successful CI run for ${pr_head}; coverage badges stay unchanged."
+            exit 0
+          fi
+          gh run download "${run_id}" --name backend-coverage --dir "${RUNNER_TEMP}/coverage/backend"
+          gh run download "${run_id}" --name frontend-coverage --dir "${RUNNER_TEMP}/coverage/frontend"
+
+      - name: Update coverage badges
+        if: ${{ steps.calculate_version.outputs.new_tag != '' }}
+        continue-on-error: true
+        run: |
+          node scripts/coverage-badges.js \
+            "${RUNNER_TEMP}/coverage/backend/coverage-summary.json" \
+            "${RUNNER_TEMP}/coverage/frontend/coverage-summary.json"
+
+      - name: Commit and push release commit
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
+        env:
+          NEW_TAG: ${{ steps.calculate_version.outputs.new_tag }}
+        run: |
+          git add package.json package-lock.json client/package.json client/package-lock.json CHANGELOG.md README.md
+          git commit -m "chore(release): ${NEW_TAG} [skip ci]"
+          echo "RELEASE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          git push
 
       - name: Create and push tag
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
         id: tag_version
         uses: mathieudutour/github-tag-action@af99e60ce8132224b8e6ebab5023449fe256ed46 # v7.0.0
         with:
@@ -149,12 +205,26 @@ jobs:
           release_branches: main
           # custom_tag is a version: the action adds tag_prefix itself.
           custom_tag: ${{ steps.calculate_version.outputs.new_version }}
-          commit_sha: ${{ env.BUMP_COMMIT }}
+          commit_sha: ${{ env.RELEASE_COMMIT }}
           fetch_all_tags: true
 
+      # No no-cache here on purpose: this reuses the layers the verification
+      # build just made (itself uncached), so the pushed image is the verified one.
+      - name: Build and push Docker images
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
+        id: push_images
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ vars.DOCKERHUB_USERNAME }}/youtarr:${{ steps.calculate_version.outputs.new_tag }}
+            ${{ vars.DOCKERHUB_USERNAME }}/youtarr:latest
 
+      # After the image push, so nobody is told about a release they cannot pull yet.
       - name: Create GitHub Release
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
         with:
           tag: ${{ steps.calculate_version.outputs.new_tag }}
@@ -180,40 +250,8 @@ jobs:
           token: ${{ secrets.ACTION_RUNNER_TOKEN }}
           allowUpdates: true
 
-      - name: Update CHANGELOG.md
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
-        env:
-          NEW_TAG: ${{ steps.calculate_version.outputs.new_tag }}
-          CHANGELOG_ENTRY: ${{ steps.release_notes.outputs.entry }}
-        run: |
-          # Keep commit-message text in environment variables, not shell source.
-          node scripts/release-notes.js update
-
-          # Commit the CHANGELOG update
-          git add CHANGELOG.md
-          git commit -m "docs: update CHANGELOG for ${NEW_TAG} [skip ci]"
-          git push
-
-      - name: Record CHANGELOG commit SHA
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
-        run: |
-          echo "CHANGELOG_COMMIT=$(git rev-parse HEAD)" >> $GITHUB_ENV
-
-      # No no-cache here on purpose: this reuses the layers the verification
-      # build just made (itself uncached), so the pushed image is the verified one.
-      - name: Build and push Docker images
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: |
-            ${{ vars.DOCKERHUB_USERNAME }}/youtarr:${{ steps.calculate_version.outputs.new_tag }}
-            ${{ vars.DOCKERHUB_USERNAME }}/youtarr:latest
-
       - name: Announce release on Discord
-        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ !inputs.dry_run && steps.calculate_version.outputs.new_tag != '' }}
         continue-on-error: true
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_ANNOUNCEMENT_WEBHOOK_URL }}
@@ -255,36 +293,24 @@ jobs:
 
           echo "✅ Discord announcement sent"
 
-      - name: Revert release commits on failure
-        if: ${{ failure() && !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+      # Roll back only while the image is unpublished. A pushed image cannot be
+      # recalled, so after that point the release commit and tag are kept.
+      - name: Revert release commit on failure
+        if: ${{ failure() && !inputs.dry_run && steps.push_images.outcome != 'success' }}
         run: |
           set -e
-          git config --global user.email "dial.chris+youtarr_service@gmail.com"
-          git config --global user.name "Youtarr Service Account[bot]"
           git fetch origin main
           git checkout main
           git reset --hard origin/main
-          REVERTED=0
-          if [ -n "${CHANGELOG_COMMIT}" ]; then
-            if git merge-base --is-ancestor "${CHANGELOG_COMMIT}" HEAD; then
-              git revert --no-edit "${CHANGELOG_COMMIT}" || true
-              REVERTED=1
-            fi
-          fi
-          if [ -n "${BUMP_COMMIT}" ]; then
-            if git merge-base --is-ancestor "${BUMP_COMMIT}" HEAD; then
-              git revert --no-edit "${BUMP_COMMIT}" || true
-              REVERTED=1
-            fi
-          fi
-          if [ "$REVERTED" = "1" ]; then
+          if [ -n "${RELEASE_COMMIT}" ] && git merge-base --is-ancestor "${RELEASE_COMMIT}" HEAD; then
+            git revert --no-edit "${RELEASE_COMMIT}"
             git push
           else
-            echo "No release commits to revert"
+            echo "No release commit to revert"
           fi
 
       - name: Cleanup tag and release on failure
-        if: ${{ failure() && !inputs.dry_run && steps.calculate_version.outputs.release_type != 'none' }}
+        if: ${{ failure() && !inputs.dry_run && steps.push_images.outcome != 'success' && steps.calculate_version.outputs.new_tag != '' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ secrets.ACTION_RUNNER_TOKEN }}
@@ -313,6 +339,13 @@ jobs:
               }
             }
 
+      - name: Report a failure after the image was published
+        if: ${{ failure() && steps.push_images.outcome == 'success' }}
+        env:
+          NEW_TAG: ${{ steps.calculate_version.outputs.new_tag }}
+        run: |
+          echo "::error::The ${NEW_TAG} image is on Docker Hub, but a later step failed. The release commit and tag were kept: create the GitHub Release for ${NEW_TAG} by hand."
+
       - name: Display dry run results
         if: ${{ inputs.dry_run }}
         env:
@@ -325,6 +358,10 @@ jobs:
         run: |
           echo "🔍 DRY RUN RESULTS:"
           echo "==================="
+          if [ -z "${NEW_TAG}" ]; then
+            echo "No commits since the last release tag; no build attempted in dry run."
+            exit 0
+          fi
           echo "Would have created tag: ${NEW_TAG}"
           echo "Previous tag: ${PREVIOUS_TAG}"
           echo "Commit-analysis baseline: ${COMMIT_BASELINE}"
@@ -336,13 +373,60 @@ jobs:
           echo "----------------------"
           echo "${CHANGELOG_ENTRY}"
           echo ""
+          echo "Files the release commit would change:"
+          git status --short -- package.json package-lock.json client/package.json client/package-lock.json CHANGELOG.md README.md
+          echo ""
           echo "Docker images that would be pushed:"
           echo "  - ${DOCKERHUB_USERNAME}/youtarr:${NEW_TAG}"
           echo "  - ${DOCKERHUB_USERNAME}/youtarr:latest"
           echo ""
-          if [ "${RELEASE_TYPE}" = "none" ]; then
-            echo "No changes detected since the last release; no build attempted in dry run."
-          else
-            echo "✅ Build verification steps succeeded (client and Docker)"
-          fi
+          echo "✅ Build verification steps succeeded (client and Docker)"
           echo "No actual changes were made (dry run mode)"
+
+  merge-back:
+    name: Merge main back into dev
+    needs: release
+    # always(): a failure after the image push must not strand the release commit on main.
+    if: ${{ always() && needs.release.outputs.released == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      GH_TOKEN: ${{ secrets.ACTION_RUNNER_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      NEW_TAG: ${{ needs.release.outputs.new_tag }}
+
+    steps:
+      # The merge is an ordinary push to dev: the RC workflow publishes
+      # dev-latest for it, reusing the release image when nothing else landed.
+      - name: Open and merge the merge-back pull request
+        run: |
+          set -euo pipefail
+          owner="${GH_REPO%%/*}"
+
+          ahead=$(gh api "repos/${GH_REPO}/compare/dev...main" --jq '.ahead_by')
+          if [ "${ahead}" -eq 0 ]; then
+            echo "main has nothing dev lacks; no merge-back needed."
+            exit 0
+          fi
+
+          pr=$(gh api "repos/${GH_REPO}/pulls?state=open&base=dev&head=${owner}:main" --jq '.[0].number // empty')
+          if [ -z "${pr}" ]; then
+            pr=$(gh api -X POST "repos/${GH_REPO}/pulls" \
+              -f base=dev -f head=main -f title="Post-release merge back to dev (${NEW_TAG})" \
+              -f body="Automated merge-back after the ${NEW_TAG} release: brings the release commit (version bump, CHANGELOG, coverage badges) from \`main\` into \`dev\`." \
+              --jq '.number')
+          fi
+          pr_url="https://github.com/${GH_REPO}/pull/${pr}"
+
+          # GitHub computes mergeability after the pull request is created, so
+          # the first attempts can be refused.
+          for attempt in 1 2 3 4 5 6; do
+            if gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/merge" -f merge_method=merge --silent; then
+              echo "Merged ${pr_url}"
+              exit 0
+            fi
+            echo "Merge attempt ${attempt} was refused; retrying."
+            sleep 10
+          done
+          echo "::error::Could not merge ${pr_url}. The release itself is complete; resolve and merge that pull request by hand."
+          exit 1

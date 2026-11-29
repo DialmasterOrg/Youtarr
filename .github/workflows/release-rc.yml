@@ -16,7 +16,6 @@ jobs:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout code
@@ -43,24 +42,49 @@ jobs:
         with:
           node-version: '22'
 
+      # The post-release merge-back lands the release's own source on dev. Its
+      # image already exists, so publish that under the RC tags instead of
+      # rebuilding. Anything short of a proven match builds as usual.
+      - name: Check whether this commit is an existing release
+        id: reuse
+        run: node scripts/rc-release-image.js
+
+      - name: Confirm the release image is published
+        id: release_image
+        if: ${{ steps.reuse.outputs.release_tag != '' }}
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/youtarr
+          RELEASE_TAG: ${{ steps.reuse.outputs.release_tag }}
+        run: |
+          if docker buildx imagetools inspect "${IMAGE}:${RELEASE_TAG}" > /dev/null; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No published image for ${RELEASE_TAG}; building instead."
+          fi
+
       - name: Pin npm
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         run: npm install -g npm@11.15.0 --ignore-scripts
 
       - name: Install server dependencies
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         run: npm ci --ignore-scripts
 
       - name: Install client dependencies
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         run: |
           cd client
           npm ci --ignore-scripts
 
       - name: Build client
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         run: |
           cd client
           npm run build
           echo "✅ Client build successful"
 
       - name: Verify MSW worker excluded from production bundle
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         run: |
           if [ -e client/build/mockServiceWorker.js ]; then
             echo "❌ client/build/mockServiceWorker.js should not exist in production output"
@@ -69,9 +93,11 @@ jobs:
           echo "✅ MSW worker correctly excluded from production bundle"
 
       - name: Set up QEMU (multi-arch)
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to Docker Hub
@@ -81,6 +107,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push RC Docker images
+        if: ${{ steps.release_image.outputs.reuse != 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -90,6 +117,19 @@ jobs:
             ${{ vars.DOCKERHUB_USERNAME }}/youtarr:${{ steps.version.outputs.rc_tag }}
             ${{ vars.DOCKERHUB_USERNAME }}/youtarr:dev-latest
           no-cache: true
+
+      # Same manifest, new names: no layers are rebuilt or copied.
+      - name: Publish the release image under the RC tags
+        if: ${{ steps.release_image.outputs.reuse == 'true' }}
+        env:
+          IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/youtarr
+          RELEASE_TAG: ${{ steps.reuse.outputs.release_tag }}
+          RC_TAG: ${{ steps.version.outputs.rc_tag }}
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${RC_TAG}" \
+            --tag "${IMAGE}:dev-latest" \
+            "${IMAGE}:${RELEASE_TAG}"
 
       - name: Summary
         run: |
