@@ -1,5 +1,52 @@
 # Changelog
 
+## [v1.97.0](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.0) - 2026-11-29
+
+### Features
+
+* add bulk ignore to the playlist page ([7dba64a](https://github.com/DialmasterOrg/Youtarr/commit/7dba64a8e95208acf933dcd9f1731a28bf9d59aa)), closes [#1077](https://github.com/DialmasterOrg/Youtarr/issues/1077)
+* add Homarr and LobsterBoard setup guide ([75e547a](https://github.com/DialmasterOrg/Youtarr/commit/75e547a7db360fd257c15798bed3d89ddcac7b5b)), closes [#1039](https://github.com/DialmasterOrg/Youtarr/issues/1039)
+
+
+### Bug Fixes
+
+* give confirm dialogs one button convention ([2d2b0df](https://github.com/DialmasterOrg/Youtarr/commit/2d2b0df5476ce2424b4c43816485024d40547650))
+* keep thumbnail buttons in place on touch ([e07b842](https://github.com/DialmasterOrg/Youtarr/commit/e07b842afb48fb04c186cc73f80f8370b1a0846e))
+* open popovers above when they do not fit ([5d010c7](https://github.com/DialmasterOrg/Youtarr/commit/5d010c7d28680b86e50a921db82f2a82f47b258f))
+* resync every page when the connection returns ([624d20c](https://github.com/DialmasterOrg/Youtarr/commit/624d20c33d9db6d6808c07907b61805613913a46))
+* say when affected channels are unknown ([bf01930](https://github.com/DialmasterOrg/Youtarr/commit/bf01930ad408ceb8d954a23267eff7b8a40067a3))
+* show a plain message when a request fails ([7f03b13](https://github.com/DialmasterOrg/Youtarr/commit/7f03b1367c5766f552a059486af77d2e58677313))
+* show sizes under 1MB in kilobytes ([b8b0cb3](https://github.com/DialmasterOrg/Youtarr/commit/b8b0cb39144abba2e13cf3ce63717113d4cec65a))
+* show why queueing a download failed ([1c321d8](https://github.com/DialmasterOrg/Youtarr/commit/1c321d8f9a8020131d1ec959d21deba90cf7ae77))
+* stop harmless yt-dlp warnings flagging jobs ([08debfd](https://github.com/DialmasterOrg/Youtarr/commit/08debfd353565237b00e5608320e9756cb0ceeac))
+* stop infinite scroll skipping or stalling ([7f84e53](https://github.com/DialmasterOrg/Youtarr/commit/7f84e5347abc04caad1c49e61b9fd69676476875))
+* stop pausing after deletes outside Youtarr ([356df4f](https://github.com/DialmasterOrg/Youtarr/commit/356df4f269f2e365248b3148f85c0c1facc1623f)), closes [#1079](https://github.com/DialmasterOrg/Youtarr/issues/1079)
+* stop re-downloading after channel errors ([8f0a953](https://github.com/DialmasterOrg/Youtarr/commit/8f0a953d7615b51c4a8fe2295274831fede8bf97)), closes [#1081](https://github.com/DialmasterOrg/Youtarr/issues/1081)
+* use one info icon that opens on tap ([616aecb](https://github.com/DialmasterOrg/Youtarr/commit/616aecbd09de956219923401fb406d0a9eab5b65))
+* use one selection rule for channel video rows ([b9b4345](https://github.com/DialmasterOrg/Youtarr/commit/b9b434509bafbed7ee93097260c1d975506db606))
+
+
+### Code Refactoring
+
+* build rate limiters with one factory ([303a614](https://github.com/DialmasterOrg/Youtarr/commit/303a614ab3e57117f969c2fad22c41f0949d3575)), closes [#1086](https://github.com/DialmasterOrg/Youtarr/issues/1086)
+* decompose ChannelVideos into hooks ([eb7a3cc](https://github.com/DialmasterOrg/Youtarr/commit/eb7a3cc670c44ff76a4a8aedf31122f781d10ea5)), closes [#722](https://github.com/DialmasterOrg/Youtarr/issues/722)
+* decompose jobModule into sub-modules ([63f378a](https://github.com/DialmasterOrg/Youtarr/commit/63f378a984ace17a03fa581f0386cc0eb474fc3b)), closes [#723](https://github.com/DialmasterOrg/Youtarr/issues/723)
+* list channel settings fields once ([a9c39d7](https://github.com/DialmasterOrg/Youtarr/commit/a9c39d72fe18557fd360659a58f90151ca5aedda))
+* merge duplicated client hooks and UI ([7e31db4](https://github.com/DialmasterOrg/Youtarr/commit/7e31db4f9ec67c9b8cbc8d692da26ca69aaabc9d))
+* share client request and format helpers ([fe0dc4b](https://github.com/DialmasterOrg/Youtarr/commit/fe0dc4b69d491b7a964f1ca4434dafdd862d0f9a))
+* share notification formatting code ([5aa5108](https://github.com/DialmasterOrg/Youtarr/commit/5aa510878e8a68afa2cee8c528d15a26556d5fcd)), closes [#1086](https://github.com/DialmasterOrg/Youtarr/issues/1086)
+* share one adapter for emby and jellyfin ([e0ad4d6](https://github.com/DialmasterOrg/Youtarr/commit/e0ad4d6c1dd009ef5193c7582c37bc17538fb758)), closes [#1086](https://github.com/DialmasterOrg/Youtarr/issues/1086)
+* share one builder for yt-dlp downloads ([dad5746](https://github.com/DialmasterOrg/Youtarr/commit/dad574628f95add1a16c7454132aebddb6b3231d)), closes [#1086](https://github.com/DialmasterOrg/Youtarr/issues/1086)
+* share video row pieces across pages ([76b024a](https://github.com/DialmasterOrg/Youtarr/commit/76b024a328c275efbb9ecd6ba37943c8ac602da7))
+* share youtube ids, urls and option lists ([9698a9c](https://github.com/DialmasterOrg/Youtarr/commit/9698a9cb1c8dcfa80ebb126f35ee4313860bbd59)), closes [#1086](https://github.com/DialmasterOrg/Youtarr/issues/1086)
+
+
+### Documentation
+
+* update CHANGELOG for v1.96.0 [skip ci] ([92328d5](https://github.com/DialmasterOrg/Youtarr/commit/92328d52e64a71a1ade15a9caf73e5d689f80a2b))
+
+**Full Changelog**: https://github.com/DialmasterOrg/Youtarr/compare/v1.96.0...v1.97.0
+
 ## [v1.96.0](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.96.0) - 2026-11-25
 
 ### Features
