@@ -81,6 +81,9 @@ jobs:
           fi
           exit 1
 
+      - name: Run release script tests
+        run: node --test scripts/tests/coverage-badges.test.js scripts/tests/rc-release-image.test.js
+
   test-backup-restore:
     name: Backup and Restore Script Tests
     runs-on: ubuntu-latest

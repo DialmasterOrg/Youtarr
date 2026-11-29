@@ -794,23 +794,47 @@ Releases are automated via GitHub Actions with a two-stage workflow:
    - Builds multi-arch Docker images (amd64 + arm64)
    - Pushes `dev-latest` and `dev-rc.<sha>` tags to Docker Hub
 
+When the pushed commit has exactly the same source as an existing release (the
+post-release merge-back, when nothing else has landed on `dev`), the RC workflow
+skips the build and publishes that release's image under both RC tags.
+`scripts/rc-release-image.js` makes that call, and builds whenever it cannot
+prove the match.
+
 **Production Releases (automatic on main merge):**
 1. Maintainer creates PR from `dev` → `main`
 2. After merge, release workflow automatically:
-   - Bumps version based on commit messages
-   - Updates CHANGELOG.md
-   - Creates GitHub release
-   - Builds optimized Docker image (~600MB)
+   - Calculates the version from commit messages and builds the Docker image (~600MB) to verify it, before anything is pushed
+   - Pushes one release commit to `main` (version bump, CHANGELOG.md, README coverage badges) and tags it
    - Pushes `latest` and `vX.X.X` tags to Docker Hub
+   - Creates the GitHub release and announces it on Discord, once the image is available
+   - Opens and merges a "Post-release merge back to dev" pull request, so `dev` gets the release commit
+
+A build failure leaves `main` untouched. If the image push fails, the workflow
+reverts the release commit and deletes the tag. Once the image is on Docker Hub
+the release stands: a later failure keeps the commit and tag, and the merge-back
+still runs.
+
+The merge-back needs no manual step. It is an ordinary push to `dev`, so the RC
+workflow publishes `dev-latest` for it, and `dev-latest` then reports the new
+version. If the merge is refused (a conflict, for example), the pull request
+stays open for the maintainer and only that job fails.
+
+The coverage badges come from the CI run of the pull request that was merged to
+`main`: `scripts/coverage-badges.js` reads its coverage summaries and rewrites
+the two badge lines in `README.md`. No tests run during the release. If that CI
+run cannot be found, the badges keep their previous values.
 
 The production workflow uses `scripts/release-notes.js` to strip the generated
 version heading before sharing notes with GitHub Releases and Discord. Each
 `CHANGELOG.md` entry has one `##` release heading, followed by the category
-headings and a full comparison link. Dry runs prepare and display the same entry
-without updating the file or publishing a release.
+headings and a full comparison link. Dry runs make the same version, changelog
+and badge changes in the runner's working copy, verify the build and display the
+entry, without committing anything or publishing a release. A dry run builds
+the branch it is dispatched from, so a workflow change can be tried before it
+reaches `main`, and it checks out with a read-only token.
 
 Tag creation passes the unprefixed `new_version` to the tagging action and pins
-the tag to the version-bump commit. Historical `vvX.X.X` tags are retained: they
+the tag to the release commit. Historical `vvX.X.X` tags are retained: they
 can still be selected as the commit-analysis baseline during the transition to
 new single-prefix tags. Public comparison links use the corresponding `vX.X.X`
 release tags, whose existence is checked before publishing. These old tag pairs
@@ -818,10 +842,11 @@ can point to different commits, so canonical release comparisons can omit a
 version-bump commit present in the legacy range. The dry-run output shows both
 the canonical previous tag and the actual commit-analysis baseline.
 
-Release-note regression checks can be run separately from the application suites:
+Release-note and coverage-badge regression checks can be run separately from the application suites:
 
 ```bash
 node --test --test-concurrency=1 scripts/tests/release-notes.test.js
+node --test scripts/tests/coverage-badges.test.js scripts/tests/rc-release-image.test.js
 ```
 
 ## Troubleshooting Development Issues

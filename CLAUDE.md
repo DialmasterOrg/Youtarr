@@ -168,6 +168,7 @@ When a change creates or invalidates information in this file, a rule file, or `
 ### Release
 - Merging to `dev` builds an RC image (`dev-latest`, `dev-rc.<sha>`); merging `dev` -> `main` triggers a production release with semantic versioning.
 - Commit prefixes: `feat:` (minor), `fix:` (patch), `BREAKING CHANGE:` (major). Docker images auto-publish to `dialmaster/youtarr` on release.
+- The release workflow opens and merges its own `main` -> `dev` merge-back PR; do not create one by hand unless that job failed.
 - CI runs on PRs to both `dev` and `main`. The Claude review workflow (`.github/workflows/claude.yml`) is dormant: it has no GitHub token, so Claude never starts, yet the job still shows green. A green check does not mean a PR was reviewed.
 
 ## Debugging
