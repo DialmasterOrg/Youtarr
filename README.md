@@ -47,7 +47,8 @@ https://github.com/user-attachments/assets/a80548fc-bcf9-4ad0-889c-dbd5aac250ee
 - **Library Refresh**: Youtarr refreshes your Plex, Jellyfin, or Emby library after each download, so new videos show up right away
 - **Watch Status Sync**: Pull watched state from Plex, Jellyfin, and Emby for every user on the server, show a Watched chip on listing pages, and filter your library by watched or unwatched. It's one-way; Youtarr never writes back to your servers
 - **Sonarr and Radarr**: Add Youtarr to Sonarr or Radarr as an indexer and download client. A search there finds matching YouTube videos, Youtarr downloads the one that gets grabbed, and Sonarr or Radarr imports it into its own library ([guide](docs/SONARR_RADARR.md))
-- **REST API**: Full API with interactive [Swagger/OpenAPI documentation](http://localhost:3087/swagger) for automation and integrations, plus read-only status keys for dashboards and monitoring tools ([guide](docs/API_INTEGRATION.md#api-keys))
+- **REST API**: Full API with interactive [Swagger/OpenAPI documentation](http://localhost:3087/swagger) for automation and integrations
+- **Dashboards**: Show your library totals and download status in [Homarr](https://homarr.dev) or [LobsterBoard](https://github.com/Curbob/LobsterBoard), or read the same status from any monitoring tool. The key a dashboard stores is read-only and cannot start downloads ([guide](docs/API_INTEGRATION.md#dashboards))
 - **Notifications and RSS**: Optional alerts for new downloads, failures, cleanup, and storage pauses via Apprise (Discord, Slack, Telegram, email, Pushover, Gotify, ntfy, Matrix, and more), or follow new downloads in your RSS reader with a private feed ([guide](docs/USAGE_GUIDE.md#rss-feeds))
 
 ### Automation and storage
@@ -107,7 +108,7 @@ You'll need Docker, Docker Compose, Git, and a Bash shell (Git Bash on Windows).
 - [Docker Configuration](docs/DOCKER.md) - Advanced Docker settings
 - [Development Guide](docs/DEVELOPMENT.md) - Contributing, development setup, and using bleeding-edge dev builds
 - [API Documentation](http://localhost:3087/swagger) - Interactive Swagger/OpenAPI documentation (requires running instance)
-- [API Integration](docs/API_INTEGRATION.md) - API keys, the bookmarklet, phone shortcuts, and dashboards
+- [API Integration](docs/API_INTEGRATION.md) - API keys, the bookmarklet, phone shortcuts, and dashboards (Homarr, LobsterBoard)
 - [External API](docs/EXTERNAL_API.md) - Opt-in API (off by default) that lets other apps browse your library and request videos or channels, with per-key permissions and approvals
 - [Gluetun Integration](docs/GLUETUN_INTEGRATION.md) - Gluetun VPN integration for Youtarr
 

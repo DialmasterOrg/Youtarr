@@ -183,7 +183,7 @@ export default function CreateKeyDialog({
             />
             <Typography variant="body2" color="secondary" className="mt-2">
               {newKeyIsStatus
-                ? "For dashboards and monitoring tools. It can only read the status summary and cannot start downloads. Next you'll get your key and the address to use. They're shown only once."
+                ? "For dashboards such as Homarr or LobsterBoard, and for monitoring tools. It can only read the status summary and cannot start downloads. Next you'll get your key and the address to use. They're shown only once."
                 : "Next you'll get your key, the Send to Youtarr button, and the details for phone shortcuts. They're shown only once."}
             </Typography>
           </>

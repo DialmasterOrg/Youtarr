@@ -247,7 +247,9 @@ Open a playlist to manage it:
 - **Public on media servers**: makes the playlist visible to other users on Jellyfin and Emby. Plex playlists are always created under one account and shared manually, so this setting doesn't affect Plex.
 - **Sync now** and **Rebuild .m3u file**: push the current state to your servers or regenerate the `.m3u` on demand. Sync runs in the background and can take a minute or two while your media server's library scan finishes.
 
-In the video list you can sort by playlist order, reverse order, discovery time, download time, or newest publication date, filter by download state with the **Show** control (All videos / Downloaded / Not downloaded), filter by watch status with the **Watched** control (see [Track Watch Status from Media Servers](#track-watch-status-from-media-servers)), exclude videos you don't want, and select videos to act on: **Download** fetches the selected videos that aren't on disk, and **Delete** removes the selected downloaded videos from disk (after a confirmation). Excluded videos are skipped when downloading the playlist and removed from synced server playlists; if the file is already on disk, it stays there. Videos whose file was deleted after downloading count as not downloaded.
+In the video list you can sort by playlist order, reverse order, discovery time, download time, or newest publication date, filter by download state with the **Show** control (All videos / Downloaded / Not downloaded), filter by watch status with the **Watched** control (see [Track Watch Status from Media Servers](#track-watch-status-from-media-servers)), ignore videos you don't want (each video has an **Ignore** / **Unignore** button), and select videos to act on: **Download** fetches the selected videos that aren't on disk, **Ignore** ignores the selected videos that aren't ignored yet, and **Delete** removes the selected downloaded videos from disk (after a confirmation). Videos whose file was deleted after downloading count as not downloaded.
+
+An ignored video is skipped by auto-downloads and by **Download all**; you can still download it by selecting it yourself. It is also left out of the playlist's `.m3u` file and synced server playlists, even if you download it later. Ignoring a video that is already downloaded removes it from both and leaves the file on disk, so **Ignore** asks for confirmation when the selection includes videos that are listed there (downloaded ones, and ones whose file has gone missing). The `.m3u` file and server playlists update by themselves about half a minute after your last ignore or unignore, or as soon as you leave the playlist page, so a run of changes costs one sync.
 
 Discovery means when Youtarr first saw a video in this playlist; it is not the date the owner added it on YouTube. Downloading never changes discovery order. Videos discovered in the same refresh share a timestamp and use playlist order as a tie-break. Publication dates stay visible in every sort, including in the existing-video review list. Sorting by discovery or download time shows that date below Published in both the desktop table and cards on narrower screens. The Downloaded line is omitted for videos without a local file. Tap or click a discovery or download date to expand its full timestamp. Missing dates display as Unknown and sort last. Sorting the page or changing media-server playback order never changes automatic download eligibility.
 
@@ -479,7 +481,7 @@ You can also start a rescan with **Run now** on the Rescan files on disk card in
 
 A scan also runs daily on a schedule and once at server startup, so changes you make outside Youtarr will eventually be picked up even if you don't trigger a manual rescan. The scan of the downloads folder and the check of every video always finish, however long a slow share takes. Only the resolution probing is limited (to 5 minutes a run); videos it did not get to are probed on the next run.
 
-If the downloads folder is missing or empty when the scan runs, as it is while a drive or network share is unmounted, the scan does not mark anything missing: it records a run that names the folder and asks whether the drive is mounted, and the Videos page shows the same warning. If only some of its `__subfolders` are empty or unreadable, just the videos stored in those subfolders are left alone; an empty subfolder no video is stored in (for example one a channel was moved out of) does not count. The scan also marks nothing missing in a folder where it finds fewer than half of the downloaded videos stored there (when at least 25 are gone): that usually means the volume mapping points at the wrong folder, not that you deleted most of your library. Mount the share (or fix the volume mapping) and run it again. If you really removed the files yourself, **Rescan anyway...** on the Deleted and missing videos card runs the scan without these checks. It says how many videos it would mark missing and asks you to confirm first, and **Mark all missing as deleted** then asks you to confirm that you removed the files yourself before marking them.
+If the downloads folder is missing or empty when the scan runs, as it is while a drive or network share is unmounted, the scan does not mark anything missing: it records a run that names the folder and asks whether the drive is mounted, and the Videos page shows the same warning. If only some of its `__subfolders` are empty or unreadable, just the videos stored in those subfolders are left alone; an empty subfolder no video is stored in (for example one a channel was moved out of) does not count. The scan also marks nothing missing in a folder where it finds fewer than half of the downloaded videos stored there (when at least 25 are gone): that usually means the volume mapping points at the wrong folder, not that you deleted most of your library. Videos whose channel folder is still there do not count toward this, so deleting videos in Plex, Jellyfin or Emby, or by hand, does not trigger it: the scan marks them missing as usual. Mount the share (or fix the volume mapping) and run it again. If you really removed the files yourself, **Rescan anyway...** on the Deleted and missing videos card runs the scan without these checks. It says how many videos it would mark missing and asks you to confirm first, and **Mark all missing as deleted** then asks you to confirm that you removed the files yourself before marking them.
 
 **Supported file extensions**: `.mp4`, `.webm`, `.mkv`, `.m4v`, `.avi` for video, plus `.mp3` for audio-only downloads. Youtarr only writes `.mp4` (or `.mp3` for audio-only), but the rescan recognizes any of these so transcoding outside Youtarr won't orphan your library. Files must keep the `[<youtube-id>]` segment in their filename (the 11-character ID in brackets that yt-dlp writes by default) for Youtarr to match them back to the database.
 
@@ -735,7 +737,7 @@ The Videos and Channel pages have a **Max Rating** filter that hides videos rate
 Unrated videos are always shown, since most YouTube videos carry no rating. On a Channel page, a video that hasn't been downloaded is judged by the channel's default rating (the rating shown on its badge), so setting a channel default also controls how the filter treats that channel's undownloaded videos.
 
 ## External Access with API Keys
-Send videos to Youtarr from anywhere using API keys. This enables one-click downloads from browser bookmarklets, mobile shortcuts, and automation tools.
+Send videos to Youtarr from anywhere using API keys. This enables one-click downloads from browser bookmarklets, mobile shortcuts, and automation tools. A separate read-only key lets a dashboard such as Homarr or LobsterBoard show your library and download status; see [Dashboards](API_INTEGRATION.md#dashboards).
 
 > **Note**: API keys currently support **single video downloads only**. Playlists and channels require the web UI.
 
@@ -747,6 +749,7 @@ Send videos to Youtarr from anywhere using API keys. This enables one-click down
 2. **Create a new key**
    - Click "Create Key"
    - Enter a descriptive name (e.g., "iPhone Shortcut", "Work Laptop")
+   - For a dashboard, tick **Read-only status key**. That key reads your library and download status and cannot start downloads
    - Click "Create"
 
 3. **Save the key immediately**
@@ -821,7 +824,7 @@ For detailed setup instructions and code examples, see the [API Integration Guid
 Now that you know how to use Youtarr's features, check out these guides for advanced topics:
 
 - [Configuration Reference](CONFIG.md) - Detailed explanation of all settings
-- [API Integration Guide](API_INTEGRATION.md) - Bookmarklets, mobile shortcuts, and automation
+- [API Integration Guide](API_INTEGRATION.md) - Bookmarklets, mobile shortcuts, dashboards, and automation
 - [Media Server Setup](MEDIA_SERVERS.md) - Configure Plex, Kodi, Jellyfin, or Emby
 - [Media Server Playlists](MEDIA_SERVER_PLAYLISTS.md) - Sync subscribed playlists to Plex, Jellyfin, and Emby
 - [Troubleshooting Guide](TROUBLESHOOTING.md) - Solutions to common issues

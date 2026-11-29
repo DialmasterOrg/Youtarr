@@ -39,6 +39,7 @@ import { RatingSelect } from '../shared/RatingSelect';
 import { RATING_OPTIONS } from '../../utils/ratings';
 import RatingBadge from '../shared/RatingBadge';
 import TabsEditor, { TabsEditorRefreshResult } from './components/TabsEditor';
+import { CHANNEL_TABS, CHANNEL_TAB_TYPES, getTabMediaType } from '../../utils/channelTabs';
 
 const M3U_SORT_ORDERS = ['oldest_first', 'newest_first'] as const;
 type M3uSortOrder = (typeof M3U_SORT_ORDERS)[number];
@@ -63,6 +64,25 @@ interface ChannelSettings {
   auto_removal_protected: boolean;
   auto_removal_keep_recent_count: number | null;
 }
+
+const EMPTY_SETTINGS: ChannelSettings = {
+  sub_folder: null,
+  video_quality: null,
+  min_duration: null,
+  max_duration: null,
+  title_filter_regex: null,
+  additional_tags: null,
+  default_rating: null,
+  audio_format: null,
+  auto_download_enabled_tabs: null,
+  skip_video_folder: null,
+  hidden_tabs: [],
+  m3u_enabled: false,
+  m3u_sort_order: 'oldest_first',
+  auto_removal_protected: false,
+  auto_removal_keep_recent_count: null,
+};
+const SETTING_KEYS = Object.keys(EMPTY_SETTINGS) as Array<keyof ChannelSettings>;
 
 interface ChannelTabsState {
   detectedTabs: string[];
@@ -90,20 +110,6 @@ interface ChannelSettingsDialogProps {
   token: string | null;
   onSettingsSaved?: (settings: ChannelSettings & ChannelTabsState) => void;
 }
-
-const TAB_TO_MEDIA_TYPE: Record<string, string> = {
-  videos: 'video',
-  shorts: 'short',
-  streams: 'livestream',
-};
-
-const MEDIA_TYPE_LABEL: Record<string, string> = {
-  video: 'New Videos',
-  short: 'New Shorts',
-  livestream: 'New Live/Streams',
-};
-
-const MEDIA_TYPE_ORDER: string[] = ['video', 'short', 'livestream'];
 
 const regexExamples = [
   {
@@ -133,40 +139,8 @@ function ChannelSettingsDialog({
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [activeSection, setActiveSection] = useState('general');
 
-  const [settings, setSettings] = useState<ChannelSettings>({
-    sub_folder: null,
-    video_quality: null,
-    min_duration: null,
-    max_duration: null,
-    title_filter_regex: null,
-    additional_tags: null,
-    default_rating: null,
-    audio_format: null,
-    auto_download_enabled_tabs: null,
-    skip_video_folder: null,
-    hidden_tabs: [],
-    m3u_enabled: false,
-    m3u_sort_order: 'oldest_first',
-    auto_removal_protected: false,
-    auto_removal_keep_recent_count: null,
-  });
-  const [originalSettings, setOriginalSettings] = useState<ChannelSettings>({
-    sub_folder: null,
-    video_quality: null,
-    min_duration: null,
-    max_duration: null,
-    title_filter_regex: null,
-    additional_tags: null,
-    default_rating: null,
-    audio_format: null,
-    auto_download_enabled_tabs: null,
-    skip_video_folder: null,
-    hidden_tabs: [],
-    m3u_enabled: false,
-    m3u_sort_order: 'oldest_first',
-    auto_removal_protected: false,
-    auto_removal_keep_recent_count: null,
-  });
+  const [settings, setSettings] = useState<ChannelSettings>(EMPTY_SETTINGS);
+  const [originalSettings, setOriginalSettings] = useState<ChannelSettings>(EMPTY_SETTINGS);
   const [detectedTabs, setDetectedTabs] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -294,6 +268,26 @@ function ChannelSettingsDialog({
     setError(null);
     setSuccess(false);
 
+    // Typed as the settings, so a new setting cannot be left out or given
+    // another setting's value.
+    const body: ChannelSettings = {
+      sub_folder: settings.sub_folder || null,
+      video_quality: settings.video_quality || null,
+      min_duration: settings.min_duration,
+      max_duration: settings.max_duration,
+      title_filter_regex: settings.title_filter_regex || null,
+      additional_tags: settings.additional_tags || null,
+      default_rating: settings.default_rating || null,
+      audio_format: settings.audio_format || null,
+      auto_download_enabled_tabs: settings.auto_download_enabled_tabs,
+      skip_video_folder: settings.skip_video_folder,
+      hidden_tabs: settings.hidden_tabs,
+      m3u_enabled: settings.m3u_enabled,
+      m3u_sort_order: settings.m3u_sort_order,
+      auto_removal_protected: settings.auto_removal_protected,
+      auto_removal_keep_recent_count: settings.auto_removal_keep_recent_count
+    };
+
     try {
       const response = await fetch(`/api/channels/${channelId}/settings`, {
         method: 'PUT',
@@ -301,23 +295,7 @@ function ChannelSettingsDialog({
           'Content-Type': 'application/json',
           'x-access-token': token || ''
         },
-        body: JSON.stringify({
-          sub_folder: settings.sub_folder || null,
-          video_quality: settings.video_quality || null,
-          min_duration: settings.min_duration,
-          max_duration: settings.max_duration,
-          title_filter_regex: settings.title_filter_regex || null,
-          additional_tags: settings.additional_tags || null,
-          default_rating: settings.default_rating || null,
-          audio_format: settings.audio_format || null,
-          auto_download_enabled_tabs: settings.auto_download_enabled_tabs,
-          skip_video_folder: settings.skip_video_folder,
-          hidden_tabs: settings.hidden_tabs,
-          m3u_enabled: settings.m3u_enabled,
-          m3u_sort_order: settings.m3u_sort_order,
-          auto_removal_protected: settings.auto_removal_protected,
-          auto_removal_keep_recent_count: settings.auto_removal_keep_recent_count
-        })
+        body: JSON.stringify(body)
       });
 
       if (!response.ok) {
@@ -411,21 +389,9 @@ function ChannelSettingsDialog({
     const tabsChanged =
       settings.hidden_tabs.length !== originalSettings.hidden_tabs.length ||
       settings.hidden_tabs.some((tab) => !originalSettings.hidden_tabs.includes(tab));
-    return settings.sub_folder !== originalSettings.sub_folder ||
-           settings.video_quality !== originalSettings.video_quality ||
-           settings.min_duration !== originalSettings.min_duration ||
-           settings.max_duration !== originalSettings.max_duration ||
-           settings.title_filter_regex !== originalSettings.title_filter_regex ||
-           settings.additional_tags !== originalSettings.additional_tags ||
-           settings.audio_format !== originalSettings.audio_format ||
-           settings.default_rating !== originalSettings.default_rating ||
-           settings.auto_download_enabled_tabs !== originalSettings.auto_download_enabled_tabs ||
-           settings.skip_video_folder !== originalSettings.skip_video_folder ||
-           settings.m3u_enabled !== originalSettings.m3u_enabled ||
-           settings.m3u_sort_order !== originalSettings.m3u_sort_order ||
-           settings.auto_removal_protected !== originalSettings.auto_removal_protected ||
-           settings.auto_removal_keep_recent_count !== originalSettings.auto_removal_keep_recent_count ||
-           tabsChanged;
+    return tabsChanged || SETTING_KEYS.some(
+      (key) => key !== 'hidden_tabs' && settings[key] !== originalSettings[key]
+    );
   };
 
   const allTabsHidden = detectedTabs.length > 0 &&
@@ -433,7 +399,7 @@ function ChannelSettingsDialog({
 
   const handleHiddenTabsChange = (nextHidden: string[]) => {
     const hiddenMediaTypes = new Set(
-      nextHidden.map((tab) => TAB_TO_MEDIA_TYPE[tab]).filter(Boolean)
+      nextHidden.map(getTabMediaType).filter((mediaType): mediaType is string => Boolean(mediaType))
     );
     setSettings((prev) => {
       const currentAuto = prev.auto_download_enabled_tabs
@@ -563,10 +529,9 @@ function ChannelSettingsDialog({
   };
 
   const hiddenTabsSet = new Set(settings.hidden_tabs);
-  const availableMediaTypes = MEDIA_TYPE_ORDER.filter((mediaType) => {
-    const tabType = Object.keys(TAB_TO_MEDIA_TYPE).find((t) => TAB_TO_MEDIA_TYPE[t] === mediaType);
-    return tabType !== undefined && detectedTabs.includes(tabType) && !hiddenTabsSet.has(tabType);
-  });
+  const autoDownloadTabs = CHANNEL_TAB_TYPES
+    .filter((tab) => detectedTabs.includes(tab) && !hiddenTabsSet.has(tab))
+    .map((tab) => CHANNEL_TABS[tab]);
 
   const renderSectionContent = (sectionId: string) => {
     switch (sectionId) {
@@ -594,13 +559,13 @@ function ChannelSettingsDialog({
                   Enable these to automatically download new content from this channel during scheduled tasks. Automatic downloads must be enabled in Settings -&gt; Core.
                 </Typography>
               </Alert>
-              {availableMediaTypes.length === 0 ? (
+              {autoDownloadTabs.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No detected tabs are available for auto-download. Enable a tab above first.
                 </Typography>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
-                  {availableMediaTypes.map((mediaType) => (
+                  {autoDownloadTabs.map(({ mediaType, autoDownloadLabel }) => (
                     <FormControlLabel
                       key={mediaType}
                       control={
@@ -609,7 +574,7 @@ function ChannelSettingsDialog({
                           onChange={(e) => toggleAutoDownloadTab(mediaType, e.target.checked)}
                         />
                       }
-                      label={MEDIA_TYPE_LABEL[mediaType]}
+                      label={autoDownloadLabel}
                     />
                   ))}
                 </div>

@@ -18,6 +18,7 @@ const logger = require('../logger');
 const playlistDownloadModule = require('./playlistDownloadModule');
 const storageGuard = require('./storageGuard');
 const membersAccess = require('./membersAccess');
+const { buildWatchUrl } = require('./constants/youtube');
 
 const DEFAULT_FILES_TO_DOWNLOAD = 5;
 // Statuses that end a grouped channel download before its remaining groups run.
@@ -592,10 +593,10 @@ class DownloadModule {
       if (failedVideos.length > 0) messageParts.push(`${failedVideos.length} failed`);
       if (autoRetriedCount > 0) messageParts.push(`${autoRetriedCount} queued for auto-retry`);
       if (terminatedChannels.length > 0) {
-        messageParts.push(`${terminatedChannels.length} channel${terminatedChannels.length !== 1 ? 's' : ''} marked terminated`);
+        messageParts.push(`${terminatedChannels.length} channel${terminatedChannels.length !== 1 ? 's' : ''} marked terminated or deleted`);
       }
       if (terminationFailures.length > 0) {
-        messageParts.push(`${terminationFailures.length} termination${terminationFailures.length !== 1 ? 's' : ''} could not be auto-disabled`);
+        messageParts.push(`${terminationFailures.length} terminated or deleted channel${terminationFailures.length !== 1 ? 's' : ''} could not be auto-disabled`);
       }
       let completionText = `Download completed: ${messageParts.join(', ')} across ${groups.length} groups`;
       if (stopped) {
@@ -1284,7 +1285,7 @@ class DownloadModule {
 
     let queued = 0;
     for (const group of groups) {
-      const urls = group.youtubeIds.map((id) => `https://www.youtube.com/watch?v=${id}`);
+      const urls = group.youtubeIds.map((id) => buildWatchUrl(id));
       const groupOverride = {
         resolution: group.resolution,
         audioFormat: group.audioFormat,

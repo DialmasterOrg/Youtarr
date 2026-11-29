@@ -3,8 +3,10 @@ paths:
   - "server/modules/download/**/*"
   - "server/modules/downloadModule.js"
   - "server/modules/jobModule.js"
+  - "server/modules/job/**/*"
   - "server/modules/jobAuxData.js"
   - "server/modules/constants/jobOutputPrefixes.js"
+  - "server/modules/constants/jobStatuses.js"
   - "server/modules/ytdlpModule.js"
   - "server/modules/ytdlpProcess.js"
   - "server/modules/ytDlpRunner.js"
@@ -35,6 +37,8 @@ paths:
   - "client/src/utils/jobTypeLabel.ts"
   - "client/src/hooks/useLocalVideoStatus.ts"
   - "client/src/utils/videoResolution.ts"
+  - "client/src/utils/downloadOverrideSettings.ts"
+  - "client/src/types/downloadOverrideSettings.ts"
   - "client/src/hooks/useDownloadPauseStatus.ts"
   - "client/src/components/layout/DownloadPauseBanner.tsx"
   - "client/src/components/shared/DownloadPauseAlert.tsx"
@@ -55,7 +59,13 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 - `manualDownloadGrouper` buckets pasted URLs by resolved per-channel resolution and audio format. Attribution prefers the channelId captured at URL validation (server cache over the client echo), then `videos.channel_id`, then channelvideos listers, gated to tracked, enabled channels.
 - Multi-bucket pastes share one `downloadRunTracker` run labeled 'Manual downloads'. `youtubeUrlParser` is the one YouTube URL to video-id parser, shared with `videoValidationModule`.
 - `jobModule.onJobEnded` fires for every final status and `onJobAbandoned` for `failUnstartedJob`; server.js wires both to the run tracker, so jobModule never requires it.
-- `jobModule.backfillFromCompleteList` (library repair) follows the rescan rules in `.claude/rules/videos.md`: read the row first, write file details and `removed: false` only for a file actually found, and recreate unmatched rows as missing even after a partial walk.
+- `job/jobRegistry` alone holds the in-memory jobs map and `job/jobPersistence` the save lock. Other modules read `jobRegistry.jobs` at each use, never a kept reference: `loadJobsFromDB` replaces the map.
+- `jobPersistence._writeJobRow` copies the job after its lookup returns, never before: bulk and final saves overlap, and an earlier copy would write an older status over a newer one.
+- A non-final row write is a conditional `Job.update` (`status` not already final), so a delayed In Progress update cannot replace a final status another connection committed first.
+- Row writes are not queued per job: the finalizer awaits `saveJobOnly`, so one hung query would stall the download queue.
+- `loadJobsFromDB` attaches videos a batch at a time, so a failed read costs that batch only, not every job's list.
+- `jobPersistence.saveJobOnly` never rejects (the finalizer awaits it bare). `saveCompletedJob`, used by `updateJob` for every status in `constants/jobStatuses`, retries a failed write 3 times, the job row only: replaying video rows could undo a user's change.
+- `job/jobBackfill.backfillFromCompleteList` (library repair) follows the rescan rules in `.claude/rules/videos.md`: read the row first, write file details and `removed: false` only for a file actually found, and recreate unmatched rows as missing even after a partial walk.
 
 ## Executor and yt-dlp output
 
@@ -65,9 +75,12 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 - Reword only its message bodies: Download History and the Sonarr/Radarr bridge show the diagnosis titles, `isYoutubeBlock` reads the keys, and the activity page matches the "Bot detection encountered" prefix.
 - `videoValidationModule` gives every failed validation an `errorCode` and never returns yt-dlp output (unrecognized failures become `FETCH_FAILED`), because the manual download page and `/api/videos/download` show a coded error's text as is.
 - `outputDirHealthCheckConfig` (pure) reads `OUTPUT_DIR_HEALTHCHECK_TIMEOUT` (seconds, default 10) once for the executor's pre-download output-directory probe; an invalid value warns and keeps the default. A job failing on the timeout names the variable in its notes; a permission failure does not.
-- `YtdlpOutputRouter` classifies complete stderr lines only, holding a split line until its newline; after `dispose()` output is logged but never classified or broadcast. Its 25 s heartbeat rebroadcasts the monitor snapshot while yt-dlp is silent during merges.
+- `YtdlpOutputRouter` processes complete stdout and stderr lines only, holding a split line until its newline or `dispose()`; after `dispose()` output is logged but never classified or broadcast. Its 25 s heartbeat rebroadcasts the monitor snapshot while yt-dlp is silent during merges.
 - `downloadExecutor` passes `proc.cookieKey` (the cookies yt-dlp was given, set by `spawnYtDlp`) to the finalizer, because a run can outlive its cookie file (`.claude/rules/cookies.md`).
 - `ytdlpStderrSignals.containsHttp403` ignores yt-dlp's "require a GVS PO Token ... may yield HTTP Error 403" advisory, printed on every free-account cookie run; `isSabrRestriction` matches the account-level SABR warning.
+- stdout lines count as errors only when they start with `ERROR:` (router and `DownloadProgressMonitor`): yt-dlp writes real errors to stderr, and its archive and filter skip lines print video titles.
+- `YtdlpErrorTracker` never records a `[youtube:tab]`, `[generic]` or `Unsupported URL:` error against the current video: that id is still the previous channel's last video, and failing it drops a finished download from the archive (#1081).
+- "This channel does not exist" takes the terminated-channel path (`ytDlpRunner.isTerminatedAccountError`), so a deleted channel is auto-disabled. "The playlist does not exist" is an empty tab and must not match.
 - `YtdlpErrorTracker`: a `WARNING: Unable to download video subtitles` line un-fails the current video, because yt-dlp prints the subtitle ERROR first and still downloads the video under `--ignore-errors`.
 - An ERROR between `[info] Writing video subtitles to:` and the first `[download] Destination:` is held as subtitle-only; `YtdlpErrorTracker.dropSubtitleOnlyFailure` (called by `downloadResultProcessor`) turns it into a subtitle failure only when the video file exists.
 - `downloadCleanup` runs after a terminated run, a bot-detected run, and any other non-zero exit, because a video whose merge failed leaves its fully downloaded streams in temp, where they can fill the disk before the next job's temp clean.
@@ -136,7 +149,7 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 
 - `download/videoActivity` is the transient per-video queued/downloading registry with duplicate admission claims and revisioned snapshots; `videoActivityUpdated` invalidates `GET /api/jobs/video-activity` snapshots. `VideoActivityProvider` shares them; `useLocalVideoStatus` refreshes persisted metadata independently of activity revisions.
 - The WebSocket replays only the last final-state message on connect, never in-flight progress, so the activity page seeds from `GET /api/jobs/current-activity` (`downloadModule.getCurrentActivitySnapshot()`, the retained monitor's side-effect-free `toPayload()`).
-- `DownloadManager/hooks/useCurrentActivitySeed` applies that seed only until the first live broadcast arrives and re-probes on tab visibility and on the provider's `connectionRestored` message.
+- `DownloadManager/hooks/useCurrentActivitySeed` applies that seed only until the first live broadcast arrives and re-probes on tab visibility; it returns the probe, which `DownloadProgress` runs on the provider's `connectionRestored` message.
 - `messageEmitter` keeps the last final summary with a real result; a clean job with none re-broadcasts it plus `lastCheckedAt`, so the hourly sweep can't hide a failure. It copies the payload because the finalizer's notification reads its summary afterward.
 - A stop with no counts is kept only if `notifications/utils.hasFailureStop` says it was a failure. A user stop shows once as a warning, then the next check restores the earlier result; a group timeout also reads as `terminated`, so it behaves the same.
 - The summary's `totalAlreadyDownloaded` comes from `router.archiveSkippedIds`, not the monitor's `skipped`, which misses archive hits after a finished video in URL-list jobs. Upcoming videos arrive as yt-dlp errors, so `totalNotAvailable` adds `upcomingVideoIds` to the filter count.

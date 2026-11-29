@@ -1,9 +1,9 @@
 import React from 'react';
 import { Box, Button, Chip, IconButton, Paper, TextField, Tooltip, Typography } from '../../../ui';
 import { Plus as AddIcon, Trash2 as DeleteIcon } from '../../../../lib/icons';
-import { InfoTooltip } from '../../common/InfoTooltip';
+import { InfoTooltip } from '../../../shared/InfoTooltip';
 import { formatKeyDate } from './ExternalKeyCard';
-import { ApiKey, ApiKeyRole, STATUS_READ_ROLE } from './useApiKeys';
+import { ApiKey, ApiKeyRole, DASHBOARDS_DOCS_URL, STATUS_READ_ROLE } from './useApiKeys';
 
 const MIN_RATE_LIMIT = 1;
 const MAX_RATE_LIMIT = 100;
@@ -44,12 +44,29 @@ export default function BookmarkletKeysSection({
         </Typography>
       </Box>
 
-      <Typography variant="body2" color="secondary" className="mb-4">
+      <Typography variant="body2" color="secondary" className="mb-6">
         Keys also work with Apple Shortcuts, Tasker, and other tools.
         <strong> Note:</strong> API keys currently support single video downloads only. Playlists and channels require the web UI.
-        {' '}A read-only status key is for dashboards and monitoring tools: it reads your library and download status
-        and cannot start downloads.
       </Typography>
+
+      <Box className="mb-6">
+        <Typography variant="subtitle1" gutterBottom>
+          Show Youtarr on a dashboard
+        </Typography>
+        <ol className="list-decimal space-y-1 pl-5 text-sm">
+          <li>
+            Click <strong>Create Key</strong>, give it a name, tick <strong>Read-only status key</strong>, and
+            click <strong>Create</strong>.
+          </li>
+          <li>Enter the key and your Youtarr address in Homarr, LobsterBoard, or another dashboard.</li>
+        </ol>
+        <Typography variant="body2" color="secondary" className="mt-2">
+          A read-only status key reads your library and download status and cannot start downloads.{' '}
+          <a href={DASHBOARDS_DOCS_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline whitespace-nowrap">
+            Dashboard setup guide
+          </a>
+        </Typography>
+      </Box>
 
       <Box className="flex justify-between items-center mb-4">
         <Typography variant="subtitle1">Manage API Keys</Typography>

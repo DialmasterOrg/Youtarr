@@ -1,6 +1,6 @@
 # API Integration Guide
 
-This guide covers how to use Youtarr's API for external integrations, including bookmarklets, mobile shortcuts, and automation tools.
+This guide covers how to use Youtarr's API for external integrations, including bookmarklets, mobile shortcuts, dashboards, and automation tools.
 
 ## Table of Contents
 - [Overview](#overview)
@@ -9,6 +9,7 @@ This guide covers how to use Youtarr's API for external integrations, including 
 - [Rate Limiting](#rate-limiting)
 - [Bookmarklet Setup](#bookmarklet-setup)
 - [Mobile Shortcuts](#mobile-shortcuts)
+- [Dashboards](#dashboards)
 - [Examples](#examples)
 - [Security Considerations](#security-considerations)
 - [Troubleshooting](#troubleshooting)
@@ -24,6 +25,8 @@ Youtarr provides an API endpoint that allows you to add YouTube videos to your d
 - **CLI Scripts**: Download individual videos
 
 > **Note**: API keys currently support **single video downloads only**. Playlists, channels, and batch operations are not supported via the API at this time. Use the web UI for those features.
+
+A second, read-only endpoint lets a dashboard such as Homarr or LobsterBoard show your library and download status. See [Dashboards](#dashboards).
 
 ## Authentication
 
@@ -41,7 +44,7 @@ There are two kinds of key, chosen when the key is created:
 | Key type | Reaches | Use it for |
 |----------|---------|------------|
 | Download key (default) | `POST /api/videos/download` | Bookmarklets, phone shortcuts, automation that queues videos |
-| Read-only status key | `GET /api/status/summary` | Dashboards and monitoring tools |
+| Read-only status key | `GET /api/status/summary` | [Dashboards](#dashboards) and monitoring tools |
 
 A key of one type is refused on the other endpoint with a 403, so a status key stored in a dashboard can never start a download.
 
@@ -136,7 +139,7 @@ Any other body fields are ignored. Folder layout (flat or one folder per video) 
 
 ### GET /api/status/summary
 
-A read-only snapshot for dashboards and monitoring tools: library totals, the download queue, the last finished run and the ten most recent downloads, in one request.
+A read-only snapshot for dashboards and monitoring tools: library totals, the download queue, the last finished run and the ten most recent downloads, in one request. Homarr and LobsterBoard read it for you; see [Dashboards](#dashboards).
 
 **Headers:**
 | Header | Required | Description |
@@ -334,6 +337,54 @@ Create an HTTP Request action with:
 - **Body**: `{"url": "%clipboard"}`
 
 Trigger it with a widget or when copying YouTube URLs.
+
+## Dashboards
+
+Homarr and LobsterBoard can show your Youtarr library and download status. Both read `GET /api/status/summary` with a read-only status key, so the key they store cannot start downloads.
+
+| Dashboard | Needs | Shows |
+|-----------|-------|-------|
+| [Homarr](https://homarr.dev) | Homarr 2.15.0 or newer | Channels, videos, storage used, the downloaded and failed counts of the last run, and the Youtarr and yt-dlp versions, in its Statistics widget |
+| [LobsterBoard](https://github.com/Curbob/LobsterBoard) | LobsterBoard 0.9.3 or newer | The same totals, plus what is downloading and queued, the last run result, and recent downloads with thumbnails |
+
+Both need Youtarr 1.94.0 or newer.
+
+### Before You Add Youtarr to a Dashboard
+
+1. **Create a status key.** Follow [Creating an API Key](#creating-an-api-key) and tick **Read-only status key**. Copy the key from the dialog; it is shown only once.
+2. **Find the address the dashboard should use.** Both dashboards want Youtarr's address with no path, for example `http://192.168.1.20:3087`, and add `/api/status/summary` themselves.
+
+**Note:** The dashboard's server makes the request, not your browser, so an address that works in your browser may not work there. From inside a dashboard's Docker container, `localhost` is that container, not Youtarr. Use the address of the machine Youtarr runs on, or the Youtarr container's name with port 3011 (for example `http://youtarr:3011`) when both containers share a Docker network. 3011 is the port Youtarr listens on inside its container; 3087 is the port published on the host.
+
+### Homarr
+
+1. In Homarr, open **Management -> Integrations** and add a new **Youtarr** integration.
+2. Enter Youtarr's address as the URL and the status key as the API key, then save.
+3. Add a **Statistics** widget to a board, or edit one you have, and pick the Youtarr metrics to show.
+
+Homarr's Statistics widget shows saved snapshots, not live values, which is why it has no queue metrics. Right-click the widget and choose **Refresh** to fetch new ones. The last-run counts stay empty until Youtarr has a finished run to report.
+
+If Homarr reports an **Authorization error**, the key is wrong or is a download key. A **Request error** means Homarr could not reach the address. The [Homarr 2.15.0 release notes](https://github.com/homarr-labs/homarr/releases/tag/v2.15.0) link to Homarr's own setup page.
+
+### LobsterBoard
+
+1. In LobsterBoard's editor, add the **Youtarr** widget from the Media Server section.
+2. Set **Service URL** to Youtarr's address and **API Key** to the status key, then save the layout.
+3. Choose a style: **Visual** shows the current state, what is downloading and queued, the last run, recent downloads as thumbnails, and the library totals; **Numbers** lists the totals, the queue, the last run, the latest download, and the Youtarr and yt-dlp versions.
+
+The key stays on the LobsterBoard server and is never sent to the browser. The thumbnails are loaded by your browser from YouTube (`i.ytimg.com`).
+
+If the widget says Youtarr rejected the API key, the key is wrong or is a download key. "Unexpected response from Youtarr" means the address is wrong or Youtarr is older than 1.94.0.
+
+### Dashboards Behind a Login Proxy
+
+If Youtarr sits behind Cloudflare Zero Trust, Authelia, or a similar proxy, give the dashboard an internal address that does not pass through the proxy. Where that is not possible, add a bypass for `/api/status/summary` the same way as for the download endpoint (see [Troubleshooting](#cors-error--blocked-by-external-auth-cloudflare-zero-trust-authelia-etc)). The bypass is safe only while Youtarr's own authentication is on.
+
+With `AUTH_ENABLED=false` Youtarr does not check keys at all, so enter any placeholder where the dashboard asks for one.
+
+### Other Dashboards
+
+Any tool that can request a JSON endpoint with a custom header can read the same data. See [GET /api/status/summary](#get-apistatussummary) for the fields.
 
 ## Examples
 
