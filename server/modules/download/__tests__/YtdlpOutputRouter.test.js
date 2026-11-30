@@ -27,7 +27,7 @@ const YtdlpOutputRouter = require('../YtdlpOutputRouter');
 // which of its texts the router broadcasts.
 const { botCheckText, http403Hint } = require('../../youtubeBlockAdvice');
 const videoActivity = require('../videoActivity');
-const { VIDEO_PERSISTED_MARKER } = require('../../constants/outputMarkers');
+const { VIDEO_PERSISTED_MARKER, DESTINATION_UNAVAILABLE_MARKER } = require('../../constants/outputMarkers');
 
 const makeMonitor = () => ({
   hasError: false,
@@ -78,6 +78,13 @@ describe('YtdlpOutputRouter', () => {
     expect(videoActivity.snapshot().videos.aaaaaaaaaaa.state).toBe('downloading');
     router.handleStdoutChunk(Buffer.from(`${VIDEO_PERSISTED_MARKER}aaaaaaaaaaa\n`));
     expect(videoActivity.snapshot().videos.aaaaaaaaaaa).toBeUndefined();
+  });
+
+  it('records a video the post-processor refused to move into a folder that looks unmounted', () => {
+    router.handleStdoutChunk(Buffer.from(`${DESTINATION_UNAVAILABLE_MARKER}aaaaaaaaaaa\n`));
+
+    expect([...router.destinationUnavailableIds]).toEqual(['aaaaaaaaaaa']);
+    expect(monitor.processProgress).not.toHaveBeenCalled();
   });
 
   it('releases an archive skip even when extraction never began', () => {

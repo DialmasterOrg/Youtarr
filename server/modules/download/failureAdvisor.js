@@ -23,6 +23,18 @@ const ADVICE = {
       'log names the folder and how much space it had; where downloads are ' +
       'staged depends on "External temp directory" in Settings.',
   },
+  'destination-unavailable': {
+    title: 'The destination folder looks unmounted',
+    message:
+      'This video was downloaded but not moved into your library, because ' +
+      'the folder it belongs in is missing, empty or unreadable, or most ' +
+      'videos saved there are gone. That is how a drive or network share ' +
+      'that is not mounted looks. Check that the drive or network share is ' +
+      'mounted (or fix the volume mapping), then download the video again. ' +
+      'If you removed those videos yourself, run a rescan under Maintenance ' +
+      '& Rescan in Settings, and choose "Rescan anyway" if it holds back ' +
+      'videos you know you removed. The server log names the folder.',
+  },
   // The YouTube refusals are worded in youtubeBlockAdvice, with every other
   // text about them.
   ...YOUTUBE_BLOCK_ADVICE,
@@ -49,6 +61,13 @@ const REGISTRY = [
     matches: (video, context) =>
       Boolean(context.outOfSpaceVideoIds && context.outOfSpaceVideoIds.has(video.youtubeId)),
     keyFor: () => 'temp-out-of-space',
+  },
+  {
+    // Reported by the post-processor itself (libraryRootCheck refused the
+    // move); yt-dlp's own error only says its command failed.
+    matches: (video, context) =>
+      Boolean(context.destinationUnavailableIds && context.destinationUnavailableIds.has(video.youtubeId)),
+    keyFor: () => 'destination-unavailable',
   },
   {
     matches: (video, context) => {

@@ -1197,6 +1197,18 @@ describe('downloadJobFinalizer', () => {
         });
       });
 
+      it('diagnoses a video the post-processor refused to move into a folder that looks unmounted', async () => {
+        const failure = make403Failure({ youtubeId: 'blockedvid1', error: 'Command returned error code 1' });
+        primeFailure(failure);
+
+        await finalizeDownloadJob(makeContext({
+          code: 1,
+          router: makeRouter({ destinationUnavailableIds: new Set(['blockedvid1']) }),
+        }));
+
+        expect(failure.diagnosisKey).toBe('destination-unavailable');
+      });
+
       it('finalizes normally when the advisor throws', async () => {
         const failure = make403Failure();
         primeFailure(failure);
