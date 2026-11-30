@@ -11,7 +11,7 @@ const storageUsage = require('./storageUsage');
 const { STORED_BYTES_SQL } = storageUsage;
 const storageGuard = require('./storageGuard');
 const { REMOVAL_REASONS, removedColumns } = require('./videoRemovalState');
-const { checkLibraryAvailable, isUnderLibraryCheckPath, libraryCheckCoversRows } = require('./libraryRootCheck');
+const { checkLibraryAvailable, isUnderLibraryCheckPath, libraryCheckCoversRows, folderHoldsPresentVideos } = require('./libraryRootCheck');
 
 // Oldest-first removal (free-space and total-usage strategies) works in
 // batches and stops after a bounded number of them per run.
@@ -90,9 +90,12 @@ class VideoDeletionModule {
         ? path.dirname(filePath)
         : path.dirname(path.dirname(filePath));
 
+      // Same rule as the sweep: an empty folder that present videos are still
+      // on record in stays (see folderHoldsPresentVideos).
       const removed = await cleanupEmptyChannelDirectory(channelDir, baseDir, {
         includeIgnorableFiles: true,
-        anyDepth
+        anyDepth,
+        keepIf: (dir) => folderHoldsPresentVideos(dir, Video)
       });
 
       // With anyDepth the folders above are the user's own layout, not ones
@@ -541,6 +544,19 @@ ${excludeClause}        ORDER BY timeCreated ASC
       return { removed, errors, skipped: block };
     }
 
+    // An empty folder that present videos are still on record in stays (see
+    // folderHoldsPresentVideos). A lookup that fails keeps the folder and is
+    // reported with the run.
+    const keepIf = async (dir) => {
+      try {
+        return await folderHoldsPresentVideos(dir, Video);
+      } catch (err) {
+        logger.warn({ err, dir }, '[Orphan Cleanup] Could not check which videos are stored in an empty folder; keeping it');
+        errors.push(err.message);
+        return true;
+      }
+    };
+
     try {
       const topLevelDirs = await listSubdirectories(baseDir);
 
@@ -556,7 +572,8 @@ ${excludeClause}        ORDER BY timeCreated ASC
             const channelDirs = await listSubdirectories(dir);
             for (const channelDir of channelDirs) {
               const wasRemoved = await cleanupEmptyChannelDirectory(channelDir, baseDir, {
-                includeIgnorableFiles: true
+                includeIgnorableFiles: true,
+                keepIf
               });
               if (wasRemoved) {
                 removed.push(channelDir);
@@ -571,7 +588,8 @@ ${excludeClause}        ORDER BY timeCreated ASC
         } else {
           // Root-level channel directory
           const wasRemoved = await cleanupEmptyChannelDirectory(dir, baseDir, {
-            includeIgnorableFiles: true
+            includeIgnorableFiles: true,
+            keepIf
           });
           if (wasRemoved) {
             removed.push(dir);

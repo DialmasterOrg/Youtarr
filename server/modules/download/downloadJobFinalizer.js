@@ -355,6 +355,7 @@ async function finalizeDownloadJob({
         httpForbiddenDetected,
         botDetected,
         outOfSpaceVideoIds,
+        destinationUnavailableIds: router.destinationUnavailableIds,
       });
     } catch (err) {
       logger.error({ err, jobId }, 'Failure advisor threw; continuing without diagnoses');

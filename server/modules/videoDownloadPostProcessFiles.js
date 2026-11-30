@@ -14,7 +14,7 @@ const { slimInfoJson } = require('./infoJsonSlimmer');
 const { JobVideoDownload, Video } = require('../models');
 const videoPersistence = require('./videoPersistence');
 const { channelFolderCreationBlock } = require('./libraryRootCheck');
-const { VIDEO_PERSISTED_MARKER } = require('./constants/outputMarkers');
+const { VIDEO_PERSISTED_MARKER, DESTINATION_UNAVAILABLE_MARKER } = require('./constants/outputMarkers');
 const { CHANNEL_THUMBNAIL_SCALE_FILTER } = require('./constants/channelThumbnail');
 const { buildChannelUrl } = require('./constants/youtube');
 const logger = require('../logger');
@@ -794,7 +794,12 @@ async function channelFolderBlock(channelFolder) {
           },
           '[Post-Process] The destination folder looks unmounted; not moving this video into it'
         );
-        logger.error({ videoDirectory }, '[Post-Process] Files remain in temp location');
+        logger.error({ videoDirectory }, '[Post-Process] The video was not saved; the job\'s cleanup removes its temp files');
+        // Tell the parent why, and wait for the write: stdout is a pipe here,
+        // and exiting would drop a line still queued on it.
+        await new Promise((resolve) => {
+          process.stdout.write(`${DESTINATION_UNAVAILABLE_MARKER}${id}\n`, resolve);
+        });
         process.exit(1);
         return;
       }
