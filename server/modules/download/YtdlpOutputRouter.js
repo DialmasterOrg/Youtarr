@@ -8,7 +8,7 @@ const logger = require('../../logger');
 const MessageEmitter = require('../messageEmitter');
 const filesystem = require('../filesystem');
 const { JobVideoDownload } = require('../../models');
-const { VIDEO_PERSISTED_MARKER } = require('../constants/outputMarkers');
+const { VIDEO_PERSISTED_MARKER, DESTINATION_UNAVAILABLE_MARKER } = require('../constants/outputMarkers');
 const { containsHttp403, isSabrRestriction } = require('./ytdlpStderrSignals');
 const { isBotCheck } = require('../ytdlpBotCheck');
 const { botCheckText, http403Hint } = require('../youtubeBlockAdvice');
@@ -53,6 +53,9 @@ class YtdlpOutputRouter {
     // as downloaded.
     this.archiveSkippedIds = new Set();
     this.filterSkippedCount = 0;
+    // Videos the post-processor refused to move because their destination
+    // folder looks unmounted; the finalizer turns these into a diagnosis.
+    this.destinationUnavailableIds = new Set();
     this.downloadedIds = new Set();
     this.stderrBuffer = '';
     // Partial stderr line waiting on its newline, so a split line never
@@ -124,6 +127,11 @@ class YtdlpOutputRouter {
           const youtubeId = line.slice(VIDEO_PERSISTED_MARKER.length).trim();
           MessageEmitter.emitMessage('broadcast', null, 'download', 'videosUpdated', { youtubeId });
           videoActivity.finish(this.jobId, youtubeId);
+          return;
+        }
+
+        if (line.startsWith(DESTINATION_UNAVAILABLE_MARKER)) {
+          this.destinationUnavailableIds.add(line.slice(DESTINATION_UNAVAILABLE_MARKER.length).trim());
           return;
         }
 

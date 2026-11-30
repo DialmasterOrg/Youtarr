@@ -168,6 +168,35 @@ describe('failureAdvisor', () => {
     });
   });
 
+  describe('destination-unavailable advice', () => {
+    const moveRefused = () => failedVideo({ error: 'Command returned error code 1' });
+
+    it('diagnoses a video the post-processor refused to move into a folder that looks unmounted', () => {
+      const videos = [moveRefused()];
+      const diagnoses = adviseFailures(videos, context({ destinationUnavailableIds: new Set(['abc123def45']) }));
+
+      expect(videos[0].diagnosisKey).toBe('destination-unavailable');
+      expect(diagnoses).toEqual([expect.objectContaining({ key: 'destination-unavailable', count: 1 })]);
+      expect(diagnoses[0].message).toMatch(/not mounted/i);
+      expect(diagnoses[0].message).toMatch(/server log names the folder/i);
+    });
+
+    it('points to "Rescan anyway", since a plain rescan holds back the videos of a folder that looks unmounted', () => {
+      const [diagnosis] = adviseFailures([moveRefused()], context({ destinationUnavailableIds: new Set(['abc123def45']) }));
+
+      expect(diagnosis.message).toMatch(/check that the drive or network share is mounted/i);
+      expect(diagnosis.message).toMatch(/"Rescan anyway"/);
+    });
+
+    it('leaves another failed post-processing step undiagnosed', () => {
+      const videos = [moveRefused()];
+      const diagnoses = adviseFailures(videos, context({ destinationUnavailableIds: new Set(['othervideo1']) }));
+
+      expect(videos[0].diagnosisKey).toBeUndefined();
+      expect(diagnoses).toEqual([]);
+    });
+  });
+
   describe('aggregation', () => {
     it('dedupes repeated diagnoses into one entry with a count', () => {
       const videos = [failedVideo(), failedVideo({ youtubeId: 'second00000' }), failedVideo({ youtubeId: 'third000000' })];

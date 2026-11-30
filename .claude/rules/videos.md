@@ -70,7 +70,8 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - One download into a bare mount point makes it non-empty, so `checkLibraryAvailable` adds a probe: 20 random present rows' stored paths, `not-found` when under half exist (cached 30 s, fails open).
 - The post-processor asks `channelFolderCreationBlock` before creating a channel folder (the pause runs at job start, never for a `__subfolder`): one created on a bare mount point would vouch for every gone video.
 - That check skips an existing channel folder, reads only the destination's storage unit (a sibling share may hang), samples only that unit's rows and paths, and passes after 10 s or on error.
-- Only it reports `subfolder-missing`: an absent `__subfolder` with videos on record blocks the move (the root dropped or was remapped); with none it is new, and the root decides.
+- Only it reports `subfolder-missing`: an absent `__subfolder` with present videos on record blocks the move (the root dropped or was remapped); with none it is new or was emptied, and the root decides.
+- An empty root, or an empty or absent `__subfolder`, stops downloads (pause and this check) only for present rows (`onRecordWhere`, #1100): cleanup removes the folders it empties, and leftover missing rows would block every later download.
 - Every writer except the rescan uses `checkLibraryAvailable`; the rescan uses `checkLibraryRoot` plus its gate, because stale paths after files were moved by hand are what it repairs.
 - `libraryCheckCoversRows(check, Video, where)` (a `LIKE` on both path columns, wildcards escaped) decides whether a failing check covers any matching row, so an empty `__subfolder` no row is stored in blocks nothing; `isUnderLibraryCheckPath` and `isRowUnderLibraryCheck` cover one file or row.
 - The file check runs the check lazily, once per pass and only when a row would be marked missing, holds back the rows it covers, and returns them as `libraryWarning` (`{ reason, path, message, heldBack }`).
@@ -79,6 +80,7 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - `POST /api/maintenance/rescan-files` with `ignoreLibraryCheck: true` skips the check and the gate ("Rescan anyway"); the scheduled task never passes it, and the run record says the check was skipped.
 - Rescan anyway is offered for `empty`, `subfolder-empty` and `not-found` (with present rows to mark), or when the last run held rows back; its dialog shows the count (`presentCovered`) and requires a checkbox, since a moved library looks the same.
 - Automatic cleanup and the orphan folder sweep record a `skipped` run while the check covers present rows (`_libraryBlock`; a dry run never checks; the sweep removes an empty `__subfolder` nothing is stored in, which clears the check).
+- The orphan sweep and the post-delete cleanup (`keepIf`) keep an empty channel folder any present row is stored in: until a rescan marks those rows missing, the folder is what tells the probe and the gate they were deleted on purpose.
 - Manual deletes (`deleteVideos`, `deleteVideosByYoutubeIds`) refuse each covered video with the message rather than stamping a row whose file may sit on an unmounted share: one check per batch, fail-open if the check itself throws.
 - Job recovery likewise leaves the removal columns alone when it cannot find the file.
 - Deletes remove a folder recursively only at the exact per-video position under the downloads root. Elsewhere they unlink the video's own files, then remove the folder only if it is named for that video and empty (#941).
