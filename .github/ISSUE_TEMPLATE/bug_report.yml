@@ -1,0 +1,84 @@
+name: Bug Report
+description: Report a bug
+labels: ['Triage']
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: 'A clear and concise description of what the bug is.'
+    validations:
+      required: true
+  - type: textarea
+    id: current-behavior
+    attributes:
+      label: Current Behavior
+      description: 'A clear and concise description of what is currently happening.'
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: To reproduce
+      description: 'Steps to reproduce the behavior:'
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. Scroll down to '...'
+        4. See error
+        5. If applicable, share the channel link
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: 'A clear and concise description of what you expected to happen.'
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: 'Add any other context about the problem here.'
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Provide the version information for Youtarr and yt-dlp
+      placeholder: |
+        Youtarr: vX.X.X
+        yt-dlp: vX.X.X.X
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Server logs
+      description: 'Go to the Logging tab, download the logs, and upload/paste any relevant logs of the bug. Change the log level to debug to gather additional logs (if necessary).'
+      render: log
+    validations:
+      required: true
+  - type: textarea
+    id: possible-solution
+    attributes:
+      label: Possible Solution
+      description: 'Possible solution to the problem, if you have any ideas.'
+    validations:
+      required: false
+  - type: upload
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: 'If applicable, add screenshots for additional context.'
+    validations:
+      required: false
+  - type: checkboxes
+    id: agreements
+    attributes:
+      label: 'I have verified the following:'
+      description: I have verified that this bug report has not been reported before.
+      options:
+        - label: This bug report has not been reported before
+          required: true
