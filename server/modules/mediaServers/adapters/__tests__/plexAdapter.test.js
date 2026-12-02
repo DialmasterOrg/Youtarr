@@ -186,8 +186,9 @@ describe('PlexAdapter', () => {
       axios.get.mockResolvedValue({ data: { MediaContainer: { Metadata: [] } } });
       const adapter = new PlexAdapter(cfg);
       await adapter.resolveItemIdByFilepath('/data/x.mp4');
-      // enumeration + sections: 2 (configured), 37 (movie), 42 (show). Music/photo skipped.
-      expect(axios.get).toHaveBeenCalledTimes(4);
+      // enumeration + sections: 2 (configured), 37 (movie). Music/photo skipped,
+      // and so is the show section 42 because the file is not named like an episode.
+      expect(axios.get).toHaveBeenCalledTimes(3);
       const queried = axios.get.mock.calls.slice(1).map((c) => c[0]);
       expect(queried.some((u) => u.includes('/library/sections/40/all'))).toBe(false);
       expect(queried.some((u) => u.includes('/library/sections/41/all'))).toBe(false);
@@ -264,6 +265,48 @@ describe('PlexAdapter', () => {
       const adapter = new PlexAdapter(cfg);
       const resolved = await adapter.resolveItemIdsByFilepaths(['/data/__New/Ch/v [aaa].mp4']);
       expect(resolved.get('/data/__New/Ch/v [aaa].mp4')).toBe('200');
+    });
+
+    describe('show sections', () => {
+      const MOVIE_AND_SHOW = [
+        { key: '1', type: 'movie', title: 'Movies' },
+        { key: '2', type: 'show', title: 'TV' },
+      ];
+      const mockSectionListings = (listings) => {
+        axios.get.mockImplementation(async (url) => {
+          if (url.endsWith('/library/sections')) {
+            return { data: { MediaContainer: { Directory: MOVIE_AND_SHOW } } };
+          }
+          const match = url.match(/\/library\/sections\/(\d+)\/all$/);
+          return { data: { MediaContainer: { Metadata: listings[match[1]] || [] } } };
+        });
+      };
+      const sectionCall = (id) =>
+        axios.get.mock.calls.find((c) => c[0].endsWith(`/library/sections/${id}/all`));
+
+      test('lists a show section with type=4 when a file is named like an episode', async () => {
+        const target = '/data/__TV/Show/Season 2024/S2024E03151200 - Title [abcdefghijk].mp4';
+        mockSectionListings({
+          2: [{ ratingKey: '555', Media: [{ Part: [{ file: '/plex/TV/Show/Season 2024/S2024E03151200 - Title [abcdefghijk].mp4' }] }] }],
+        });
+
+        const adapter = new PlexAdapter(cfg);
+        const resolved = await adapter.resolveItemIdsByFilepaths([target]);
+
+        expect(resolved.get(target)).toBe('555');
+        expect(sectionCall('2')[1].params).toEqual(expect.objectContaining({ type: 4 }));
+        expect(sectionCall('1')[1].params).not.toHaveProperty('type');
+      });
+
+      test('skips show sections when no file is named like an episode', async () => {
+        mockSectionListings({});
+
+        const adapter = new PlexAdapter(cfg);
+        await adapter.resolveItemIdsByFilepaths(['/data/__New/Ch/v [aaa].mp4']);
+
+        expect(sectionCall('1')).toBeDefined();
+        expect(sectionCall('2')).toBeUndefined();
+      });
     });
 
     test('makes no requests for an empty batch', async () => {

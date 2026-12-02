@@ -22,6 +22,7 @@ const UNCLAIMED_SERVER_SENTINEL = 'UNCLAIMED_SERVER';
 // Plex metadata type for episode leaves. Listing a show section's /all returns
 // show-level items with no file parts; ?type=4 lists the episodes instead.
 const PLEX_TYPE_EPISODE = 4;
+const EPISODE_NAME_PATTERN = /S\d+E\d+/i;
 
 // Server-local accountID of the server owner: always 1 in /accounts and the
 // play-history endpoint. The owner's watch state comes from section listings
@@ -186,8 +187,16 @@ class PlexAdapter extends BaseAdapter {
     // Music sections must be queried with type=10 (tracks): the default /all
     // for an 'artist' section returns artists, which carry no file paths.
     const hasAudio = targets.some((p) => /\.mp3$/i.test(p));
+    // Show sections are only listed for episode-named files: an episode listing
+    // covers every show on the server and is re-fetched on each polling round.
+    const mayBeEpisode = targets.some((p) => EPISODE_NAME_PATTERN.test(extractBasename(p)));
     const sources = [
-      ...sections.video.map((id) => ({ id, params: {} })),
+      ...sections.video
+        .filter((id) => mayBeEpisode || !sections.shows.includes(id))
+        .map((id) => ({
+          id,
+          params: sections.shows.includes(id) ? { type: PLEX_TYPE_EPISODE } : {},
+        })),
       ...(hasAudio ? sections.music.map((id) => ({ id, params: { type: 10 } })) : []),
     ];
     for (const { id: libraryId, params } of sources) {
