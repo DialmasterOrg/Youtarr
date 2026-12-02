@@ -7,6 +7,7 @@ import { renderWithProviders } from '../../../../test-utils';
 jest.mock('../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
     subfolders: ['__Kids'],
+    tvSubfolders: [],
     loading: false,
     error: null,
     refetch: jest.fn(),

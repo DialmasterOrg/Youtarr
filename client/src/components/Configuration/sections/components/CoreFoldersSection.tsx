@@ -39,7 +39,7 @@ export interface CoreFoldersSectionProps {
 /** Settings > Core: the downloads folder and the default subfolder. */
 export function CoreFoldersSection({ config, deploymentEnvironment, onConfigChange, token }: CoreFoldersSectionProps) {
   const phone = useMediaQuery(PHONE_QUERY);
-  const { subfolders, loading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading, createSubfolder } = useSubfolders(token);
   const [addOpen, setAddOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [pendingDefault, setPendingDefault] = useState<PendingDefault | null>(null);
@@ -69,7 +69,7 @@ export function CoreFoldersSection({ config, deploymentEnvironment, onConfigChan
         <div className={cn(phone ? 'px-4 py-3.5' : 'px-5 py-4')}>
           <div className="md:max-w-md">
             <SubfolderAutocomplete mode="global" value={config.defaultSubfolder || null} onChange={requestDefault}
-              subfolders={subfolders} loading={loading} label="Default Subfolder" showAddAction={false}
+              subfolders={subfolders} tvSubfolders={tvSubfolders} loading={loading} label="Default Subfolder" showAddAction={false}
               helperText="Where untracked channels and channels set to 'Default Subfolder' download. No subfolder: the root of the downloads folder." />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">

@@ -149,6 +149,7 @@ Youtarr must be running at the scheduled time; missed occurrences are not replay
 - **Default**: `""` (empty - downloads to root directory)
 - **Description**: Default download location for untracked channels and channels set to use "Default Subfolder"
 - **Note**: Subfolders are prefixed with `__` on the filesystem (e.g., setting `Sports` creates `__Sports/`)
+- **New installs**: A brand-new install whose downloads folder is empty (it holds nothing but `__` folders and hidden entries) starts with `Videos`, so downloads save into `__Videos/`. Existing installs are never changed.
 - **Channel Subfolder Semantics**:
   - **"Default Subfolder"** (NULL in database): Channel uses this global default setting
   - **"No Subfolder"** (special value): Channel explicitly downloads to root directory, ignoring the global default

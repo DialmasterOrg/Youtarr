@@ -88,7 +88,39 @@ const runRouteHandlers = async (app, method, routePath, req, res) => {
   }
 };
 
+/**
+ * Registers jest.doMock stand-ins for the tvShows modules (no TV folders), so
+ * a harness that mocks the database by hand never loads their real models.
+ * Call it where the harness registers its other module mocks.
+ */
+const mockTvShowsModules = () => {
+  const libraryLayouts = {
+    load: jest.fn().mockResolvedValue(undefined),
+    layoutOf: jest.fn().mockReturnValue('videos'),
+    isTvFolder: jest.fn().mockReturnValue(false),
+    hasTvFolders: jest.fn().mockReturnValue(false),
+    tvFolderNames: jest.fn().mockReturnValue([]),
+    noteFolder: jest.fn(),
+    forgetFolder: jest.fn(),
+    reset: jest.fn(),
+  };
+  const folderChoice = {
+    videosFolderProblem: jest.fn().mockReturnValue(null),
+    channelFolderProblem: jest.fn().mockReturnValue(null),
+  };
+  const mainFolder = {
+    describeMainFolderUse: jest.fn().mockResolvedValue({
+      inUse: false, channels: 0, playlists: 0, isDefault: false, folders: [],
+    }),
+  };
+  jest.doMock('../modules/tvShows/libraryLayouts', () => libraryLayouts);
+  jest.doMock('../modules/tvShows/folderChoice', () => folderChoice);
+  jest.doMock('../modules/tvShows/mainFolder', () => mainFolder);
+  jest.doMock('../modules/tvShows', () => ({ libraryLayouts, folderChoice, mainFolder }));
+};
+
 module.exports = {
+  mockTvShowsModules,
   findRouteHandlers,
   findRouteHandler,
   runRouteHandlers

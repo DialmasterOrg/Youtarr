@@ -12,6 +12,7 @@ jest.mock('../../../../hooks/useConfig', () => ({
 jest.mock('../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
     subfolders: [],
+    tvSubfolders: [],
     loading: false,
     error: null,
     refetch: jest.fn(),

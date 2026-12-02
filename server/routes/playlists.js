@@ -17,7 +17,7 @@ const SIGN_IN_DEMANDED_WITH_COOKIES = 'YouTube asked for a sign-in even though c
 
 const playlistNotFoundMessage = (err) => (err.usedCookies ? NOT_FOUND_WITH_COOKIES : NOT_FOUND_WITHOUT_COOKIES);
 
-function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, membersAccess = null }) {
+function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, folderChoice, membersAccess = null }) {
   const router = express.Router();
   const { Playlist, PlaylistVideo, Video } = models;
   const downloadDeps = { PlaylistVideo, Video, playlistModule, downloadModule, storageGuard };
@@ -62,10 +62,12 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
   const validateOverrideSettings = createOverrideSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
   const validateSubscribeSettings = createSubscribeSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
 
   const logBgFailure = (req, playlistId, op) => (err) => {
@@ -449,7 +451,7 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *       200:
    *         description: Applied settings
    *       400:
-   *         description: Invalid default_sub_folder, sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
+   *         description: Invalid default_sub_folder (including a TV show folder, or the main folder while TV show folders exist), sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
    *       404:
    *         description: Playlist not found
    *       500:
@@ -462,6 +464,8 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
     if (defaultSubFolderInvalid(updates.default_sub_folder)) {
       return res.status(400).json({ error: 'Invalid default_sub_folder' });
     }
+    const folderProblem = folderChoice.videosFolderProblem(updates.default_sub_folder, { emptyMeans: 'main' });
+    if (folderProblem) return res.status(400).json({ error: folderProblem });
     if ('sort_order' in updates && !VALID_SORT_ORDERS.has(updates.sort_order)) {
       return res.status(400).json({ error: 'Invalid sort_order; expected default or reversed' });
     }

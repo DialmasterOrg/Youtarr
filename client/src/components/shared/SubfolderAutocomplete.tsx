@@ -26,6 +26,8 @@ interface SubfolderOption {
   isSpecial: boolean;
   isAddNew: boolean;
   group: 'special' | 'subfolders' | 'actions';
+  /** When set, the option stays listed but cannot be chosen; this is the reason shown under it */
+  disabledReason?: string;
 }
 
 type SubfolderMode = 'global' | 'channel' | 'download';
@@ -37,6 +39,8 @@ interface SubfolderAutocompleteProps {
   onChange: (value: string | null, meta?: { isNewlyCreated?: boolean }) => void;
   /** List of existing subfolders (with __ prefix from API) */
   subfolders: string[];
+  /** Subfolders (with __ prefix) that are TV show folders: listed, but not selectable */
+  tvSubfolders?: string[];
   /** Global default subfolder for display purposes (without __ prefix) */
   defaultSubfolderDisplay?: string | null;
   /** Mode determines available options */
@@ -58,6 +62,9 @@ interface SubfolderAutocompleteProps {
 }
 
 const ADD_NEW_SENTINEL = '__ADD_NEW__';
+const NO_TV_SUBFOLDERS: string[] = [];
+const TV_FOLDER_REASON = 'TV show folders are set per channel, in Channel Settings.';
+const MAIN_FOLDER_REASON = 'The main folder is not available while TV show folders exist.';
 
 /**
  * Reusable subfolder autocomplete component
@@ -70,6 +77,7 @@ export function SubfolderAutocomplete({
   value,
   onChange,
   subfolders,
+  tvSubfolders = NO_TV_SUBFOLDERS,
   defaultSubfolderDisplay,
   mode,
   disabled = false,
@@ -108,6 +116,8 @@ export function SubfolderAutocomplete({
   // Build options based on mode
   const options = useMemo((): SubfolderOption[] => {
     const opts: SubfolderOption[] = [];
+    // The main folder cannot be chosen once any TV show folder exists
+    const mainFolderReason = tvSubfolders.length > 0 ? MAIN_FOLDER_REASON : undefined;
 
     // Add special options based on mode
     if (mode === 'global') {
@@ -118,6 +128,7 @@ export function SubfolderAutocomplete({
         isSpecial: true,
         isAddNew: false,
         group: 'special',
+        disabledReason: mainFolderReason,
       });
     } else if (mode === 'channel') {
       // "No Subfolder" option - maps to null (backwards compatible root)
@@ -127,6 +138,7 @@ export function SubfolderAutocomplete({
         isSpecial: true,
         isAddNew: false,
         group: 'special',
+        disabledReason: mainFolderReason,
       });
 
       // "Default Subfolder" option - maps to ##USE_GLOBAL_DEFAULT##
@@ -157,6 +169,7 @@ export function SubfolderAutocomplete({
         isSpecial: true,
         isAddNew: false,
         group: 'special',
+        disabledReason: mainFolderReason,
       });
 
       // "Use Global Default" option - uses global default subfolder
@@ -179,6 +192,7 @@ export function SubfolderAutocomplete({
         isSpecial: false,
         isAddNew: false,
         group: 'subfolders',
+        disabledReason: tvSubfolders.includes(folder) ? TV_FOLDER_REASON : undefined,
       });
     });
 
@@ -186,7 +200,7 @@ export function SubfolderAutocomplete({
     // This makes it reliably clickable in tests without depending on Radix Select portal events.
 
     return opts;
-  }, [mode, allSubfolders, defaultSubfolderDisplay, noOverrideLabel]);
+  }, [mode, allSubfolders, tvSubfolders, defaultSubfolderDisplay, noOverrideLabel]);
 
   // Find the current option based on value
   const currentOption = useMemo((): SubfolderOption | null => {
@@ -289,6 +303,33 @@ export function SubfolderAutocomplete({
     ? (currentOption.value === null ? '__NULL_SELECT__' : currentOption.value)
     : '__NULL_SELECT__';
 
+  const renderOptionLabel = (option: SubfolderOption) => (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+      {option.isAddNew && <AddIcon size={14} style={{ color: 'var(--primary)' }} />}
+      {option.isSpecial && (option.value === null || option.value === ROOT_SENTINEL) && (
+        <FolderOffIcon size={14} style={{ color: 'var(--muted-foreground)' }} />
+      )}
+      {option.isSpecial && option.value === GLOBAL_DEFAULT_SENTINEL && (
+        <SettingsIcon size={14} style={{ color: 'var(--muted-foreground)' }} />
+      )}
+      <Typography
+        component="span"
+        variant="body2"
+        style={{
+          fontStyle: option.isSpecial ? 'italic' : 'normal',
+          color: option.isAddNew
+            ? 'var(--primary)'
+            : option.isSpecial
+            ? 'var(--muted-foreground)'
+            : undefined,
+          fontWeight: option.isAddNew ? 500 : undefined,
+        }}
+      >
+        {option.label}
+      </Typography>
+    </span>
+  );
+
   const hasSubfolders = options.some((o) => o.group === 'subfolders');
   const hasActions = options.some((o) => o.group === 'actions');
 
@@ -338,6 +379,8 @@ export function SubfolderAutocomplete({
           disabled={disabled || loading}
           label={label}
           fullWidth
+          // Radix would copy the selected item's content, reason caption included, into the trigger
+          renderValue={() => (currentOption ? renderOptionLabel(currentOption) : null)}
           open={isOpen}
           onOpen={() => setIsOpen(true)}
           onClose={() => setIsOpen(false)}
@@ -346,32 +389,15 @@ export function SubfolderAutocomplete({
         {options.map((option, idx) => {
           const optValue = option.value === null ? '__NULL_SELECT__' : option.value ?? '';
 
-          const menuItemContent = (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
-              {option.isAddNew && <AddIcon size={14} style={{ color: 'var(--primary)' }} />}
-              {option.isSpecial && (option.value === null || option.value === ROOT_SENTINEL) && (
-                <FolderOffIcon size={14} style={{ color: 'var(--muted-foreground)' }} />
-              )}
-              {option.isSpecial && option.value === GLOBAL_DEFAULT_SENTINEL && (
-                <SettingsIcon size={14} style={{ color: 'var(--muted-foreground)' }} />
-              )}
-              <Typography
-                component="span"
-                variant="body2"
-                style={{
-                  fontStyle: option.isSpecial ? 'italic' : 'normal',
-                  color: option.isAddNew
-                    ? 'var(--primary)'
-                    : option.isSpecial
-                    ? 'var(--muted-foreground)'
-                    : undefined,
-                  fontWeight: option.isAddNew ? 500 : undefined,
-                }}
-              >
-                {option.label}
+          const menuItemContent = renderOptionLabel(option);
+          const menuItemBody = option.disabledReason ? (
+            <span style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+              {menuItemContent}
+              <Typography variant="caption" color="text.secondary" style={{ display: 'block', whiteSpace: 'normal' }}>
+                {option.disabledReason}
               </Typography>
             </span>
-          );
+          ) : menuItemContent;
 
           // Insert dividers between groups
           const prevOption = options[idx - 1];
@@ -382,8 +408,8 @@ export function SubfolderAutocomplete({
           return (
             <React.Fragment key={`${optValue}-${idx}`}>
               {showDivider && <Divider style={{ margin: '4px 0' }} />}
-              <MenuItem value={optValue}>
-                {menuItemContent}
+              <MenuItem value={optValue} disabled={Boolean(option.disabledReason)}>
+                {menuItemBody}
               </MenuItem>
             </React.Fragment>
           );

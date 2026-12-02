@@ -59,6 +59,7 @@ function makeApp() {
     isBusyError: jest.fn((error) => error?.code === 'COOKIE_TEST_IN_PROGRESS'),
   };
   const getLoggingStatus = jest.fn(() => LOGGING_STATUS);
+  const folderChoice = { videosFolderProblem: jest.fn(() => null) };
   app.use(createConfigRoutes({
     verifyToken,
     configModule,
@@ -69,12 +70,13 @@ function makeApp() {
     cookieTest,
     cookieTestRateLimiter,
     getLoggingStatus,
+    folderChoice,
   }));
   // eslint-disable-next-line no-unused-vars -- Express identifies error handlers by 4-arg arity.
   app.use((err, _req, res, _next) => {
     res.status(500).json({ error: err.message });
   });
-  return { app, configModule, cookieDetails, cookieTest };
+  return { app, configModule, cookieDetails, cookieTest, folderChoice };
 }
 
 beforeEach(() => {
@@ -640,6 +642,151 @@ describe('POST /updateconfig', () => {
       const res = await supertest(app).post('/updateconfig').send({ darkModeEnabled: true });
       expect(res.status).toBe(200);
       expect(configModule.updateConfig.mock.calls[0][0].arrBridgeMinTvMinutes).toBe(10);
+    });
+  });
+
+  describe('folder rules', () => {
+    const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
+    const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+
+    test('refuses defaultSubfolder "" while the main folder is unavailable and saves nothing', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.defaultSubfolder = 'Videos';
+      folderChoice.videosFolderProblem.mockReturnValue(MAIN_FOLDER_UNAVAILABLE_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: '' });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('', { emptyMeans: 'main' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: MAIN_FOLDER_UNAVAILABLE_MESSAGE });
+      expect(configModule.updateConfig).not.toHaveBeenCalled();
+    });
+
+    test('saves a defaultSubfolder the folder rules allow', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+
+      const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: 'Kids' });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Kids', { emptyMeans: 'main' });
+      expect(res.status).toBe(200);
+      expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultSubfolder: 'Kids' }));
+    });
+
+    test('does not judge a stored defaultSubfolder the request does not send', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.defaultSubfolder = 'Shows';
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({ darkModeEnabled: true });
+
+      expect(res.status).toBe(200);
+      expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
+    });
+
+    test('does not judge an unchanged defaultSubfolder, even one the folder rules would refuse', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.defaultSubfolder = 'Shows';
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: 'Shows' });
+
+      expect(res.status).toBe(200);
+      expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
+      expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultSubfolder: 'Shows' }));
+    });
+
+    test('does not judge an unchanged Sonarr/Radarr category subfolder', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      const categories = [{ name: 'tv', subfolder: 'Shows' }, { name: 'movies', subfolder: null }];
+      configModule._config.arrBridgeCategories = categories;
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({ arrBridgeCategories: categories });
+
+      expect(res.status).toBe(200);
+      expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
+      expect(configModule.updateConfig.mock.calls[0][0].arrBridgeCategories).toEqual(categories);
+    });
+
+    test('judges a Sonarr/Radarr category subfolder that changed', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.arrBridgeCategories = [{ name: 'tv', subfolder: 'Kids' }];
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({
+        arrBridgeCategories: [{ name: 'tv', subfolder: 'Shows' }],
+      });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'none' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: `Sonarr/Radarr categories: ${TV_FOLDER_PER_CHANNEL_MESSAGE}` });
+      expect(configModule.updateConfig).not.toHaveBeenCalled();
+    });
+
+    test('judges a new Sonarr/Radarr category beside an unchanged one', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.arrBridgeCategories = [{ name: 'tv', subfolder: 'Shows' }];
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({
+        arrBridgeCategories: [{ name: 'tv', subfolder: 'Shows' }, { name: 'anime', subfolder: 'Shows' }],
+      });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(400);
+      expect(configModule.updateConfig).not.toHaveBeenCalled();
+    });
+
+    test('refuses a Sonarr/Radarr category subfolder the folder rules refuse and saves nothing', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      folderChoice.videosFolderProblem.mockImplementation(
+        (value) => (value === 'Shows' ? TV_FOLDER_PER_CHANNEL_MESSAGE : null)
+      );
+
+      const res = await supertest(app).post('/updateconfig').send({
+        arrBridgeCategories: [{ name: 'movies', subfolder: null }, { name: 'tv', subfolder: 'Shows' }],
+      });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledTimes(1);
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'none' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: `Sonarr/Radarr categories: ${TV_FOLDER_PER_CHANNEL_MESSAGE}` });
+      expect(configModule.updateConfig).not.toHaveBeenCalled();
+    });
+
+    test('saves Sonarr/Radarr category subfolders the folder rules allow', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      const categories = [{ name: 'tv', subfolder: 'Kids' }, { name: 'movies', subfolder: null }];
+
+      const res = await supertest(app).post('/updateconfig').send({ arrBridgeCategories: categories });
+
+      expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Kids', { emptyMeans: 'none' });
+      expect(res.status).toBe(200);
+      expect(configModule.updateConfig.mock.calls[0][0].arrBridgeCategories).toEqual(categories);
+    });
+
+    test('does not judge a blank Sonarr/Radarr category subfolder, which is saved as none', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      folderChoice.videosFolderProblem.mockReturnValue(MAIN_FOLDER_UNAVAILABLE_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({
+        arrBridgeCategories: [{ name: 'tv', subfolder: '   ' }],
+      });
+
+      expect(res.status).toBe(200);
+      expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
+      expect(configModule.updateConfig.mock.calls[0][0].arrBridgeCategories).toEqual([{ name: 'tv', subfolder: null }]);
+    });
+
+    test('does not judge stored Sonarr/Radarr categories the request does not send', async () => {
+      const { app, configModule, folderChoice } = makeApp();
+      configModule._config.arrBridgeCategories = [{ name: 'tv', subfolder: 'Shows' }];
+      folderChoice.videosFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const res = await supertest(app).post('/updateconfig').send({ darkModeEnabled: true });
+
+      expect(res.status).toBe(200);
+      expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
     });
   });
 

@@ -512,4 +512,111 @@ describe('SubfolderAutocomplete', () => {
       expect(mockOnChange).toHaveBeenCalledWith('Music');
     });
   });
+
+  describe('TV show folders', () => {
+    const TV_REASON = 'TV show folders are set per channel, in Channel Settings.';
+    const MAIN_REASON = 'The main folder is not available while TV show folders exist.';
+    const tvProps = {
+      onChange: mockOnChange,
+      subfolders: ['__Kids', '__TV Shows'],
+      tvSubfolders: ['__TV Shows'],
+    };
+
+    const openList = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('combobox'));
+    };
+
+    test('disables the TV folder with its reason and keeps other folders enabled (download mode)', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /__TV Shows/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText(TV_REASON)).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: '__Kids' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('disables the root directory option with the main folder reason (download mode)', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /Root directory \(no subfolder\)/ }))
+        .toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText(MAIN_REASON)).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /No override/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('choosing an enabled folder still calls onChange', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      await user.click(screen.getByText('__Kids'));
+
+      expect(mockOnChange).toHaveBeenCalledWith('Kids');
+    });
+
+    test('clicking a disabled TV folder or the disabled root does not call onChange', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      await user.click(screen.getByText('__TV Shows'));
+      await user.click(screen.getByText('Root directory (no subfolder)'));
+
+      expect(mockOnChange).not.toHaveBeenCalled();
+    });
+
+    test('disables only "No Subfolder (root)" in channel mode', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: /Default Subfolder/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('disables "No Subfolder (root)" in global mode', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="global" value="Kids" />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('leaves every option enabled and shows no reason without tvSubfolders', async () => {
+      const user = userEvent.setup();
+      render(
+        <SubfolderAutocomplete mode="download" value={null} onChange={mockOnChange} subfolders={tvProps.subfolders} />
+      );
+      await openList(user);
+
+      screen.getAllByRole('option').forEach((option) => {
+        expect(option).not.toHaveAttribute('aria-disabled', 'true');
+      });
+      expect(screen.queryByText(TV_REASON)).not.toBeInTheDocument();
+      expect(screen.queryByText(MAIN_REASON)).not.toBeInTheDocument();
+    });
+
+    test('closed picker shows only the label of a selected disabled option; the open list shows the reason', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={ROOT_SENTINEL} />);
+
+      const trigger = screen.getAllByRole('button')[0];
+      expect(trigger).toHaveTextContent('Root directory (no subfolder)');
+      expect(trigger).not.toHaveTextContent(MAIN_REASON);
+
+      await user.click(screen.getByRole('combobox'));
+
+      expect(within(screen.getByRole('option', { name: /Root directory/ })).getByText(MAIN_REASON)).toBeInTheDocument();
+      expect(trigger).not.toHaveTextContent(MAIN_REASON);
+    });
+
+    test('still displays a selected value whose option is disabled', () => {
+      render(<SubfolderAutocomplete {...tvProps} mode="channel" value="TV Shows" />);
+
+      expect(screen.getByRole('combobox')).toHaveValue('__TV Shows');
+    });
+  });
 });

@@ -103,7 +103,7 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
   const [protect, setProtect] = useState(false);
 
   // Fetch available subfolders
-  const { subfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
 
   const selectedDefaultOption = RESOLUTION_OPTIONS.find((option) => option.value === defaultResolution);
   const defaultQualityLabel = selectedDefaultOption
@@ -487,6 +487,7 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
                           setHasUserInteracted(true);
                         }}
                         subfolders={subfolders}
+                        tvSubfolders={tvSubfolders}
                         loading={subfoldersLoading}
                         createSubfolder={createSubfolder}
                         label="Override Destination"

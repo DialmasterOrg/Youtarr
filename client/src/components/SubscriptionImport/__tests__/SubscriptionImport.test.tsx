@@ -44,7 +44,7 @@ jest.mock('../hooks/useImportJob', () => ({
 }));
 
 jest.mock('../../../hooks/useSubfolders', () => ({
-  useSubfolders: () => ({ subfolders: [], createSubfolder: jest.fn() }),
+  useSubfolders: () => ({ subfolders: [], tvSubfolders: [], createSubfolder: jest.fn() }),
 }));
 
 jest.mock('../../../hooks/useConfig', () => ({

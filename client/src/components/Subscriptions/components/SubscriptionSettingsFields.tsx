@@ -40,7 +40,7 @@ const SubscriptionSettingsFields: React.FC<SubscriptionSettingsFieldsProps> = ({
   videoMp3Hint = '',
   disabled = false,
 }) => {
-  const { subfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
 
   return (
     <div className="flex flex-col gap-4">
@@ -64,6 +64,7 @@ const SubscriptionSettingsFields: React.FC<SubscriptionSettingsFieldsProps> = ({
         value={values.sub_folder}
         onChange={(value) => onChange({ sub_folder: value })}
         subfolders={subfolders}
+        tvSubfolders={tvSubfolders}
         loading={subfoldersLoading}
         createSubfolder={createSubfolder}
         defaultSubfolderDisplay={defaultSubfolder}

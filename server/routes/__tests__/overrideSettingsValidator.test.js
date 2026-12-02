@@ -7,12 +7,16 @@ const channelSettingsModule = {
 // Real ratingMapper: pure module with no DB/IO deps, so tests exercise the
 // actual rating validation/normalization (same approach as playlists.test.js).
 const ratingMapper = require('../../modules/ratingMapper');
+const folderChoice = {
+  videosFolderProblem: jest.fn(),
+};
 
-const validate = createOverrideSettingsValidator({ channelSettingsModule, ratingMapper });
+const validate = createOverrideSettingsValidator({ channelSettingsModule, ratingMapper, folderChoice });
 
 beforeEach(() => {
   jest.clearAllMocks();
   channelSettingsModule.validateSubFolder.mockReturnValue({ valid: true });
+  folderChoice.videosFolderProblem.mockReturnValue(null);
 });
 
 describe('createOverrideSettingsValidator', () => {
@@ -76,6 +80,18 @@ describe('createOverrideSettingsValidator', () => {
 
     channelSettingsModule.validateSubFolder.mockReturnValue({ valid: false, error: 'bad' });
     expect(validate({ subfolder: '../etc' }).ok).toBe(false);
+  });
+
+  test('rejects a subfolder the folder rules refuse', () => {
+    folderChoice.videosFolderProblem.mockReturnValue('TV show folders are set per channel, in Channel Settings.');
+
+    expect(validate({ subfolder: 'Shows' })).toEqual({ ok: false });
+    expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'none' });
+  });
+
+  test('keeps a subfolder the folder rules allow', () => {
+    expect(validate({ subfolder: 'Shows' })).toEqual({ ok: true, value: { subfolder: 'Shows' } });
+    expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'none' });
   });
 
   test('rejects an unsupported audio format but allows null', () => {

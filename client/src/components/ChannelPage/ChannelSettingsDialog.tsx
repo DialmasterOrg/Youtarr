@@ -151,7 +151,7 @@ function ChannelSettingsDialog({
   const { config, refetch: refetchConfig } = useConfig(token);
   const globalQuality = config.preferredResolution || '1080';
 
-  const { subfolders, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, createSubfolder } = useSubfolders(token);
 
   // Duration input state (in minutes for UI convenience)
   const [minDurationMinutes, setMinDurationMinutes] = useState<string>('');
@@ -704,6 +704,7 @@ function ChannelSettingsDialog({
                   });
                 }}
                 subfolders={subfolders}
+                tvSubfolders={tvSubfolders}
                 defaultSubfolderDisplay={config.defaultSubfolder || null}
                 label="Subfolder"
                 helperText="Choose where this channel's videos are saved"

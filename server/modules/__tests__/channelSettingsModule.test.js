@@ -58,11 +58,18 @@ jest.mock('../titleFilterRegex', () => ({
   checkSyntax: jest.fn(),
   matchTitles: jest.fn(),
 }));
+jest.mock('../tvShows/folderChoice', () => ({
+  channelFolderProblem: jest.fn().mockReturnValue(null),
+  videosFolderProblem: jest.fn().mockReturnValue(null),
+}));
+
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
 
 describe('ChannelSettingsModule', () => {
   let channelSettingsModule;
   let fs;
   let titleFilterRegex;
+  let folderChoice;
   let logger;
   let Channel;
   let ChannelVideo;
@@ -100,6 +107,7 @@ describe('ChannelSettingsModule', () => {
     jobModule = require('../jobModule');
     plexModule = require('../plexModule');
     m3uGenerator = require('../m3uGenerator');
+    folderChoice = require('../tvShows/folderChoice');
 
     // Reset mock implementations
     Channel.findOne.mockResolvedValue(null);
@@ -422,6 +430,22 @@ describe('ChannelSettingsModule', () => {
       });
 
       expect(result.valid).toBe(false);
+    });
+
+    test('refuses a folder the folder rules refuse, with their message', () => {
+      folderChoice.channelFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const result = channelSettingsModule.validateNewChannelSettings({ sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(result).toEqual({ valid: false, error: TV_FOLDER_PER_CHANNEL_MESSAGE });
+    });
+
+    test('accepts a folder the folder rules allow', () => {
+      const result = channelSettingsModule.validateNewChannelSettings({ sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(result).toEqual({ valid: true });
     });
   });
 
@@ -806,6 +830,38 @@ describe('ChannelSettingsModule', () => {
           sub_folder: '__invalid'
         })
       ).rejects.toThrow('Subfolder names cannot start with __ (reserved prefix)');
+    });
+
+    test('refuses a folder the folder rules refuse with a 400 error and saves nothing', async () => {
+      const channel = await Channel.findOne();
+      const subfolderModule = require('../subfolderModule');
+      folderChoice.channelFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const error = await channelSettingsModule
+        .updateChannelSettings('UC123456', { sub_folder: 'Shows' })
+        .catch((err) => err);
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(error.message).toBe(TV_FOLDER_PER_CHANNEL_MESSAGE);
+      expect(error.status).toBe(400);
+      expect(channel.update).not.toHaveBeenCalled();
+      expect(subfolderModule.register).not.toHaveBeenCalled();
+    });
+
+    test('saves a folder the folder rules allow', async () => {
+      const channel = await Channel.findOne();
+
+      const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(channel.update).toHaveBeenCalledWith({ sub_folder: 'Shows' });
+      expect(result.settings.sub_folder).toBe('Shows');
+    });
+
+    test('does not consult the folder rules when sub_folder is not sent', async () => {
+      await channelSettingsModule.updateChannelSettings('UC123456', { video_quality: '720' });
+
+      expect(folderChoice.channelFolderProblem).not.toHaveBeenCalled();
     });
 
     test('should validate video quality before updating', async () => {

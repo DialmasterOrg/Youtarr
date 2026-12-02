@@ -13,6 +13,7 @@ const mockCreateSubfolder = jest.fn(() => Promise.resolve());
 jest.mock('../../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
     subfolders: ['__Sports', '__Music'],
+    tvSubfolders: [],
     loading: false,
     error: null,
     refetch: jest.fn(),

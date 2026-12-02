@@ -15,7 +15,7 @@ const parseFilterMode = (value) =>
  * @param {Object} deps.ratingMapper - Rating validation/normalization module
  * @returns {express.Router}
  */
-module.exports = function createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard }) {
+module.exports = function createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice }) {
   const router = express.Router();
   const logger = require('../logger');
   const channelSettingsModule = require('../modules/channelSettingsModule');
@@ -26,6 +26,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
   const validateOverrideSettings = createOverrideSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
 
   // Shared by the download-all routes: 'videos' when absent, null when invalid.
@@ -686,6 +687,8 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *     responses:
    *       200:
    *         description: Settings updated successfully
+   *       400:
+   *         description: The chosen subfolder is a TV show folder, or the main folder while TV show folders exist
    *       409:
    *         description: Cannot change subfolder while downloads are in progress
    *       500:
@@ -700,7 +703,8 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
       res.json(result);
     } catch (error) {
       console.error('Error updating channel settings:', error);
-      const statusCode = error.message.includes('Cannot change subfolder while downloads are in progress') ? 409 : 500;
+      const statusCode = error.status === 400 ? 400
+        : (error.message.includes('Cannot change subfolder while downloads are in progress') ? 409 : 500);
       res.status(statusCode).json({ error: error.message });
     }
   });

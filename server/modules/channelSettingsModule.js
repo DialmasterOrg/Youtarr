@@ -11,6 +11,7 @@ const { MEDIA_TAB_TYPE_MAP, VALID_TAB_TYPES, parseTabCsv } = require('./tabsUtil
 const { parseAdditionalTags } = require('./additionalTags');
 const { validateSubFolderName } = require('./filesystem/subfolderValidation');
 const subfolderModule = require('./subfolderModule');
+const folderChoice = require('./tvShows/folderChoice');
 const m3uGenerator = require('./m3uGenerator');
 const titleRegex = require('./titleFilterRegex');
 const { DOWNLOAD_RESOLUTIONS, AUDIO_FORMATS } = require('./constants/downloadOptions');
@@ -393,7 +394,9 @@ class ChannelSettingsModule {
       this.validateAutoDownloadEnabledTabs(settings.auto_download_enabled_tabs, allTabsCsv, []),
     ];
     const failed = validations.find((result) => result && !result.valid);
-    return failed ? { valid: false, error: failed.error } : { valid: true };
+    if (failed) return { valid: false, error: failed.error };
+    const folderProblem = folderChoice.channelFolderProblem(settings.sub_folder);
+    return folderProblem ? { valid: false, error: folderProblem } : { valid: true };
   }
 
   /**
@@ -672,6 +675,10 @@ class ChannelSettingsModule {
       const validation = this.validateSubFolder(settings.sub_folder);
       if (!validation.valid) {
         throw new Error(validation.error);
+      }
+      const folderProblem = folderChoice.channelFolderProblem(settings.sub_folder);
+      if (folderProblem) {
+        throw Object.assign(new Error(folderProblem), { status: 400 });
       }
     }
 

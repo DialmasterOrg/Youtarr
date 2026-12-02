@@ -25,6 +25,7 @@ jest.mock('axios', () => ({
 jest.mock('../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
     subfolders: ['__Library1', '__Library2'],
+    tvSubfolders: [],
     loading: false,
     error: null,
     refetch: jest.fn(),

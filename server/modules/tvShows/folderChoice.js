@@ -1,0 +1,53 @@
+const libraryLayouts = require('./libraryLayouts');
+const configModule = require('../configModule');
+const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('../filesystem/constants');
+
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
+
+const EMPTY_MEANS_NONE = 'none';
+const EMPTY_MEANS_DEFAULT = 'default';
+
+// '' is the main folder.
+function defaultFolder() {
+  return configModule.getDefaultSubfolder() || '';
+}
+
+// The folder a submitted value stands for, or null when there is nothing to judge.
+function resolveFolder(value, emptyMeans) {
+  if (value === undefined) return null;
+  if (value === null || value === '') {
+    if (emptyMeans === EMPTY_MEANS_NONE) return null;
+    return emptyMeans === EMPTY_MEANS_DEFAULT ? defaultFolder() : '';
+  }
+  if (value === ROOT_SENTINEL) return '';
+  if (value === GLOBAL_DEFAULT_SENTINEL) return defaultFolder();
+  if (typeof value === 'string') return value.trim();
+  return null;
+}
+
+/**
+ * Why a value submitted as a videos folder (a channel's or playlist's folder,
+ * the default folder) cannot be used, or null.
+ * @param {*} value - the submitted value; type checks stay with the caller
+ * @param {{ emptyMeans: 'none'|'default'|'main' }} options - what null or '' stands for
+ * @returns {string|null}
+ */
+function videosFolderProblem(value, { emptyMeans }) {
+  const folder = resolveFolder(value, emptyMeans);
+  if (folder === null) return null;
+  if (folder === '') return libraryLayouts.hasTvFolders() ? MAIN_FOLDER_UNAVAILABLE_MESSAGE : null;
+  return libraryLayouts.isTvFolder(folder) ? TV_FOLDER_PER_CHANNEL_MESSAGE : null;
+}
+
+// Phase 2 lets a channel choose a TV folder by changing only this function.
+function channelFolderProblem(value) {
+  return videosFolderProblem(value, { emptyMeans: 'main' });
+}
+
+module.exports = {
+  TV_FOLDER_PER_CHANNEL_MESSAGE,
+  MAIN_FOLDER_UNAVAILABLE_MESSAGE,
+  videosFolderProblem,
+  channelFolderProblem,
+};
