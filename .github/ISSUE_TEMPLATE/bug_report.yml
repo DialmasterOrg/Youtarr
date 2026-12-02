@@ -44,22 +44,30 @@ body:
     validations:
       required: false
   - type: input
-    id: version
+    id: youtarr-version
     attributes:
-      label: Version
-      description: Provide the version information for Youtarr and yt-dlp
+      label: Youtarr Version
+      description: Provide the version information for Youtarr
       placeholder: |
         Youtarr: vX.X.X
+    validations:
+      required: true
+  - type: input
+    id: yt-dlp-version
+    attributes:
+      label: yt-dlp Version
+      description: Provide the version information for yt-dlp
+      placeholder: |
         yt-dlp: vX.X.X.X
     validations:
       required: true
   - type: textarea
     attributes:
       label: Server logs
-      description: 'Go to the Logging tab, download the logs, and upload/paste any relevant logs of the bug. Change the log level to debug to gather additional logs (if necessary).'
+      description: 'Go to the Logging tab, download the logs, and paste any relevant logs of the bug. Change the log level to debug to gather additional logs (if necessary).'
       render: log
     validations:
-      required: true
+      required: false
   - type: textarea
     id: possible-solution
     attributes:
