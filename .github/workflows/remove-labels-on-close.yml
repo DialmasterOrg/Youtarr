@@ -1,0 +1,38 @@
+name: Remove label on issue close
+
+on:
+  issues:
+    types: [closed]
+  pull_request:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  remove-label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove labels from closed issues and pull requests
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Common list of labels to remove from issues and pull requests when they are closed
+            const labelsToRemove = ['Completed - Pending Public Release', 'High Priority', 'Help Wanted', 'In Active Developement', 'In Progress', 'Low Priority', 'Partially Addressed', 'Triage'];
+
+            const current = context.payload.issue ? context.payload.issue.labels.map(l => l.name) : context.payload.pull_request.labels.map(l => l.name);
+
+            for (const label of labelsToRemove) {
+              if (!current.includes(label)) continue;
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.payload.issue ? context.payload.issue.number : context.payload.pull_request.number,
+                  name: label,
+                });
+                core.info(`Removed "${label}" from #${context.payload.issue ? context.payload.issue.number : context.payload.pull_request.number}`);
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+            }
