@@ -44,7 +44,7 @@ jobs:
               const m = pr.head.ref.match(/(?:^|\/)(?:issue-?|gh-)?(\d+)(?=[-_\/]|$)/i);
               if (m) candidates.add(Number(m[1]));
             }
- 
+
             // 2. "<keyword> #123" in the title and/or body. A bare "#123" in
             //    passing does not count, and neither does a cross-repo
             //    reference like "owner/repo#123" (the "#" must follow the
@@ -59,9 +59,9 @@ jobs:
                 candidates.add(Number(num[1]));
               }
             }
- 
+
             candidates.delete(pr.number);
- 
+
             // Keep only numbers that are real issues (not PRs) in this repo,
             // stopping once the limit is reached
             const ordered = [...candidates];
@@ -77,18 +77,18 @@ jobs:
                 if (error.status !== 404) throw error;
               }
             }
- 
+
             const skipped = ordered.length - checked;
             if (skipped > 0) {
               core.warning(`Limit of ${max} issues reached, skipped ${skipped} more reference(s).`);
             }
- 
+
             if (issues.length === 0) {
               core.info('No referenced issues found.');
               return;
             }
             core.info(`Referenced issues: ${issues.map((n) => `#${n}`).join(', ')}`);
- 
+
             // 3. Comment on each issue so the PR appears on its timeline
             if (process.env.COMMENT_ON_ISSUE === 'true') {
               for (const issue_number of issues) {

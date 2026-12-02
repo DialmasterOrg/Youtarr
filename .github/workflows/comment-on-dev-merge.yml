@@ -33,7 +33,7 @@ jobs:
             const { owner, repo } = context.repo;
             const pr = context.payload.pull_request;
             const issueNumbers = new Set();
- 
+
             // 1. Issues linked via the sidebar / closing keywords (GraphQL)
             const result = await github.graphql(
               `query($owner: String!, $repo: String!, $number: Int!) {
@@ -50,13 +50,13 @@ jobs:
               }`,
               { owner, repo, number: pr.number }
             );
- 
+
             for (const issue of result.repository.pullRequest.closingIssuesReferences.nodes) {
               if (issue.repository.nameWithOwner === `${owner}/${repo}`) {
                 issueNumbers.add(issue.number);
               }
             }
- 
+
             // 2. Closing keywords in the PR title and/or body (see env toggles).
             // GitHub only auto-links these for the default branch, so with
             // a non-default `dev` branch this is the main detection path.
@@ -68,12 +68,12 @@ jobs:
             for (const match of text.matchAll(keywordRe)) {
               issueNumbers.add(Number(match[1]));
             }
- 
+
             if (issueNumbers.size === 0) {
               core.info('No linked issues found.');
               return;
             }
- 
+
             const label = (process.env.ISSUE_LABEL ?? '').trim();
             // Never remove the label we are about to add
             const toRemove = (process.env.REMOVE_LABELS ?? '')
@@ -81,7 +81,7 @@ jobs:
               .map((l) => l.trim())
               .filter(Boolean)
               .filter((l) => l !== label);
- 
+
             for (const issue_number of issueNumbers) {
               await github.rest.issues.createComment({
                 owner,
@@ -90,13 +90,13 @@ jobs:
                 body: `🚀 Pull request #${pr.number} (${pr.title}) linked to this issue was merged into \`dev\` by @${pr.merged_by?.login ?? pr.user.login}. Will be included in the next release.`,
               });
               core.info(`Commented on #${issue_number}`);
- 
+
               const { data: issue } = await github.rest.issues.get({
                 owner,
                 repo,
                 issue_number,
               });
- 
+
               // Closed issues are handled by the "Remove label on issue close"
               // workflow, so only touch labels on issues that are still open.
               // This also avoids re-adding the label after that workflow ran.
@@ -104,9 +104,9 @@ jobs:
                 core.info(`#${issue_number} is closed, leaving labels to the close workflow`);
                 continue;
               }
- 
+
               const current = issue.labels.map((l) => (typeof l === 'string' ? l : l.name));
- 
+
               for (const name of toRemove) {
                 if (!current.includes(name)) continue;
                 try {
@@ -121,7 +121,7 @@ jobs:
                   if (error.status !== 404) throw error;
                 }
               }
- 
+
               if (label && !current.includes(label)) {
                 // Creates the label automatically if it doesn't exist yet
                 await github.rest.issues.addLabels({
