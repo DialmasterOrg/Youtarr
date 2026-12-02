@@ -289,10 +289,12 @@ function isSubfolderDir(dirName) {
  * @param {boolean} [options.anyDepth=false] - When true, accepts a directory at any depth inside baseDir
  *   instead of only the two channel positions. For the folder a per-video folder was just removed from,
  *   in a library that sits deeper than baseDir/channel.
+ * @param {function(string): Promise<boolean>} [options.keepIf] - Asked only about a directory found empty;
+ *   answering true (or failing to answer) keeps it
  * @returns {Promise<boolean>} - True if directory was removed
  */
 async function cleanupEmptyChannelDirectory(channelDir, baseDir, options = {}) {
-  const { includeIgnorableFiles = false, anyDepth = false } = options;
+  const { includeIgnorableFiles = false, anyDepth = false, keepIf = null } = options;
 
   try {
     // Verify this is actually a channel directory (not root or subfolder)
@@ -318,6 +320,11 @@ async function cleanupEmptyChannelDirectory(channelDir, baseDir, options = {}) {
       : await isDirectoryEmpty(channelDir);
     if (!isEmpty) {
       logger.debug({ channelDir }, 'Channel directory not empty, keeping it');
+      return false;
+    }
+
+    if (keepIf && await keepIf(channelDir)) {
+      logger.debug({ channelDir }, 'Empty channel directory is still needed, keeping it');
       return false;
     }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.97.2](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.2) - 2026-11-30
+
+### Bug Fixes
+
+* stop emptied folders blocking downloads ([0fa291a](https://github.com/DialmasterOrg/Youtarr/commit/0fa291a286595b22ab68a6914a6b2651c2565576)), closes [#1100](https://github.com/DialmasterOrg/Youtarr/issues/1100) [#1079](https://github.com/DialmasterOrg/Youtarr/issues/1079)
+
+**Full Changelog**: https://github.com/DialmasterOrg/Youtarr/compare/v1.97.1...v1.97.2
+
 ## [v1.97.1](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.1) - 2026-11-29
 
 ### Continuous Integration

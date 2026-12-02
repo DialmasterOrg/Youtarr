@@ -531,6 +531,58 @@ describe('filesystem/directoryManager', () => {
       });
     });
 
+    describe('with keepIf', () => {
+      it('keeps an empty directory the caller still needs, poster and all', async () => {
+        fsPromises.access.mockResolvedValueOnce();
+        fsPromises.readdir.mockResolvedValueOnce(['poster.jpg']);
+        const keepIf = jest.fn().mockResolvedValue(true);
+
+        const result = await cleanupEmptyChannelDirectory('/videos/ChannelName', baseDir, {
+          includeIgnorableFiles: true, keepIf
+        });
+
+        expect(keepIf).toHaveBeenCalledWith('/videos/ChannelName');
+        expect(fsPromises.unlink).not.toHaveBeenCalled();
+        expect(fsPromises.rmdir).not.toHaveBeenCalled();
+        expect(result).toBe(false);
+      });
+
+      it('removes an empty directory the caller does not need', async () => {
+        fsPromises.access.mockResolvedValueOnce();
+        fsPromises.readdir.mockResolvedValueOnce([]);
+        fsPromises.rmdir.mockResolvedValueOnce();
+
+        const result = await cleanupEmptyChannelDirectory('/videos/ChannelName', baseDir, {
+          keepIf: jest.fn().mockResolvedValue(false)
+        });
+
+        expect(fsPromises.rmdir).toHaveBeenCalledWith('/videos/ChannelName');
+        expect(result).toBe(true);
+      });
+
+      it('does not ask about a directory that is not empty', async () => {
+        fsPromises.access.mockResolvedValueOnce();
+        fsPromises.readdir.mockResolvedValueOnce(['video-folder']);
+        const keepIf = jest.fn();
+
+        await cleanupEmptyChannelDirectory('/videos/ChannelName', baseDir, { keepIf });
+
+        expect(keepIf).not.toHaveBeenCalled();
+      });
+
+      it('keeps the directory when the caller cannot answer', async () => {
+        fsPromises.access.mockResolvedValueOnce();
+        fsPromises.readdir.mockResolvedValueOnce([]);
+
+        const result = await cleanupEmptyChannelDirectory('/videos/ChannelName', baseDir, {
+          keepIf: jest.fn().mockRejectedValue(new Error('db down'))
+        });
+
+        expect(fsPromises.rmdir).not.toHaveBeenCalled();
+        expect(result).toBe(false);
+      });
+    });
+
     it('should default includeIgnorableFiles to false (backward compat)', async () => {
       fsPromises.access.mockResolvedValueOnce();
       // Directory contains only poster.jpg — should NOT be removed with default options

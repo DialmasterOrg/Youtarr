@@ -1047,13 +1047,24 @@ describe('videoDownloadPostProcessFiles', () => {
         );
       });
 
+      // A stdout whose writes finish at once; the real one finishes after the test's wait.
+      const stdoutThatFlushes = () => jest.spyOn(process.stdout, 'write').mockImplementation((chunk, done) => {
+        if (typeof done === 'function') done();
+        return true;
+      });
+
       it('leaves the video in temp and exits when the downloads folder looks unmounted', async () => {
         mockLibraryRootCheck.channelFolderCreationBlock.mockResolvedValue({
           ok: false, reason: 'empty', path: '/library', message: 'The downloads folder is empty.'
         });
+        const stdoutSpy = stdoutThatFlushes();
 
-        await loadModule();
-        await settleAsync();
+        try {
+          await loadModule();
+          await settleAsync();
+        } finally {
+          stdoutSpy.mockRestore();
+        }
 
         expect(fs.ensureDir).not.toHaveBeenCalled();
         expect(fs.move).not.toHaveBeenCalled();
@@ -1065,6 +1076,53 @@ describe('videoDownloadPostProcessFiles', () => {
           '[Post-Process] The destination folder looks unmounted; not moving this video into it'
         );
         expect(process.exit).toHaveBeenCalledWith(1);
+      });
+
+      it('does not claim the refused video stays in temp, where the job\'s cleanup removes it', async () => {
+        mockLibraryRootCheck.channelFolderCreationBlock.mockResolvedValue({
+          ok: false, reason: 'empty', path: '/library', message: 'The downloads folder is empty.'
+        });
+        const stdoutSpy = stdoutThatFlushes();
+
+        try {
+          await loadModule();
+          await settleAsync();
+        } finally {
+          stdoutSpy.mockRestore();
+        }
+
+        expect(logger.error).not.toHaveBeenCalledWith(expect.anything(), '[Post-Process] Files remain in temp location');
+        expect(logger.error).toHaveBeenCalledWith(
+          { videoDirectory: tempVideoDir },
+          '[Post-Process] The video was not saved; the job\'s cleanup removes its temp files'
+        );
+      });
+
+      it('reports the refused move on stdout and exits only once that write has finished', async () => {
+        mockLibraryRootCheck.channelFolderCreationBlock.mockResolvedValue({
+          ok: false, reason: 'empty', path: '/library', message: 'The downloads folder is empty.'
+        });
+        // A stdout whose write of the report stays pending until the test finishes it.
+        let finishWrite;
+        const stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation((chunk, done) => {
+          if (String(chunk).startsWith('[Youtarr:destinationUnavailable]')) finishWrite = done;
+          return true;
+        });
+
+        try {
+          await loadModule();
+          await settleAsync();
+
+          expect(stdoutSpy).toHaveBeenCalledWith('[Youtarr:destinationUnavailable] abc123\n', expect.any(Function));
+          expect(process.exit).not.toHaveBeenCalled();
+
+          finishWrite();
+          await settleAsync();
+
+          expect(process.exit).toHaveBeenCalledWith(1);
+        } finally {
+          stdoutSpy.mockRestore();
+        }
       });
 
       it('moves the video anyway when the check itself fails', async () => {

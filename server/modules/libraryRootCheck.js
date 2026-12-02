@@ -262,6 +262,30 @@ async function countRowsUnderLibraryCheck(check, Video, where) {
   return Video.count({ where: { [Op.and]: [where, underSubfolder] } });
 }
 
+/**
+ * Whether any video on record as present is stored under the folder. Such a
+ * folder stays even when empty: until a rescan marks those videos missing, a
+ * channel folder that is still there is what says they were deleted on
+ * purpose (see folderExists).
+ * The match follows the database's collation, so it ignores case, and that is
+ * deliberate: on a case-insensitive volume (an SMB share, a Windows or macOS
+ * mount) `News` and `news` are one folder, and an exact match would let a
+ * folder still in use be removed. On a case-sensitive volume the cost is an
+ * empty folder kept while one named the same but for case holds present videos.
+ * @param {string} dir
+ * @param {{findOne: Function}} Video - the Video model
+ * @returns {Promise<boolean>}
+ */
+async function folderHoldsPresentVideos(dir, Video) {
+  const under = { [Op.like]: pathPrefixPattern(dir) };
+  const stored = await Video.findOne({
+    attributes: ['id'],
+    where: { removed: false, [Op.or]: [{ filePath: under }, { audioFilePath: under }] },
+    raw: true,
+  });
+  return Boolean(stored);
+}
+
 // 'present' if any of the paths is a regular file, 'absent' if every one is
 // confirmed gone, 'unknown' if a check failed for another reason.
 async function storedFileState(paths, stat) {
@@ -407,12 +431,27 @@ async function checkLibraryAvailable(baseDir, Video, deps = {}) {
   return probeStoredFiles(baseDir, Video, deps);
 }
 
+// The folders Youtarr's own cleanup leaves behind: it removes a channel folder
+// and a `__subfolder` once their last video is deleted, which empties the
+// downloads folder too. The downloads folder itself is never removed.
+const EMPTIED_REASONS = [
+  LIBRARY_CHECK_REASONS.EMPTY, LIBRARY_CHECK_REASONS.SUBFOLDER_EMPTY, LIBRARY_CHECK_REASONS.SUBFOLDER_MISSING,
+];
+
+// The videos a failing folder must have on record to stop downloads: present
+// or missing ones, but only present ones for a folder that may just have been
+// emptied. Videos already marked missing there would otherwise stop every
+// later download (#1100).
+function onRecordWhere(reason) {
+  return EMPTIED_REASONS.includes(reason) ? { removed: false } : notStateWhere(REMOVAL_STATES.DELETED);
+}
+
 /**
  * The failure that should hold new downloads, or null. Only a failure of the
  * downloads folder itself counts (new files would land on a bare mount point
- * or in the wrong folder), and only while it covers videos still on record as
- * present or missing: a fresh install, or a library whose files the user
- * removed and marked as deleted, keeps downloading.
+ * or in the wrong folder), and only while it covers videos on record (see
+ * onRecordWhere): a fresh install, or a library that was emptied or whose
+ * files the user removed and marked as deleted, keeps downloading.
  * @param {string} baseDir - The downloads root
  * @param {Object} Video - the Video model
  * @returns {Promise<{ok: false, reason: string, path: string, message: string}|null>}
@@ -420,7 +459,7 @@ async function checkLibraryAvailable(baseDir, Video, deps = {}) {
 async function downloadsFolderBlock(baseDir, Video) {
   const check = await checkLibraryAvailable(baseDir, Video);
   if (check.ok || SUBFOLDER_REASONS.includes(check.reason)) return null;
-  return (await libraryCheckCoversRows(check, Video, notStateWhere(REMOVAL_STATES.DELETED))) ? check : null;
+  return (await libraryCheckCoversRows(check, Video, onRecordWhere(check.reason))) ? check : null;
 }
 
 // The storage unit a channel folder sits in: its `__subfolder`, else the root.
@@ -449,19 +488,19 @@ async function storageUnitBlock(baseDir, unitDir, Video, deps) {
   } catch (err) {
     const absent = ABSENT_CODES.includes(err.code);
     if (absent && !isRoot) {
-      // A subfolder that is not there and has nothing on record is simply
-      // new, and the root decides. One with videos on record went away with
-      // them: the root dropped or was remapped, and its sample (which leaves
-      // subfolder videos out) would see nothing wrong.
+      // A subfolder that is not there and has no present video on record is
+      // new or was emptied, and the root decides. One with present videos on
+      // record went away with them: the root dropped or was remapped, and its
+      // sample (which leaves subfolder videos out) would see nothing wrong.
       const missing = failure(LIBRARY_CHECK_REASONS.SUBFOLDER_MISSING, unitDir);
-      if (await libraryCheckCoversRows(missing, Video, notStateWhere(REMOVAL_STATES.DELETED))) return missing;
+      if (await libraryCheckCoversRows(missing, Video, onRecordWhere(missing.reason))) return missing;
       return storageUnitBlock(baseDir, baseDir, Video, deps);
     }
     const rootReason = absent ? LIBRARY_CHECK_REASONS.MISSING : LIBRARY_CHECK_REASONS.UNREADABLE;
     listingFailure = failure(isRoot ? rootReason : LIBRARY_CHECK_REASONS.SUBFOLDER_UNREADABLE, unitDir);
   }
   if (listingFailure) {
-    const coversVideos = await libraryCheckCoversRows(listingFailure, Video, notStateWhere(REMOVAL_STATES.DELETED));
+    const coversVideos = await libraryCheckCoversRows(listingFailure, Video, onRecordWhere(listingFailure.reason));
     return coversVideos ? listingFailure : null;
   }
 
@@ -515,6 +554,7 @@ module.exports = {
   channelFolderCreationBlock,
   forgetStoredFilesProbe,
   rowChannelFolder,
+  folderHoldsPresentVideos,
   folderExists,
   describeLibraryCheck,
   isYoutarrManagedEntry,

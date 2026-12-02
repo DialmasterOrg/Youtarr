@@ -1,6 +1,7 @@
 /* eslint-env jest */
 jest.mock('../../logger');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
 const { Op } = require('sequelize');
 const {
   LIBRARY_CHECK_REASONS, checkLibraryRoot, describeLibraryCheck, isUnderLibraryCheckPath, isRowUnderLibraryCheck, libraryCheckCoversRows,
@@ -19,6 +20,17 @@ const diskWith = (listings) => async (dirPath) => {
   if (typeof entry === 'string') throw fsError(entry);
   return entry;
 };
+
+// A Video model that counts by the rows asked about: present ones only, or
+// present and missing.
+const videoModelWith = ({ present = 0, missing = 0 }) => ({
+  count: jest.fn(async ({ where }) => {
+    const rowsAsked = where[Op.and] ? where[Op.and][0] : where;
+    return isDeepStrictEqual(rowsAsked, { removed: false }) ? present : present + missing;
+  }),
+  findAll: jest.fn().mockResolvedValue([]),
+  sequelize: { random: () => 'RAND()' },
+});
 
 describe('checkLibraryRoot', () => {
   test('passes for a root that has files and non-empty subfolders', async () => {
@@ -459,7 +471,6 @@ describe('checkLibraryAvailable', () => {
 });
 
 describe('channelFolderCreationBlock', () => {
-  const { notStateWhere } = require('../videoRemovalState');
   const MUSIC = path.join(ROOT, '__Music');
   const fileStat = { isFile: () => true, isDirectory: () => false };
   const folderStat = { isFile: () => false, isDirectory: () => true };
@@ -494,7 +505,7 @@ describe('channelFolderCreationBlock', () => {
     expect(Video.findAll).not.toHaveBeenCalled();
   });
 
-  test('blocks an artist folder in a subfolder that is empty while videos are on record there', async () => {
+  test('blocks an artist folder in a subfolder that is empty while present videos are on record there', async () => {
     const readdir = jest.fn(diskWith({ [ROOT]: [dir('Channel'), dir('__Music')], [MUSIC]: [] }));
     const Video = videoModel({ onRecord: 40 });
 
@@ -505,7 +516,7 @@ describe('channelFolderCreationBlock', () => {
     expect(Video.count).toHaveBeenCalledWith({
       where: {
         [Op.and]: [
-          notStateWhere('deleted'),
+          { removed: false },
           { [Op.or]: [{ filePath: { [Op.like]: underMusic } }, { audioFilePath: { [Op.like]: underMusic } }] },
         ],
       },
@@ -523,6 +534,47 @@ describe('channelFolderCreationBlock', () => {
     await expect(
       channelFolderCreationBlock(ROOT, `${MUSIC}/Artist`, videoModel({ onRecord: 0 }), { readdir, stat: statFinding() })
     ).resolves.toBeNull();
+  });
+
+  describe('when the only videos on record are missing ones', () => {
+    test('lets a download into a subfolder that is gone through', async () => {
+      // Automatic cleanup deleted the last video and removed the emptied __Music.
+      const readdir = diskWith({ [ROOT]: [dir('Channel')] });
+      await expect(
+        channelFolderCreationBlock(ROOT, `${MUSIC}/Artist`, videoModelWith({ missing: 3 }), { readdir, stat: statFinding() })
+      ).resolves.toBeNull();
+    });
+
+    test('lets a download into an empty subfolder through', async () => {
+      const readdir = diskWith({ [MUSIC]: [] });
+      await expect(
+        channelFolderCreationBlock(ROOT, `${MUSIC}/Artist`, videoModelWith({ missing: 3 }), { readdir, stat: statFinding() })
+      ).resolves.toBeNull();
+    });
+
+    test('still blocks a subfolder that cannot be read', async () => {
+      const readdir = diskWith({ [MUSIC]: 'EACCES' });
+      const result = await channelFolderCreationBlock(
+        ROOT, `${MUSIC}/Artist`, videoModelWith({ missing: 3 }), { readdir, stat: statFinding() }
+      );
+      expect(result).toEqual(expect.objectContaining({ ok: false, reason: 'subfolder-unreadable', path: MUSIC }));
+    });
+
+    test('lets a download into an empty downloads folder through', async () => {
+      // Cleanup drained the library and removed every folder it emptied.
+      const readdir = diskWith({ [ROOT]: [dir('.youtarr_tmp')] });
+      await expect(
+        channelFolderCreationBlock(ROOT, `${ROOT}/Channel`, videoModelWith({ missing: 3 }), { readdir, stat: statFinding() })
+      ).resolves.toBeNull();
+    });
+
+    test('still blocks a downloads folder that cannot be read', async () => {
+      const readdir = diskWith({ [ROOT]: 'EACCES' });
+      const result = await channelFolderCreationBlock(
+        ROOT, `${ROOT}/Channel`, videoModelWith({ missing: 3 }), { readdir, stat: statFinding() }
+      );
+      expect(result).toEqual(expect.objectContaining({ ok: false, reason: 'unreadable', path: ROOT }));
+    });
   });
 
   test('never reads a sibling subfolder for a channel folder in the downloads folder', async () => {
@@ -604,14 +656,14 @@ describe('channelFolderCreationBlock', () => {
     ).resolves.toBeNull();
   });
 
-  test('blocks a channel folder in an empty downloads folder while videos are on record', async () => {
+  test('blocks a channel folder in an empty downloads folder while present videos are on record', async () => {
     const readdir = diskWith({ [ROOT]: [dir('.youtarr_tmp')] });
     const Video = videoModel({ onRecord: 100 });
 
     const result = await channelFolderCreationBlock(ROOT, `${ROOT}/Channel`, Video, { readdir, stat: statFinding() });
 
     expect(result).toEqual(expect.objectContaining({ ok: false, reason: 'empty', path: ROOT }));
-    expect(Video.count).toHaveBeenCalledWith({ where: notStateWhere('deleted') });
+    expect(Video.count).toHaveBeenCalledWith({ where: { removed: false } });
   });
 
   test('lets the first download of a fresh install through', async () => {
@@ -630,7 +682,7 @@ describe('channelFolderCreationBlock', () => {
     expect(readdir).toHaveBeenCalledWith(ROOT, { withFileTypes: true });
   });
 
-  test('blocks a subfolder that is gone while videos are on record in it', async () => {
+  test('blocks a subfolder that is gone while present videos are on record in it', async () => {
     // The root dropped: what is there now holds something, but not __Music.
     const readdir = jest.fn(diskWith({ [ROOT]: [dir('lost+found')] }));
     const Video = videoModel({ onRecord: 40 });
@@ -644,7 +696,7 @@ describe('channelFolderCreationBlock', () => {
     expect(Video.count).toHaveBeenCalledWith({
       where: {
         [Op.and]: [
-          notStateWhere('deleted'),
+          { removed: false },
           { [Op.or]: [{ filePath: { [Op.like]: underMusic } }, { audioFilePath: { [Op.like]: underMusic } }] },
         ],
       },
@@ -735,6 +787,29 @@ describe('countRowsUnderLibraryCheck', () => {
   });
 });
 
+describe('folderHoldsPresentVideos', () => {
+  const { folderHoldsPresentVideos } = require('../libraryRootCheck');
+  const folder = `${ROOT}/__Music/Artist_100%`;
+
+  test('is true when a present video is stored under the folder, by either of its files', async () => {
+    const Video = { findOne: jest.fn().mockResolvedValue({ id: 7 }) };
+
+    await expect(folderHoldsPresentVideos(folder, Video)).resolves.toBe(true);
+
+    // One row answers the question, so the lookup stops at the first match.
+    const under = { [Op.like]: `${ROOT}/\\_\\_Music/Artist\\_100\\%/%` };
+    expect(Video.findOne).toHaveBeenCalledWith({
+      attributes: ['id'],
+      where: { removed: false, [Op.or]: [{ filePath: under }, { audioFilePath: under }] },
+      raw: true,
+    });
+  });
+
+  test('is false when no present video is stored under the folder', async () => {
+    await expect(folderHoldsPresentVideos(folder, { findOne: jest.fn().mockResolvedValue(null) })).resolves.toBe(false);
+  });
+});
+
 describe('downloadsFolderBlock', () => {
   const { notStateWhere } = require('../videoRemovalState');
   const fileStat = { isFile: () => true };
@@ -776,8 +851,30 @@ describe('downloadsFolderBlock', () => {
     await expect(downloadsFolderBlock(ROOT, Video)).resolves.toBeNull();
   });
 
-  test('counts videos that are present or missing, not deleted ones', async () => {
+  test('keeps downloading into an emptied downloads folder when only missing videos are on record', async () => {
+    // Cleanup drained the library and removed every folder it emptied.
+    withDisk({ [ROOT]: [dir('.youtarr_tmp')] });
+    await expect(downloadsFolderBlock(ROOT, videoModelWith({ missing: 3 }))).resolves.toBeNull();
+  });
+
+  test('counts only present videos for an empty downloads folder', async () => {
     withDisk({ [ROOT]: [] });
+    const Video = { count: jest.fn().mockResolvedValue(1) };
+
+    await downloadsFolderBlock(ROOT, Video);
+
+    expect(Video.count).toHaveBeenCalledWith({ where: { removed: false } });
+  });
+
+  test('holds downloads for a downloads folder that is gone when only missing videos are on record', async () => {
+    withDisk({});
+    await expect(downloadsFolderBlock(ROOT, videoModelWith({ missing: 3 }))).resolves.toEqual(
+      expect.objectContaining({ ok: false, reason: 'missing' })
+    );
+  });
+
+  test('counts videos that are present or missing, not deleted ones, for a downloads folder that cannot be read', async () => {
+    withDisk({ [ROOT]: 'EACCES' });
     const Video = { count: jest.fn().mockResolvedValue(1) };
 
     await downloadsFolderBlock(ROOT, Video);

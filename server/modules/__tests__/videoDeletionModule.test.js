@@ -22,7 +22,7 @@ jest.mock('../storageGuard', () => ({
 // which fs-extra (required by directoryManager) cannot load against.
 const { isVideoDirectoryFor } = jest.requireActual('../filesystem/directoryManager');
 // The real path predicates; only the check itself is mocked.
-const { isUnderLibraryCheckPath, libraryCheckCoversRows } = jest.requireActual('../libraryRootCheck');
+const { isUnderLibraryCheckPath, libraryCheckCoversRows, folderHoldsPresentVideos } = jest.requireActual('../libraryRootCheck');
 const { Op } = jest.requireActual('sequelize');
 // A Video.count for a library of `total` videos with none stored under a
 // failing subfolder: a count scoped to the subfolder (an Op.and) finds nothing.
@@ -68,7 +68,8 @@ describe('VideoDeletionModule', () => {
     jest.doMock('../libraryRootCheck', () => ({
       checkLibraryAvailable: mockCheckLibraryAvailable,
       isUnderLibraryCheckPath,
-      libraryCheckCoversRows
+      libraryCheckCoversRows,
+      folderHoldsPresentVideos
     }));
 
     // Mock fs.promises (only the methods videoDeletionModule still calls directly,
@@ -646,7 +647,7 @@ describe('VideoDeletionModule', () => {
       expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
         '/test/output/Channel Name',
         '/test/output',
-        { includeIgnorableFiles: true, anyDepth: false }
+        { includeIgnorableFiles: true, anyDepth: false, keepIf: expect.any(Function) }
       );
     });
 
@@ -667,8 +668,45 @@ describe('VideoDeletionModule', () => {
       expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
         '/test/output/Channel Name',
         '/test/output',
-        { includeIgnorableFiles: true, anyDepth: false }
+        { includeIgnorableFiles: true, anyDepth: false, keepIf: expect.any(Function) }
       );
+    });
+
+    describe('a channel folder emptied by the delete', () => {
+      // The folder check the cleanup was handed for the deleted video's channel folder.
+      const keepIfAfterDelete = async () => {
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abc123',
+          filePath: '/test/output/__Music/Artist/Artist - Song [abc123].mp4',
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        mockFs.readdir.mockResolvedValue([]);
+        await VideoDeletionModule.deleteVideoById(1);
+        return mockFilesystem.cleanupEmptyChannelDirectory.mock.calls[0][2].keepIf;
+      };
+
+      // Deleted outside Youtarr and not yet marked missing by a rescan: the
+      // folder is what says they were deleted on purpose.
+      test('is kept while other videos on record as present are stored in it', async () => {
+        const keepIf = await keepIfAfterDelete();
+        mockVideo.findOne.mockResolvedValue({ id: 7 });
+
+        await expect(keepIf('/test/output/__Music/Artist')).resolves.toBe(true);
+
+        const under = { [Op.like]: '/test/output/\\_\\_Music/Artist/%' };
+        expect(mockVideo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+          where: { removed: false, [Op.or]: [{ filePath: under }, { audioFilePath: under }] }
+        }));
+      });
+
+      test('may be removed when no video on record as present is stored in it', async () => {
+        const keepIf = await keepIfAfterDelete();
+        mockVideo.findOne.mockResolvedValue(null);
+
+        await expect(keepIf('/test/output/__Music/Artist')).resolves.toBe(false);
+      });
     });
 
     describe('after removing a video folder that sits deeper than a channel folder', () => {
@@ -689,7 +727,7 @@ describe('VideoDeletionModule', () => {
         expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
           '/test/output/youtube/Channel Name',
           '/test/output',
-          { includeIgnorableFiles: true, anyDepth: true }
+          { includeIgnorableFiles: true, anyDepth: true, keepIf: expect.any(Function) }
         );
       });
 
@@ -2658,6 +2696,71 @@ describe('VideoDeletionModule', () => {
       expect(mockFilesystem.cleanupEmptyParents).toHaveBeenCalledWith('/test/output/__Kids', '/test/output');
     });
 
+    describe('channel folders that videos on record as present are stored in', () => {
+      // Deleted outside Youtarr and not yet marked missing by a rescan: the
+      // folder is what says they were deleted on purpose.
+      // Every folder the sweep visits is empty here: the cleanup removes one
+      // unless the check it was handed says to keep it.
+      const everyFolderIsEmpty = () => mockFilesystem.cleanupEmptyChannelDirectory
+        .mockImplementation(async (dir, baseDir, { keepIf }) => !(await keepIf(dir)));
+      // The present videos on record: Video.findOne answers "stored under this
+      // folder" from their paths, as the database's LIKE would.
+      const presentVideos = (rows) => mockVideo.findOne.mockImplementation(async ({ where }) => {
+        const storedUnder = (value, pattern) => Boolean(value)
+          && value.startsWith(pattern.slice(0, -1).replace(/\\([\\%_])/g, '$1'));
+        return rows.find((row) => where[Op.or].some((column) => {
+          const [name] = Object.keys(column);
+          return storedUnder(row[name], column[name][Op.like]);
+        })) || null;
+      });
+
+      test('keeps such a folder in the downloads folder and removes the other empty ones', async () => {
+        mockFilesystem.listSubdirectories.mockResolvedValue(['/test/output/Watched Channel', '/test/output/Empty Channel']);
+        everyFolderIsEmpty();
+        presentVideos([
+          { filePath: '/test/output/Watched Channel/Watched Channel - Title - abcdefghijk/Title [abcdefghijk].mp4', audioFilePath: null }
+        ]);
+
+        const result = await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(result.removed).toEqual(['/test/output/Empty Channel']);
+      });
+
+      test('keeps both folders of a video whose video and audio files are stored in different ones', async () => {
+        mockFilesystem.listSubdirectories
+          .mockResolvedValueOnce(['/test/output/Channel', '/test/output/__Music'])
+          .mockResolvedValueOnce(['/test/output/__Music/Artist', '/test/output/__Music/Empty']);
+        everyFolderIsEmpty();
+        presentVideos([{
+          filePath: '/test/output/Channel/Song [abcdefghijk].mp4',
+          audioFilePath: '/test/output/__Music/Artist/Song [abcdefghijk].mp3'
+        }]);
+
+        const result = await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(result.removed).toEqual(['/test/output/__Music/Empty']);
+      });
+
+      test('reads no videos until a folder is found empty', async () => {
+        mockFilesystem.listSubdirectories.mockResolvedValue(['/test/output/A', '/test/output/B']);
+
+        await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(mockVideo.findOne).not.toHaveBeenCalled();
+        expect(mockVideo.count).not.toHaveBeenCalled();
+      });
+
+      test('keeps an empty folder whose videos cannot be read, and reports it with the run', async () => {
+        mockFilesystem.listSubdirectories.mockResolvedValue(['/test/output/Empty Channel']);
+        everyFolderIsEmpty();
+        mockVideo.findOne.mockRejectedValue(new Error('db down'));
+
+        const result = await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(result).toEqual({ removed: [], errors: ['db down'] });
+      });
+    });
+
     test('leaves the Sonarr/Radarr staging folder alone, which is not a channel folder', async () => {
       mockFilesystem.listSubdirectories.mockResolvedValue([
         '/test/output/.arr-staging',
@@ -2689,7 +2792,7 @@ describe('VideoDeletionModule', () => {
       expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
         '/test/output/Empty Channel',
         '/test/output',
-        { includeIgnorableFiles: true }
+        { includeIgnorableFiles: true, keepIf: expect.any(Function) }
       );
     });
 
@@ -2706,7 +2809,7 @@ describe('VideoDeletionModule', () => {
       expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
         '/test/output/__Music/Empty',
         '/test/output',
-        { includeIgnorableFiles: true }
+        { includeIgnorableFiles: true, keepIf: expect.any(Function) }
       );
     });
 
