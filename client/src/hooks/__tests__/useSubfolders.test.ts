@@ -407,6 +407,44 @@ describe('useSubfolders', () => {
       expect(dispatchSpy.mock.calls.some(([e]) => (e as Event).type === SUBFOLDERS_UPDATED_EVENT)).toBe(true);
     });
 
+    test('createSubfolder posts the layout when one is given', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockResolvedValueOnce({ data: { name: 'TV Shows', layout: 'tv', created: true } });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.createSubfolder('TV Shows', 'tv'); });
+
+      expect(axios.post).toHaveBeenCalledWith(
+        '/api/subfolders',
+        { name: 'TV Shows', layout: 'tv' },
+        { headers: { 'x-access-token': 't' } }
+      );
+    });
+
+    test('createSubfolder posts only the name when no layout is given', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockResolvedValueOnce({ data: { name: 'Kids' } });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.createSubfolder('Kids'); });
+
+      expect(axios.post.mock.calls[0][1]).toEqual({ name: 'Kids' });
+    });
+
+    test('createSubfolder rejects with the server message on 409', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Folder is already a Videos folder' } },
+      });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await expect(result.current.createSubfolder('TV Shows', 'tv')).rejects.toThrow('Folder is already a Videos folder');
+    });
+
     test('deleteSubfolder throws the server error message on 409', async () => {
       mockFolderGet.mockResolvedValueOnce({ data: [] });
       axios.delete.mockRejectedValueOnce({

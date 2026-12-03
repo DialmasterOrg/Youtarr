@@ -127,19 +127,57 @@ async function removeIfOnlyRemovableFiles(dirPath, isRemovable) {
 }
 
 /**
+ * Remove a show folder unless the caller's keepShowIf says to keep it. The
+ * predicate is asked only about a folder that is otherwise removable, and a
+ * throw keeps the folder (same contract as cleanupEmptyChannelDirectory's keepIf).
+ *
+ * @param {string} showDir - The show folder
+ * @param {((showDir: string) => Promise<boolean>)|undefined} keepShowIf
+ * @returns {Promise<boolean>} - True if the folder was removed
+ */
+async function removeShowFolder(showDir, keepShowIf) {
+  if (!keepShowIf) {
+    return removeIfOnlyRemovableFiles(showDir, isShowIgnorable);
+  }
+  let entries;
+  try {
+    entries = await fsPromises.readdir(showDir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      logger.debug({ err: error, showDir }, 'Could not read TV show folder');
+    }
+    return false;
+  }
+  if (entries.some((entry) => entry.isDirectory() || !isShowIgnorable(entry.name))) {
+    return false;
+  }
+  try {
+    if (await keepShowIf(showDir)) {
+      return false;
+    }
+  } catch (error) {
+    logger.warn({ err: error, showDir }, 'Could not check whether an empty TV show folder is still in use; keeping it');
+    return false;
+  }
+  return removeIfOnlyRemovableFiles(showDir, isShowIgnorable);
+}
+
+/**
  * After an episode's files are deleted: remove its season folder once only
  * season metadata and art remain, then the show folder once it has no
  * folders left and only show metadata and art remain.
  *
  * @param {{showDir: string, seasonDir: string}} folders - From locateEpisodeFolders
+ * @param {{keepShowIf?: (showDir: string) => Promise<boolean>}} [options] - keepShowIf: true
+ *   (or a throw) keeps an otherwise removable show folder
  * @returns {Promise<{removedSeason: boolean, removedShow: boolean}>}
  */
-async function cleanupEmptyShowFolders({ showDir, seasonDir }) {
+async function cleanupEmptyShowFolders({ showDir, seasonDir }, { keepShowIf } = {}) {
   const removedSeason = await removeIfOnlyRemovableFiles(seasonDir, isSeasonIgnorable);
   if (!removedSeason) {
     return { removedSeason, removedShow: false };
   }
-  const removedShow = await removeIfOnlyRemovableFiles(showDir, isShowIgnorable);
+  const removedShow = await removeShowFolder(showDir, keepShowIf);
   return { removedSeason, removedShow };
 }
 
@@ -151,9 +189,11 @@ async function cleanupEmptyShowFolders({ showDir, seasonDir }) {
  * recycle bin) is skipped rather than ending the sweep.
  *
  * @param {string} showDir - A show folder directly inside a TV library folder
+ * @param {{keepShowIf?: (showDir: string) => Promise<boolean>}} [options] - keepShowIf: true
+ *   (or a throw) keeps an otherwise removable show folder; season folders are removed regardless
  * @returns {Promise<string[]>} - Removed directories
  */
-async function cleanupOrphanShowFolder(showDir) {
+async function cleanupOrphanShowFolder(showDir, { keepShowIf } = {}) {
   let childDirs;
   try {
     childDirs = await listSubdirectories(showDir);
@@ -168,7 +208,7 @@ async function cleanupOrphanShowFolder(showDir) {
       removed.push(childDir);
     }
   }
-  if (await removeIfOnlyRemovableFiles(showDir, isShowIgnorable)) {
+  if (await removeShowFolder(showDir, keepShowIf)) {
     removed.push(showDir);
   }
   return removed;

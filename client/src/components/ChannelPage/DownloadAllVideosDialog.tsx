@@ -32,6 +32,8 @@ interface DownloadAllVideosDialogProps {
   defaultAudioFormat?: string | null;
   defaultAudioFormatSource?: 'channel' | 'global';
   defaultProtect?: boolean;
+  // Set for a channel saved as a TV show.
+  tvShowName?: string | null;
   // Parent-owned full metadata fetch (the "Load More" flow) so the preview
   // count covers the whole channel tab. Resolves null on failure.
   runMetadataFetch: () => Promise<unknown>;
@@ -62,6 +64,7 @@ function DownloadAllVideosDialog({
   defaultAudioFormat,
   defaultAudioFormatSource,
   defaultProtect,
+  tvShowName = null,
   runMetadataFetch,
   onStarted,
 }: DownloadAllVideosDialogProps) {
@@ -239,6 +242,7 @@ function DownloadAllVideosDialog({
         defaultAudioFormat={defaultAudioFormat}
         defaultAudioFormatSource={defaultAudioFormatSource}
         defaultProtect={defaultProtect}
+        tvShowName={tvShowName}
         mode="manual"
         token={token}
         hideRedownloadOption

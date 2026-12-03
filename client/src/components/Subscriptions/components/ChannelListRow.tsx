@@ -10,7 +10,7 @@ import {
 } from '../../ui';
 import { Delete as DeleteIcon, Edit as EditIcon } from '../../../lib/icons';
 import { Channel } from '../../../types/Channel';
-import { SubFolderChip, QualityChip, AutoDownloadChips, DurationFilterChip, TitleFilterChip, DownloadFormatConfigIndicator, TerminatedChip, ProtectedChip } from './chips';
+import { SubFolderChip, QualityChip, AutoDownloadChips, DurationFilterChip, TitleFilterChip, DownloadFormatConfigIndicator, TerminatedChip, ProtectedChip, TvChip } from './chips';
 import RatingBadge from '../../shared/RatingBadge';
 
 interface ChannelListRowProps {
@@ -23,9 +23,12 @@ interface ChannelListRowProps {
   /** Opens the Add Channel dialog for a pending addition. */
   onEditPending?: () => void;
   rowIndex?: number;
+  /** Desktop only: adds the Type column (shown while any TV show folder exists) */
+  showTypeColumn?: boolean;
 }
 
 export const CHANNEL_LIST_DESKTOP_TEMPLATE = 'minmax(260px, 1.6fr) repeat(3, minmax(140px, 1fr)) 56px';
+export const CHANNEL_LIST_DESKTOP_TEMPLATE_WITH_TYPE = 'minmax(260px, 1.6fr) 72px repeat(3, minmax(140px, 1fr)) 56px';
 
 const ChannelListRow: React.FC<ChannelListRowProps> = ({
   channel,
@@ -36,9 +39,11 @@ const ChannelListRow: React.FC<ChannelListRowProps> = ({
   isPendingAddition,
   onEditPending,
   rowIndex,
+  showTypeColumn = false,
 }) => {
   const [thumbnailVisible, setThumbnailVisible] = useState(true);
   const hasFilters = channel.min_duration || channel.max_duration || channel.title_filter_regex;
+  const isTvChannel = channel.layout === 'tv';
 
   const thumbnailSrc = channel.channel_id
     ? `/images/channelthumb-${channel.channel_id}.jpg`
@@ -84,6 +89,7 @@ const ChannelListRow: React.FC<ChannelListRowProps> = ({
               <div style={{ marginTop: 2, display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
                 <QualityChip videoQuality={channel.video_quality} globalPreferredResolution={globalPreferredResolution} />
                 <SubFolderChip subFolder={channel.sub_folder} />
+                {isTvChannel && <TvChip />}
                 <RatingBadge rating={channel.default_rating} />
                 <ProtectedChip
                   autoRemovalProtected={channel.auto_removal_protected}
@@ -195,12 +201,18 @@ const ChannelListRow: React.FC<ChannelListRowProps> = ({
         style={{
           width: '100%',
           display: 'grid',
-          gridTemplateColumns: CHANNEL_LIST_DESKTOP_TEMPLATE,
+          gridTemplateColumns: showTypeColumn ? CHANNEL_LIST_DESKTOP_TEMPLATE_WITH_TYPE : CHANNEL_LIST_DESKTOP_TEMPLATE,
           columnGap: 16,
           alignItems: 'center',
         }}
       >
         <div style={{ minWidth: 0, paddingRight: 8 }}>{renderChannelHeader()}</div>
+
+        {showTypeColumn && (
+          <div style={{ minWidth: 0, display: 'flex', alignItems: 'center' }} data-testid="channel-type-cell">
+            {isTvChannel && <TvChip />}
+          </div>
+        )}
 
         {/* Quality / Folder / Rating Column */}
         <div

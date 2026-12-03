@@ -6,6 +6,8 @@ const path = require('path');
 const configModule = require('./configModule');
 const fileCheckModule = require('./fileCheckModule');
 const watchStatusQueries = require('./mediaServers/watchStatusQueries');
+const episodeInfo = require('./tvShows/episodeInfo');
+const episodePlacement = require('./tvShows/episodePlacement');
 const ratingMapper = require('./ratingMapper');
 const logger = require('../logger');
 const messageEmitter = require('./messageEmitter');
@@ -293,8 +295,16 @@ class VideosModule {
       // Watched-servers summary for the list UI, honoring the configured
       // watched rule; per-server detail lives behind /api/videos/:id/watch-status.
       const watchedByVideoId = await watchStatusQueries.getWatchedByMap(videos.map((v) => v.id));
+      // Episode details are decoration: a failed lookup must not fail the list.
+      const episodesByVideoId = await episodeInfo.getEpisodeInfoMap(
+        videos.map((v) => ({ youtubeId: v.youtubeId, filePath: v.filePath }))
+      ).catch((err) => {
+        logger.warn({ err }, 'Failed to read episode details for the videos list');
+        return new Map();
+      });
       for (const video of videos) {
         video.watchedBy = watchedByVideoId.get(video.id) || [];
+        video.episode = episodesByVideoId.get(video.youtubeId) || null;
       }
 
       // Get all unique channels for the filter dropdown
@@ -427,6 +437,16 @@ class VideosModule {
     } catch (err) {
       logger.warn({ err, jsonPath }, 'Failed to write .info.json for rating update');
       return `Database updated but ${notDone} (could not write .info.json)`;
+    }
+
+    // An episode keeps its episode NFO whatever writeVideoNfoFiles says; a movie NFO must never replace it.
+    if (!video.removed && mediaPath) {
+      try {
+        if (await episodePlacement.rewriteEpisodeNfo({ youtubeId: video.youtubeId, mediaPath, info: jsonData })) return null;
+      } catch (err) {
+        logger.warn({ err, youtubeId: video.youtubeId }, 'Failed to rewrite the episode NFO for rating update');
+        return 'Database updated but NFO not regenerated (could not write the NFO file)';
+      }
     }
 
     if (!nfoDue) return null;

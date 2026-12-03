@@ -96,7 +96,8 @@ async function processOneChannel(deps, activeJob, ch) {
     if (frontendSettings.subFolder !== undefined) initialSettings.sub_folder = frontendSettings.subFolder;
     if (frontendSettings.defaultRating) initialSettings.default_rating = frontendSettings.defaultRating;
 
-    const folderProblem = folderChoice.channelFolderProblem(initialSettings.sub_folder);
+    // Imported channels are Videos-only: a channel becomes a TV show in Channel Settings.
+    const folderProblem = folderChoice.videosFolderProblem(initialSettings.sub_folder, { emptyMeans: 'main' });
     if (folderProblem) throw new Error(folderProblem);
 
     // Imported channels are always visible (enabled = true).

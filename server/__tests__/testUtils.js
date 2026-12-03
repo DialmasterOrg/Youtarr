@@ -98,6 +98,7 @@ const mockTvShowsModules = () => {
     load: jest.fn().mockResolvedValue(undefined),
     layoutOf: jest.fn().mockReturnValue('videos'),
     isTvFolder: jest.fn().mockReturnValue(false),
+    tvFolderName: jest.fn().mockReturnValue(null),
     hasTvFolders: jest.fn().mockReturnValue(false),
     tvFolderNames: jest.fn().mockReturnValue([]),
     noteFolder: jest.fn(),
@@ -113,10 +114,43 @@ const mockTvShowsModules = () => {
       inUse: false, channels: 0, playlists: 0, isDefault: false, folders: [],
     }),
   };
+  const channelLayout = {
+    MESSAGES: {
+      mp3: 'TV shows are video-only. Change this channel\'s download type to Video Only first.',
+      running: 'Wait for the current download to finish before switching this channel between Videos and TV show.',
+      hasDownloads: 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.',
+    },
+    checkChannelSettingsChange: jest.fn().mockResolvedValue({
+      oldTvFolder: null, newTvFolder: null, involvesTv: false, folderChanged: false,
+    }),
+    applyChannelFolderChange: jest.fn().mockResolvedValue(null),
+    resolveLayoutTarget: jest.fn().mockResolvedValue('##USE_GLOBAL_DEFAULT##'),
+    getChannelTvState: jest.fn().mockResolvedValue({
+      layout: 'videos', libraryFolder: '', folderPath: null, show: null, tvFolders: [],
+      defaultFolder: '', hasDownloads: false, canSwitch: true,
+    }),
+  };
+  const channelFolders = {
+    channelTvFolder: jest.fn().mockReturnValue(null),
+    showDirectory: jest.fn(),
+    tvFolderDirectory: jest.fn(),
+    isTvFolderDirectory: jest.fn().mockReturnValue(false),
+    layoutWhere: jest.fn().mockReturnValue(null),
+    tvChannelIdsAmong: jest.fn().mockResolvedValue(new Set()),
+    channelHasDownloads: jest.fn().mockResolvedValue(false),
+  };
+  const showStore = { findChannelShow: jest.fn().mockResolvedValue(null) };
+  const episodeInfo = { getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) };
+  const episodePlacement = { rewriteEpisodeNfo: jest.fn().mockResolvedValue(false) };
+  jest.doMock('../modules/tvShows/channelFolders', () => channelFolders);
+  jest.doMock('../modules/tvShows/showStore', () => showStore);
+  jest.doMock('../modules/tvShows/episodeInfo', () => episodeInfo);
+  jest.doMock('../modules/tvShows/episodePlacement', () => episodePlacement);
   jest.doMock('../modules/tvShows/libraryLayouts', () => libraryLayouts);
   jest.doMock('../modules/tvShows/folderChoice', () => folderChoice);
   jest.doMock('../modules/tvShows/mainFolder', () => mainFolder);
-  jest.doMock('../modules/tvShows', () => ({ libraryLayouts, folderChoice, mainFolder }));
+  jest.doMock('../modules/tvShows/channelLayout', () => channelLayout);
+  jest.doMock('../modules/tvShows', () => ({ libraryLayouts, folderChoice, mainFolder, channelLayout }));
 };
 
 module.exports = {

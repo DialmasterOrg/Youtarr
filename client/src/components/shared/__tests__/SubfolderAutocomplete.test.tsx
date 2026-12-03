@@ -613,6 +613,39 @@ describe('SubfolderAutocomplete', () => {
       expect(trigger).not.toHaveTextContent(MAIN_REASON);
     });
 
+    describe('with tvFoldersSelectable', () => {
+      const TV_CAPTION = 'TV shows folder. This channel is saved as a TV show.';
+
+      test('enables the TV folder with the caption and chooses it', async () => {
+        const user = userEvent.setup();
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+        await openList(user);
+
+        expect(screen.getByRole('option', { name: /__TV Shows/ })).not.toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText(TV_CAPTION)).toBeInTheDocument();
+        expect(screen.queryByText(TV_REASON)).not.toBeInTheDocument();
+
+        await user.click(screen.getByText('__TV Shows'));
+
+        expect(mockOnChange).toHaveBeenCalledWith('TV Shows');
+      });
+
+      test('keeps the main folder disabled with its reason', async () => {
+        const user = userEvent.setup();
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+        await openList(user);
+
+        expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText(MAIN_REASON)).toBeInTheDocument();
+      });
+
+      test('keeps the caption out of the closed picker', () => {
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value="TV Shows" />);
+
+        expect(screen.getAllByRole('button')[0]).not.toHaveTextContent(TV_CAPTION);
+      });
+    });
+
     test('still displays a selected value whose option is disabled', () => {
       render(<SubfolderAutocomplete {...tvProps} mode="channel" value="TV Shows" />);
 

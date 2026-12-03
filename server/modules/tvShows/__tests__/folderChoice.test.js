@@ -109,9 +109,31 @@ describe('folderChoice', () => {
       expect(folderChoice.channelFolderProblem(null)).toBe(folderChoice.MAIN_FOLDER_UNAVAILABLE_MESSAGE);
     });
 
-    test('refuses a TV folder for a channel in this phase', () => {
+    test('refuses the main folder sentinel while a TV folder exists', () => {
       withTvFolder('Videos');
-      expect(folderChoice.channelFolderProblem('TV Shows')).toBe(folderChoice.TV_FOLDER_PER_CHANNEL_MESSAGE);
+      expect(folderChoice.channelFolderProblem(ROOT)).toBe(folderChoice.MAIN_FOLDER_UNAVAILABLE_MESSAGE);
+    });
+
+    test('accepts a TV folder as a channel\'s own folder', () => {
+      withTvFolder('Videos');
+      expect(folderChoice.channelFolderProblem('TV Shows')).toBeNull();
+    });
+
+    test('accepts a TV folder when only the case differs', () => {
+      withTvFolder('Videos');
+      expect(folderChoice.channelFolderProblem('tv shows')).toBeNull();
+    });
+
+    test('still judges a Videos folder by the Videos rules', () => {
+      withTvFolder('Videos');
+      expect(folderChoice.channelFolderProblem('Kids')).toBeNull();
+      expect(folderChoice.channelFolderProblem(GLOBAL_DEFAULT)).toBeNull();
+    });
+
+    test('keeps refusing a TV folder everywhere else', () => {
+      withTvFolder('Videos');
+      expect(folderChoice.videosFolderProblem('TV Shows', { emptyMeans: 'none' }))
+        .toBe(folderChoice.TV_FOLDER_PER_CHANNEL_MESSAGE);
     });
 
     test('accepts any value when no TV folder exists', () => {

@@ -1,3 +1,5 @@
+import { LibraryLayout } from './tvShows';
+
 export type ChannelTabType = 'videos' | 'shorts' | 'streams';
 
 // Public-video download stats for one channel tab. total is YouTube's count
@@ -27,6 +29,7 @@ export interface Channel {
   // User-hidden tabs, comma-separated. Only present on the settings endpoint.
   hidden_tabs?: string | null;
   sub_folder?: string | null;
+  layout?: LibraryLayout;
   video_quality?: string | null;
   min_duration?: number | null;
   max_duration?: number | null;

@@ -40,8 +40,14 @@ function videosFolderProblem(value, { emptyMeans }) {
   return libraryLayouts.isTvFolder(folder) ? TV_FOLDER_PER_CHANNEL_MESSAGE : null;
 }
 
-// Phase 2 lets a channel choose a TV folder by changing only this function.
+/**
+ * Why a value submitted as a channel's own folder cannot be used, or null.
+ * A channel's own folder is the one choice that may be a TV folder.
+ * @param {*} value - the submitted sub_folder value
+ * @returns {string|null}
+ */
 function channelFolderProblem(value) {
+  if (typeof value === 'string' && libraryLayouts.isTvFolder(value)) return null;
   return videosFolderProblem(value, { emptyMeans: 'main' });
 }
 

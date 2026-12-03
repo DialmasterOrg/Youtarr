@@ -4,6 +4,7 @@ import { Card, CardContent, Grid, Typography, Box, Tooltip, Chip, Popover, Dialo
 import { Settings as SettingsIcon, Clock as AccessTimeIcon, Filter as FilterAltIcon } from 'lucide-react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { Channel } from '../types/Channel';
+import { LibraryLayout } from '../types/tvShows';
 import RatingBadge from './shared/RatingBadge';
 import ChannelVideos from './ChannelPage/ChannelVideos';
 import ChannelSettingsDialog from './ChannelPage/ChannelSettingsDialog';
@@ -49,6 +50,8 @@ function ChannelPage({ token }: ChannelPageProps) {
     auto_download_enabled_tabs: string | null;
     hidden_tabs?: string[];
     availableTabs?: string[];
+    // The layout of the saved folder, so the page follows a switch without a reload
+    layout?: LibraryLayout;
   }) => {
     setChannel((prev) => {
       if (!prev) {
@@ -56,6 +59,7 @@ function ChannelPage({ token }: ChannelPageProps) {
       }
       const next: Channel = {
         ...prev,
+        layout: updated.layout ?? prev.layout,
         sub_folder: updated.sub_folder,
         video_quality: updated.video_quality,
         audio_format: updated.audio_format,
@@ -663,6 +667,7 @@ function ChannelPage({ token }: ChannelPageProps) {
         channelVideoQuality={channel?.video_quality || null}
         channelAudioFormat={channel?.audio_format || null}
         channelAvailableTabs={channel?.available_tabs ?? null}
+        tvShowName={channel?.layout === 'tv' ? channel.uploader : null}
         onVideosLoaded={handleVideosLoaded}
       />
 

@@ -6,6 +6,7 @@ jest.mock('../../../logger');
 jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoModel());
 jest.mock('../../../models/video', () => mockFactories.mockVideoModel());
 jest.mock('../../mediaServers/watchStatusQueries', () => ({ getWatchedByMap: jest.fn() }));
+jest.mock('../../tvShows/episodeInfo', () => ({ getEpisodeInfoMap: jest.fn() }));
 jest.mock('../../../db', () => mockFactories.mockDb());
 jest.mock('../../fileCheckModule', () => mockFactories.mockFileCheckModule());
 
@@ -14,6 +15,7 @@ describe('channelVideoQuery', () => {
   let ChannelVideo;
   let watchStatusQueries;
   let fileCheckModule;
+  let episodeInfo;
 
   beforeEach(() => {
     jest.resetModules();
@@ -23,6 +25,8 @@ describe('channelVideoQuery', () => {
     watchStatusQueries = require('../../mediaServers/watchStatusQueries');
     watchStatusQueries.getWatchedByMap.mockResolvedValue(new Map());
     fileCheckModule = require('../../fileCheckModule');
+    episodeInfo = require('../../tvShows/episodeInfo');
+    episodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map());
     channelVideoQuery = require('../channelVideoQuery');
   });
 
@@ -367,6 +371,43 @@ describe('channelVideoQuery', () => {
 
       expect(watchStatusQueries.getWatchedByMap).toHaveBeenCalledWith([]);
       expect(result[0].watchedBy).toEqual([]);
+    });
+  });
+
+  describe('enrichVideosWithDownloadStatus episode details', () => {
+    const EPISODE = { showName: 'Show', season: 2024, episode: 3151200, code: 'S2024E03151200' };
+
+    test('carries episode for a downloaded video in the map, null for others', async () => {
+      const Video = require('../../../models/video');
+      Video.findAll = jest.fn().mockResolvedValue([
+        { id: 1, youtubeId: 'video1', removed: false, filePath: '/d/video1.mp4' },
+        { id: 2, youtubeId: 'video2', removed: false, filePath: '/d/video2.mp4' }
+      ]);
+      episodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map([['video1', EPISODE]]));
+
+      const result = await channelVideoQuery.enrichVideosWithDownloadStatus([
+        { youtube_id: 'video1' }, { youtube_id: 'video2' }, { youtube_id: 'video3' }
+      ]);
+
+      expect(episodeInfo.getEpisodeInfoMap).toHaveBeenCalledWith([
+        { youtubeId: 'video1', filePath: '/d/video1.mp4' },
+        { youtubeId: 'video2', filePath: '/d/video2.mp4' }
+      ]);
+      expect(result[0].episode).toEqual(EPISODE);
+      expect(result[1].episode).toBeNull();
+      expect(result[2].episode).toBeNull();
+    });
+
+    test('leaves episode null, warns and still resolves when the lookup fails', async () => {
+      const Video = require('../../../models/video');
+      const logger = require('../../../logger');
+      Video.findAll = jest.fn().mockResolvedValue([{ id: 1, youtubeId: 'video1', removed: false }]);
+      episodeInfo.getEpisodeInfoMap.mockRejectedValue(new Error('db down'));
+
+      const result = await channelVideoQuery.enrichVideosWithDownloadStatus([{ youtube_id: 'video1' }]);
+
+      expect(result[0].episode).toBeNull();
+      expect(logger.warn).toHaveBeenCalled();
     });
   });
 

@@ -1,4 +1,6 @@
 const tabState = require('./tabState');
+const { channelTvFolder } = require('../tvShows/channelFolders');
+const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
 
 class ChannelMappers {
   /**
@@ -25,6 +27,7 @@ class ChannelMappers {
       max_duration: channel.max_duration || null,
       title_filter_regex: channel.title_filter_regex || null,
       terminated_at: channel.terminated_at || null,
+      layout: channelTvFolder(channel) ? LAYOUT_TV : LAYOUT_VIDEOS,
     };
 
     if (channel.default_rating != null) {
@@ -58,6 +61,7 @@ class ChannelMappers {
       terminated_at: channel.terminated_at || null,
       auto_removal_protected: Boolean(channel.auto_removal_protected),
       auto_removal_keep_recent_count: channel.auto_removal_keep_recent_count ?? null,
+      layout: channelTvFolder(channel) ? LAYOUT_TV : LAYOUT_VIDEOS,
     };
 
     if (channel.default_rating != null) {

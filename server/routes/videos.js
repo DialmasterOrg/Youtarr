@@ -212,7 +212,7 @@ module.exports = function createVideoRoutes({
    *         description: Hide videos rated above this rating. Unrated videos are always included.
    *     responses:
    *       200:
-   *         description: Paginated list of videos. Each row carries `removed`, `removed_reason`, `removed_at` and `removed_detail`. `libraryWarning` is set when videos were not marked missing because the downloads folder looked unmounted.
+   *         description: Paginated list of videos. Each row carries `removed`, `removed_reason`, `removed_at` and `removed_detail`, and `episode` (`{ showName, season, episode, code }` when the downloaded file is a TV episode, else null). `libraryWarning` is set when videos were not marked missing because the downloads folder looked unmounted.
    *       400:
    *         description: Invalid maxRating
    *       500:

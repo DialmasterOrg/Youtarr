@@ -76,6 +76,21 @@ describe('libraryLayouts', () => {
     }
   );
 
+  describe('tvFolderName', () => {
+    test('returns the registry spelling of a TV folder', async () => {
+      await loadRows();
+      expect(libraryLayouts.tvFolderName('tv shows')).toBe('TV Shows');
+    });
+
+    test.each([['Kids'], ['##ROOT##'], [null], [''], ['##USE_GLOBAL_DEFAULT##'], ['Unknown']])(
+      'returns null for %p',
+      async (name) => {
+        await loadRows();
+        expect(libraryLayouts.tvFolderName(name)).toBeNull();
+      }
+    );
+  });
+
   test('noteFolder then forgetFolder removes the folder', () => {
     libraryLayouts.noteFolder('Anime', 'tv');
     expect(libraryLayouts.isTvFolder('Anime')).toBe(true);

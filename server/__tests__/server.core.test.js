@@ -683,8 +683,29 @@ describe('server initialization', () => {
       sortBy: 'name',
       sortOrder: 'desc',
       subFolder: undefined,
+      layout: undefined,
     });
     expect(res.statusCode).toBe(200);
+  });
+
+  test('passes the layout filter to /getchannels handler', async () => {
+    const { app, channelModuleMock } = await createServerModule();
+
+    const handlers = findRouteHandlers(app, 'get', '/getchannels');
+    const getChannelsHandler = handlers[1];
+
+    const req = createMockRequest({
+      path: '/getchannels',
+      headers: { 'x-access-token': 'valid-token' },
+      query: { layout: 'tv' }
+    });
+    const res = createMockResponse();
+
+    await getChannelsHandler(req, res);
+
+    expect(channelModuleMock.getChannelsPaginated).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: 'tv' })
+    );
   });
 
   test('handles /getVideos endpoint with default parameters', async () => {

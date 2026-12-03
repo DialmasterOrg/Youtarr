@@ -75,6 +75,11 @@ function isTvFolder(name) {
   return layoutOf(name) === LAYOUT_TV;
 }
 
+function tvFolderName(name) {
+  const entry = cache.get(folderKey(name));
+  return entry && entry.layout === LAYOUT_TV ? entry.name : null;
+}
+
 function tvFolderNames() {
   return [...cache.values()]
     .filter((entry) => entry.layout === LAYOUT_TV)
@@ -107,6 +112,7 @@ module.exports = {
   load,
   layoutOf,
   isTvFolder,
+  tvFolderName,
   tvFolderNames,
   hasTvFolders,
   noteFolder,

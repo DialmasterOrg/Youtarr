@@ -116,6 +116,10 @@ function VideoTechnical({ video, metadata, loading }: VideoTechnicalProps) {
         metaTechDetails.push({ label: 'Downloaded', value: downloadRes });
       }
     }
+    if (metadata?.episode) {
+      const { code, showName } = metadata.episode;
+      metaTechDetails.push({ label: 'TV episode', value: showName ? `${showName}, ${code}` : code });
+    }
     if (metadata?.fps != null) {
       metaTechDetails.push({ label: 'FPS', value: `${metadata.fps}` });
     }

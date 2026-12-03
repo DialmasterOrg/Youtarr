@@ -6,6 +6,9 @@ const channelThumbnails = require('./channelThumbnails');
 const channelProvisioning = require('./channelProvisioning');
 const tabDownloadStats = require('./tabDownloadStats');
 const m3uGenerator = require('../m3uGenerator');
+const channelFolders = require('../tvShows/channelFolders');
+const libraryLayouts = require('../tvShows/libraryLayouts');
+const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
 
 const SUB_FOLDER_DEFAULT_KEY = '__default__';
 // The largest page size the client offers (ALLOWED_PAGE_SIZES in
@@ -132,7 +135,9 @@ class ChannelCatalog {
    * @param {string} [options.searchTerm=''] - Search term for uploader or URL
    * @param {string} [options.sortBy='name'] - Sort field ('name'|'uploader'|'createdAt')
    * @param {string} [options.sortOrder='asc'] - Sort direction ('asc'|'desc')
-   * @returns {Promise<{channels: Array, total: number, page: number, pageSize: number, totalPages: number}>}
+   * @param {string} [options.layout] - 'tv' or 'videos' to list only channels in that layout; any other value is ignored
+   * @returns {Promise<{channels: Array, total: number, page: number, pageSize: number, totalPages: number, subFolders: Array<string>, hasTvFolders: boolean}>}
+   *   hasTvFolders comes from the layout cache (no query), so the Channels page needs no folder request of its own
    */
   async getChannelsPaginated({
     page = 1,
@@ -141,6 +146,7 @@ class ChannelCatalog {
     sortBy = 'name',
     sortOrder = 'asc',
     subFolder = null,
+    layout = null,
   } = {}) {
     const parsedPage = parseInt(page, 10);
     const parsedPageSize = parseInt(pageSize, 10);
@@ -169,6 +175,14 @@ class ChannelCatalog {
         };
       } else {
         whereClause.sub_folder = normalizedSubFolder;
+      }
+    }
+
+    if (layout === LAYOUT_TV || layout === LAYOUT_VIDEOS) {
+      const layoutCondition = channelFolders.layoutWhere(layout);
+      if (layoutCondition) {
+        // A sub_folder or Op.or from the filters above must not be overwritten.
+        whereClause[Op.and] = [layoutCondition];
       }
     }
 
@@ -222,6 +236,7 @@ class ChannelCatalog {
         pageSize: safePageSize,
         totalPages,
         subFolders: normalizedSubFolders,
+        hasTvFolders: libraryLayouts.hasTvFolders(),
       };
     } catch (err) {
       logger.error({ err }, 'Error retrieving paginated channels');
@@ -232,6 +247,7 @@ class ChannelCatalog {
         pageSize: safePageSize,
         totalPages: 0,
         subFolders: [],
+        hasTvFolders: false,
       };
     }
   }
@@ -303,10 +319,11 @@ class ChannelCatalog {
    * @param {Array<string>} [options.disableUrls=[]] - Channel URLs to disable
    * @param {Object} [options.channelSettingsModule] - Validates and applies add-item settings; passed at call time
    *   to keep channelSettingsModule (and its model graph) out of the channel module's require chain
+   * @param {() => boolean} [options.isDownloadRunning] - Refuses switching a channel between Videos and TV show while true
    * @returns {Promise<void>}
    * @throws {Error} code INVALID_CHANNEL_SETTINGS when any add item's settings are invalid; nothing is changed
    */
-  async updateChannelsByDelta({ enableUrls = [], disableUrls = [], channelSettingsModule } = {}) {
+  async updateChannelsByDelta({ enableUrls = [], disableUrls = [], channelSettingsModule, isDownloadRunning } = {}) {
     // Handle both string URLs and objects with url/channel_id/settings
     const toEnable = (enableUrls || []).map((item) => {
       if (typeof item === 'string') {
@@ -363,7 +380,8 @@ class ChannelCatalog {
               const provisioned = await Channel.findOne({ where: { channel_id: channelInfo.id } });
               await channelSettingsModule.updateChannelSettings(
                 channelInfo.id,
-                withoutUnchangedSubFolder(settings, provisioned)
+                withoutUnchangedSubFolder(settings, provisioned),
+                { isDownloadRunning }
               );
             }
             await Channel.update({ enabled: true }, { where: { channel_id: channelInfo.id } });
@@ -375,7 +393,8 @@ class ChannelCatalog {
           if (settings) {
             await channelSettingsModule.updateChannelSettings(
               foundChannel.channel_id,
-              withoutUnchangedSubFolder(settings, foundChannel)
+              withoutUnchangedSubFolder(settings, foundChannel),
+              { isDownloadRunning }
             );
           }
           await foundChannel.update({ enabled: true });

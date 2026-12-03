@@ -4,6 +4,7 @@
 const mockFactories = require('./mockFactories');
 
 jest.mock('../../membersAccess');
+jest.mock('../../tvShows/episodeInfo', () => ({ getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) }));
 jest.mock('../../../logger');
 jest.mock('../../../models/channel', () => mockFactories.mockChannelModel());
 jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoModel());

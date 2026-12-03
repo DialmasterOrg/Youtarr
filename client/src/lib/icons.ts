@@ -75,6 +75,7 @@ export {
   Hash,
   Tag,
   Tags,
+  Tv,
   Clock3 as Timer,
   Gauge,
   Wifi,

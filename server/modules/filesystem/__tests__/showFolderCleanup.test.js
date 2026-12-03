@@ -162,6 +162,51 @@ describe('showFolderCleanup', () => {
         expect({ result, warnings: logger.warn.mock.calls.length })
           .toEqual({ result: { removedSeason: false, removedShow: false }, warnings: 0 });
       });
+
+      describe('keepShowIf', () => {
+        it('removes the season folder but keeps the show folder and its metadata when it answers true', async () => {
+          const keepShowIf = jest.fn().mockResolvedValue(true);
+
+          const result = await cleanupEmptyShowFolders({ showDir, seasonDir }, { keepShowIf });
+
+          expect({
+            result,
+            asked: keepShowIf.mock.calls,
+            seasonExists: await fs.pathExists(seasonDir),
+            nfoExists: await fs.pathExists(path.join(showDir, 'tvshow.nfo'))
+          }).toEqual({
+            result: { removedSeason: true, removedShow: false },
+            asked: [[showDir]],
+            seasonExists: false,
+            nfoExists: true
+          });
+        });
+
+        it('keeps the show folder when it rejects', async () => {
+          const keepShowIf = jest.fn().mockRejectedValue(new Error('db down'));
+
+          const result = await cleanupEmptyShowFolders({ showDir, seasonDir }, { keepShowIf });
+
+          expect({ result, showExists: await fs.pathExists(showDir) })
+            .toEqual({ result: { removedSeason: true, removedShow: false }, showExists: true });
+        });
+
+        it('removes the show folder when it answers false', async () => {
+          const result = await cleanupEmptyShowFolders({ showDir, seasonDir }, { keepShowIf: async () => false });
+
+          expect({ result, showExists: await fs.pathExists(showDir) })
+            .toEqual({ result: { removedSeason: true, removedShow: true }, showExists: false });
+        });
+
+        it('is not asked while the show folder still holds another season', async () => {
+          await fs.ensureDir(path.join(showDir, 'Season 2023'));
+          const keepShowIf = jest.fn().mockResolvedValue(false);
+
+          await cleanupEmptyShowFolders({ showDir, seasonDir }, { keepShowIf });
+
+          expect(keepShowIf).not.toHaveBeenCalled();
+        });
+      });
     });
 
     describe('cleanupOrphanShowFolder', () => {
@@ -190,6 +235,20 @@ describe('showFolderCleanup', () => {
 
         expect({ removed, extrasExists: await fs.pathExists(path.join(showDir, 'Extras')) })
           .toEqual({ removed: [], extrasExists: true });
+      });
+
+      it('removes empty season folders but keeps the show folder when keepShowIf answers true', async () => {
+        await fs.ensureDir(path.join(showDir, 'Season 2023'));
+        const keepShowIf = jest.fn().mockResolvedValue(true);
+
+        const removed = await cleanupOrphanShowFolder(showDir, { keepShowIf });
+
+        expect({ removed: removed.sort(), asked: keepShowIf.mock.calls, showExists: await fs.pathExists(showDir) })
+          .toEqual({
+            removed: [path.join(showDir, 'Season 2023'), seasonDir].sort(),
+            asked: [[showDir]],
+            showExists: true
+          });
       });
 
       it('skips a folder it cannot list instead of throwing, like lost+found', async () => {

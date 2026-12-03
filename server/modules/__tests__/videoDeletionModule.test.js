@@ -22,6 +22,7 @@ jest.mock('../storageGuard', () => ({
 // which fs-extra (required by directoryManager) cannot load against.
 const { isVideoDirectoryFor } = jest.requireActual('../filesystem/directoryManager');
 // The real path predicates; only the check itself is mocked.
+const { resolveLibraryFolder, locateEpisodeFolders } = jest.requireActual('../filesystem/showFolderCleanup');
 const { isUnderLibraryCheckPath, libraryCheckCoversRows, folderHoldsPresentVideos } = jest.requireActual('../libraryRootCheck');
 const { Op } = jest.requireActual('sequelize');
 // A Video.count for a library of `total` videos with none stored under a
@@ -45,6 +46,7 @@ describe('VideoDeletionModule', () => {
   let m3uGenerator;
   let playlistOutputRefresh;
   let mockCheckLibraryAvailable;
+  let mockIsTvFolderDirectory;
 
   beforeEach(() => {
     jest.resetModules();
@@ -91,8 +93,18 @@ describe('VideoDeletionModule', () => {
       isSubfolderDir: jest.fn((name) => name.startsWith('__')),
       listSubdirectories: jest.fn().mockResolvedValue([]),
       removeDirectoryResilient: jest.fn().mockResolvedValue(),
-      removeEmptyVideoDirectory: jest.fn().mockResolvedValue(false)
+      removeEmptyVideoDirectory: jest.fn().mockResolvedValue(false),
+      resolveLibraryFolder,
+      locateEpisodeFolders,
+      cleanupEmptyShowFolders: jest.fn().mockResolvedValue({ removedSeason: true, removedShow: false }),
+      cleanupOrphanShowFolder: jest.fn().mockResolvedValue([])
     };
+
+    // No TV folder unless a test says so.
+    mockIsTvFolderDirectory = jest.fn().mockReturnValue(false);
+    jest.doMock('../tvShows/channelFolders', () => ({
+      isTvFolderDirectory: mockIsTvFolderDirectory
+    }));
 
     // Mock the models
     jest.doMock('../../models', () => ({
@@ -2629,6 +2641,198 @@ describe('VideoDeletionModule', () => {
         const result = await VideoDeletionModule.performAutomaticCleanup();
 
         expect(result.deletedBySpace).toBe(30);
+      });
+    });
+  });
+
+  describe('TV folders', () => {
+    const TV_ROOT = '/test/output/__TV Shows';
+    const treatAsTvFolder = () => mockIsTvFolderDirectory.mockImplementation((dir) => dir === TV_ROOT);
+
+    describe('deleting an episode', () => {
+      const episodePath = `${TV_ROOT}/Show/Season 2024/S2024E01011200 - T [abcdefghijk].mp4`;
+
+      test('unlinks its files, cleans the show and season folders and never removes the TV folder', async () => {
+        treatAsTvFolder();
+        mockFs.readdir.mockResolvedValue([
+          'S2024E01011200 - T [abcdefghijk].mp4',
+          'S2024E01011200 - T [abcdefghijk].nfo',
+          'S2024E01021200 - Other [zzzzzzzzzzz].mp4'
+        ]);
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abcdefghijk',
+          filePath: episodePath,
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        mockFilesystem.cleanupEmptyShowFolders.mockResolvedValue({ removedSeason: true, removedShow: true });
+
+        await VideoDeletionModule.deleteVideoById(1);
+
+        expect(mockFs.unlink.mock.calls.map(([filePath]) => filePath)).toEqual([
+          `${TV_ROOT}/Show/Season 2024/S2024E01011200 - T [abcdefghijk].mp4`,
+          `${TV_ROOT}/Show/Season 2024/S2024E01011200 - T [abcdefghijk].nfo`
+        ]);
+        expect(mockFilesystem.cleanupEmptyShowFolders).toHaveBeenCalledWith(
+          { showDir: `${TV_ROOT}/Show`, seasonDir: `${TV_ROOT}/Show/Season 2024` },
+          { keepShowIf: expect.any(Function) }
+        );
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).not.toHaveBeenCalled();
+        expect(mockFilesystem.cleanupEmptyParents).not.toHaveBeenCalledWith(TV_ROOT, expect.anything());
+      });
+
+      const keepShowIfAfterDelete = async () => {
+        treatAsTvFolder();
+        mockFs.readdir.mockResolvedValue([]);
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abcdefghijk',
+          filePath: episodePath,
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        await VideoDeletionModule.deleteVideoById(1);
+        return mockFilesystem.cleanupEmptyShowFolders.mock.calls[0][1].keepShowIf;
+      };
+
+      test('keeps a show folder that present videos are still stored in', async () => {
+        const keepShowIf = await keepShowIfAfterDelete();
+        mockVideo.findOne.mockResolvedValue({ id: 2 });
+
+        await expect(keepShowIf(`${TV_ROOT}/Show`)).resolves.toBe(true);
+
+        const under = { [Op.like]: '/test/output/\\_\\_TV Shows/Show/%' };
+        expect(mockVideo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+          where: { removed: false, [Op.or]: [{ filePath: under }, { audioFilePath: under }] }
+        }));
+      });
+
+      test('lets a show folder go when no present video is stored in it', async () => {
+        const keepShowIf = await keepShowIfAfterDelete();
+        mockVideo.findOne.mockResolvedValue(null);
+
+        await expect(keepShowIf(`${TV_ROOT}/Show`)).resolves.toBe(false);
+      });
+
+      test('a movie-style file in a TV folder runs the channel folder cleanup but never removes the TV folder', async () => {
+        treatAsTvFolder();
+        mockFs.readdir.mockResolvedValue([]);
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abcdefghijk',
+          filePath: `${TV_ROOT}/Channel/Channel - Title [abcdefghijk].mp4`,
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        mockFilesystem.cleanupEmptyChannelDirectory.mockResolvedValue(true);
+
+        await VideoDeletionModule.deleteVideoById(1);
+
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
+          `${TV_ROOT}/Channel`,
+          '/test/output',
+          { includeIgnorableFiles: true, anyDepth: false, keepIf: expect.any(Function) }
+        );
+        expect(mockFilesystem.cleanupEmptyShowFolders).not.toHaveBeenCalled();
+        expect(mockFilesystem.cleanupEmptyParents).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('a file that sits directly in the TV folder', () => {
+      test('a flat file unlinks its files but never runs the folder cleanup on the TV folder', async () => {
+        treatAsTvFolder();
+        mockFs.readdir.mockResolvedValue(['T [abcdefghijk].mp4', 'T [abcdefghijk].nfo']);
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abcdefghijk',
+          filePath: `${TV_ROOT}/T [abcdefghijk].mp4`,
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        mockFilesystem.cleanupEmptyChannelDirectory.mockResolvedValue(true);
+
+        await VideoDeletionModule.deleteVideoById(1);
+
+        expect(mockFs.unlink.mock.calls.map(([filePath]) => filePath)).toEqual([
+          `${TV_ROOT}/T [abcdefghijk].mp4`,
+          `${TV_ROOT}/T [abcdefghijk].nfo`
+        ]);
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).not.toHaveBeenCalled();
+        expect(mockFilesystem.cleanupEmptyParents).not.toHaveBeenCalled();
+      });
+
+      test('a per-video folder removed there never runs the folder cleanup on the TV folder', async () => {
+        treatAsTvFolder();
+        mockVideo.findByPk.mockResolvedValue({
+          id: 1,
+          youtubeId: 'abcdefghijk',
+          filePath: `${TV_ROOT}/Title - abcdefghijk/Title [abcdefghijk].mp4`,
+          removed: false,
+          update: jest.fn().mockResolvedValue()
+        });
+        mockFilesystem.removeEmptyVideoDirectory.mockResolvedValue(true);
+        mockFilesystem.cleanupEmptyChannelDirectory.mockResolvedValue(true);
+
+        await VideoDeletionModule.deleteVideoById(1);
+
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).not.toHaveBeenCalled();
+        expect(mockFilesystem.cleanupEmptyParents).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('the orphan sweep', () => {
+      test('removes an empty non-TV subfolder but never a TV folder', async () => {
+        treatAsTvFolder();
+        mockFilesystem.listSubdirectories
+          .mockResolvedValueOnce([TV_ROOT, '/test/output/__Old'])
+          .mockResolvedValue([]);
+
+        await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(mockFilesystem.cleanupEmptyParents).toHaveBeenCalledWith('/test/output/__Old', '/test/output');
+        expect(mockFilesystem.cleanupEmptyParents).not.toHaveBeenCalledWith(TV_ROOT, expect.anything());
+      });
+
+      test('sends a TV folder children to the show sweep and other children to the channel sweep', async () => {
+        treatAsTvFolder();
+        mockFilesystem.listSubdirectories
+          .mockResolvedValueOnce([TV_ROOT, '/test/output/__Videos'])
+          .mockResolvedValueOnce([`${TV_ROOT}/Show`])
+          .mockResolvedValueOnce(['/test/output/__Videos/Channel']);
+        mockFilesystem.cleanupOrphanShowFolder.mockResolvedValue([`${TV_ROOT}/Show`]);
+
+        const result = await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(mockFilesystem.cleanupOrphanShowFolder).toHaveBeenCalledWith(
+          `${TV_ROOT}/Show`,
+          { keepShowIf: expect.any(Function) }
+        );
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledTimes(1);
+        expect(mockFilesystem.cleanupEmptyChannelDirectory).toHaveBeenCalledWith(
+          '/test/output/__Videos/Channel',
+          '/test/output',
+          { includeIgnorableFiles: true, keepIf: expect.any(Function) }
+        );
+        expect(result.removed).toEqual([`${TV_ROOT}/Show`]);
+      });
+
+      test('keeps a show folder whose videos cannot be read, and reports it with the run', async () => {
+        treatAsTvFolder();
+        mockFilesystem.listSubdirectories
+          .mockResolvedValueOnce([TV_ROOT])
+          .mockResolvedValueOnce([`${TV_ROOT}/Show`]);
+        mockVideo.findOne.mockRejectedValue(new Error('db down'));
+        const kept = [];
+        mockFilesystem.cleanupOrphanShowFolder.mockImplementation(async (showDir, { keepShowIf }) => {
+          kept.push(await keepShowIf(showDir));
+          return [];
+        });
+
+        const result = await VideoDeletionModule.cleanupOrphanDirectories();
+
+        expect(kept).toEqual([true]);
+        expect(result).toEqual({ removed: [], errors: ['db down'] });
       });
     });
   });

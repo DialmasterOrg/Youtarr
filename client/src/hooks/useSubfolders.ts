@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { describeRequestError, serverErrorMessage } from '../utils/requestError';
+import { LibraryLayout } from '../types/tvShows';
 
 export const SUBFOLDERS_UPDATED_EVENT = 'subfolders-updated';
 
@@ -10,7 +11,7 @@ interface UseSubfoldersResult {
   loading: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
-  createSubfolder: (name: string) => Promise<void>;
+  createSubfolder: (name: string, layout?: LibraryLayout) => Promise<void>;
   deleteSubfolder: (name: string) => Promise<void>;
 }
 
@@ -54,10 +55,10 @@ export function useSubfolders(token: string | null): UseSubfoldersResult {
     }
   }, [token]);
 
-  const createSubfolder = useCallback(async (name: string) => {
+  const createSubfolder = useCallback(async (name: string, layout?: LibraryLayout) => {
     if (!token) return;
     try {
-      await axios.post('/api/subfolders', { name }, { headers: { 'x-access-token': token } });
+      await axios.post('/api/subfolders', layout ? { name, layout } : { name }, { headers: { 'x-access-token': token } });
     } catch (err) {
       throw new Error(serverErrorMessage(err, 'Failed to create subfolder'));
     }

@@ -5,6 +5,7 @@ import '@testing-library/jest-dom';
 import ChannelSettingsDialog from '../ChannelSettingsDialog';
 import { useConfig } from '../../../hooks/useConfig';
 import { DEFAULT_CONFIG } from '../../../config/configSchema';
+import { ChannelTvState } from '../../../types/tvShows';
 
 // Mock the useConfig hook
 const mockRefetchConfig = jest.fn();
@@ -16,20 +17,25 @@ jest.mock('../../../hooks/useConfig', () => ({
 // Mock axios because TabsEditor (rendered inside the dialog) uses axios.post
 // for the refresh button. Existing dialog tests do not click refresh so the
 // mock is passive for them; it's only exercised by the refresh-path test.
+// get and put serve the TV Show section's useChannelTv.
 jest.mock('axios', () => ({
+  get: jest.fn(),
   post: jest.fn(),
+  put: jest.fn(),
   isAxiosError: jest.fn(() => false),
 }));
 
 // Mock useSubfolders so tests don't make real fetch calls for the subfolder list.
+let mockTvSubfolders: string[] = [];
+const mockCreateSubfolder = jest.fn<Promise<void>, [string, string?]>();
 jest.mock('../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
-    subfolders: ['__Library1', '__Library2'],
-    tvSubfolders: [],
+    subfolders: ['__Library1', '__Library2', ...mockTvSubfolders],
+    tvSubfolders: mockTvSubfolders,
     loading: false,
     error: null,
     refetch: jest.fn(),
-    createSubfolder: jest.fn(() => Promise.resolve()),
+    createSubfolder: mockCreateSubfolder,
     deleteSubfolder: jest.fn(() => Promise.resolve()),
   }),
 }));
@@ -70,6 +76,17 @@ describe('ChannelSettingsDialog', () => {
 
   const mockSubfolders = ['__Sports', '__Music', '__Tech'];
 
+  const videosTvState: ChannelTvState = {
+    layout: 'videos',
+    libraryFolder: 'Library1',
+    folderPath: null,
+    show: null,
+    tvFolders: ['TV Shows'],
+    defaultFolder: '',
+    hasDownloads: false,
+    canSwitch: true,
+  };
+
   const buildUseConfigResult = (configOverrides: Partial<typeof DEFAULT_CONFIG> = {}) => ({
     config: { ...DEFAULT_CONFIG, preferredResolution: '1080', ...configOverrides },
     refetch: mockRefetchConfig,
@@ -106,13 +123,20 @@ describe('ChannelSettingsDialog', () => {
     mockFetch = jest.fn();
     global.fetch = mockFetch;
     mockAxios.post.mockReset();
+    mockAxios.get.mockReset();
+    mockAxios.get.mockResolvedValue({ data: videosTvState });
+    mockAxios.put.mockReset();
     mockAxios.isAxiosError.mockReturnValue(false);
+    mockTvSubfolders = [];
+    mockCreateSubfolder.mockResolvedValue(undefined);
     mockRefetchConfig.mockResolvedValue(undefined);
     // Reset mockUseConfig to default
     mockUseConfig.mockReturnValue(buildUseConfigResult());
   });
 
-  async function openSettingsSection(sectionName: 'General' | 'Auto Download' | 'Filters' | 'Ratings' | 'Auto-Removal') {
+  async function openSettingsSection(
+    sectionName: 'General' | 'Auto Download' | 'Filters' | 'Ratings' | 'Auto-Removal' | 'TV Show'
+  ) {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: sectionName }));
     return user;
@@ -1083,6 +1107,38 @@ describe('ChannelSettingsDialog', () => {
           screen.getByText(/Cannot change subfolder while downloads are in progress/i)
         ).toBeInTheDocument();
       });
+    });
+
+    test("shows the server's message for a 409 conflict", async () => {
+      const user = userEvent.setup();
+      const refusal =
+        'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
+
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: jest.fn().mockResolvedValueOnce(mockChannelSettings),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: jest.fn().mockResolvedValueOnce({ error: refusal }),
+        });
+
+      render(<ChannelSettingsDialog {...defaultProps} />);
+
+      await waitFor(() => {
+        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      });
+
+      const qualitySelect = screen.getByLabelText('Channel Video Quality Override');
+      await user.click(qualitySelect);
+      await user.click(screen.getByText('720p (HD)'));
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByText(refusal)).toBeInTheDocument();
+      expect(screen.queryByText(/Cannot change subfolder while downloads are in progress/i)).not.toBeInTheDocument();
     });
 
     test('disables save button when no changes made', async () => {
@@ -2071,6 +2127,264 @@ describe('ChannelSettingsDialog', () => {
       const body = JSON.parse(init!.body as string);
       expect(body.auto_removal_protected).toBe(true);
       expect(body.auto_removal_keep_recent_count).toBeNull();
+    });
+  });
+
+  describe('TV Show section', () => {
+    const tvTvState: ChannelTvState = {
+      ...videosTvState,
+      layout: 'tv',
+      libraryFolder: 'TV Shows',
+      folderPath: '/usr/src/app/data/__TV Shows',
+    };
+
+    const loadSettings = (settings: Record<string, unknown> = {}) => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValueOnce({ ...mockChannelSettings, sub_folder: 'Library1', ...settings }),
+      });
+    };
+
+    const renderLoaded = async () => {
+      render(<ChannelSettingsDialog {...defaultProps} />);
+      await waitFor(() => {
+        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      });
+    };
+
+    test('is listed among the sections', async () => {
+      loadSettings();
+
+      await renderLoaded();
+
+      expect(screen.getByRole('button', { name: 'TV Show' })).toBeInTheDocument();
+    });
+
+    test('opening the dialog on the General section requests no TV state', async () => {
+      loadSettings();
+
+      await renderLoaded();
+
+      expect(screen.getByLabelText('Subfolder')).toBeInTheDocument();
+      expect(mockAxios.get).not.toHaveBeenCalledWith('/api/channels/channel123/tv', expect.anything());
+    });
+
+    test('opening the TV Show section requests the TV state', async () => {
+      loadSettings();
+      await renderLoaded();
+
+      await openSettingsSection('TV Show');
+
+      await waitFor(() => {
+        expect(mockAxios.get).toHaveBeenCalledTimes(1);
+      });
+      expect(mockAxios.get).toHaveBeenCalledWith('/api/channels/channel123/tv', {
+        headers: { 'x-access-token': 'test-token' },
+      });
+    });
+
+    test("opening it shows the channel's TV state from /api/channels/<id>/tv", async () => {
+      loadSettings();
+      await renderLoaded();
+
+      await openSettingsSection('TV Show');
+
+      expect(mockAxios.get).toHaveBeenCalledWith('/api/channels/channel123/tv', {
+        headers: { 'x-access-token': 'test-token' },
+      });
+      expect(await screen.findByText('Videos are saved movie-style in __Library1.')).toBeInTheDocument();
+    });
+
+    test('a switch saves the folder without leaving unsaved changes', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      mockAxios.put.mockResolvedValueOnce({
+        data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState },
+      });
+      loadSettings();
+      await renderLoaded();
+      const user = await openSettingsSection('TV Show');
+
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+
+      expect(await screen.findByText('Episodes go to __TV Shows/Test Channel/Season YYYY/')).toBeInTheDocument();
+      expect(mockAxios.put).toHaveBeenCalledWith(
+        '/api/channels/channel123/tv/layout',
+        { layout: 'tv' },
+        { headers: { 'x-access-token': 'test-token' } }
+      );
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(mockOnSettingsSaved).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: 'TV Shows' }));
+
+      await openSettingsSection('General');
+      expect(screen.getByLabelText('Subfolder')).toHaveValue('__TV Shows');
+    });
+
+    test('a switch keeps the other unsaved changes', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      mockAxios.put.mockResolvedValueOnce({
+        data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState },
+      });
+      loadSettings();
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText('Channel Video Quality Override'));
+      await user.click(screen.getByText('720p (HD)'));
+      await openSettingsSection('TV Show');
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+      await screen.findByText('Episodes go to __TV Shows/Test Channel/Season YYYY/');
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+      await openSettingsSection('General');
+      expect(screen.getByText(/Effective channel quality: 720p \(channel\)/i)).toBeInTheDocument();
+    });
+
+    test("a switch reports the server's layout, even before the folder list has the new TV folder", async () => {
+      mockTvSubfolders = [];
+      mockAxios.put.mockResolvedValueOnce({
+        data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState },
+      });
+      loadSettings();
+      await renderLoaded();
+      const user = await openSettingsSection('TV Show');
+
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+
+      await waitFor(() => {
+        expect(mockOnSettingsSaved).toHaveBeenCalledWith(
+          expect.objectContaining({ sub_folder: 'TV Shows', layout: 'tv' })
+        );
+      });
+    });
+
+    test('a save reports the layout of the saved folder', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      loadSettings();
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValueOnce({ settings: { ...mockChannelSettings, sub_folder: 'TV Shows' } }),
+      });
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText('Subfolder'));
+      await user.click(screen.getByRole('option', { name: /__TV Shows/ }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => {
+        expect(mockOnSettingsSaved).toHaveBeenCalledWith(
+          expect.objectContaining({ sub_folder: 'TV Shows', layout: 'tv' })
+        );
+      });
+    });
+
+    test('a save to a Videos folder reports the videos layout', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      loadSettings();
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValueOnce({ settings: { ...mockChannelSettings, sub_folder: 'Library2' } }),
+      });
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText('Subfolder'));
+      await user.click(screen.getByRole('option', { name: '__Library2' }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => {
+        expect(mockOnSettingsSaved).toHaveBeenCalledWith(
+          expect.objectContaining({ sub_folder: 'Library2', layout: 'videos' })
+        );
+      });
+    });
+
+    test('shows a refused switch inside the section', async () => {
+      const refusal = "TV shows are video-only. Change this channel's download type to Video Only first.";
+      mockAxios.put.mockRejectedValueOnce({ response: { status: 400, data: { error: refusal } } });
+      loadSettings();
+      await renderLoaded();
+      const user = await openSettingsSection('TV Show');
+
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+
+      expect(await screen.findByText(refusal)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
+
+    test('after a refused switch from the setup form, offers the new TV folder instead of the form', async () => {
+      const refusal = 'Wait for the current download to finish before switching this channel between Videos and TV show.';
+      mockAxios.get
+        .mockResolvedValueOnce({ data: { ...videosTvState, tvFolders: [] } })
+        .mockResolvedValueOnce({ data: videosTvState });
+      mockAxios.put
+        .mockRejectedValueOnce({ response: { status: 409, data: { error: refusal } } })
+        .mockResolvedValueOnce({
+          data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState },
+        });
+      loadSettings();
+      await renderLoaded();
+      const user = await openSettingsSection('TV Show');
+
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+      await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+
+      expect(await screen.findByText(refusal)).toBeInTheDocument();
+      expect(mockCreateSubfolder).toHaveBeenCalledWith('TV Shows', 'tv');
+      expect(mockAxios.get).toHaveBeenCalledTimes(2);
+      expect(mockAxios.get).toHaveBeenLastCalledWith('/api/channels/channel123/tv', {
+        headers: { 'x-access-token': 'test-token' },
+      });
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Folder name')).not.toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole('button', { name: 'TV show' }));
+
+      expect(await screen.findByText('Episodes go to __TV Shows/Test Channel/Season YYYY/')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Folder name')).not.toBeInTheDocument();
+      expect(mockAxios.put).toHaveBeenCalledTimes(2);
+      expect(mockAxios.put).toHaveBeenLastCalledWith(
+        '/api/channels/channel123/tv/layout',
+        { layout: 'tv' },
+        { headers: { 'x-access-token': 'test-token' } }
+      );
+    });
+
+    test('lets the General folder picker choose a TV folder', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      loadSettings();
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText('Subfolder'));
+
+      expect(screen.getByRole('option', { name: /__TV Shows/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('disables the MP3 download types while a TV folder is chosen', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      mockAxios.get.mockResolvedValue({ data: tvTvState });
+      loadSettings({ sub_folder: 'TV Shows' });
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      expect(screen.getByText('TV shows are video-only.')).toBeInTheDocument();
+      await user.click(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'MP3 Only' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: 'Video + MP3' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('leaves the MP3 download types available for a Videos folder', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      loadSettings();
+      await renderLoaded();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'MP3 Only' })).not.toHaveAttribute('aria-disabled', 'true');
     });
   });
 });

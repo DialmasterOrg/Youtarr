@@ -80,6 +80,7 @@ Channel subscriptions, listings, title filters, per-tab download counts, channel
 - That `refetch` is stable and runs the current render's fetch: a save holds it across an await, and one captured earlier replaced the list with fewer pages than the page counter said were loaded.
 - The Channels page debounces socket-triggered reloads by a second, because adding channels sends a burst of `channelsUpdated`; Save and Retry reload at once.
 - `useChannelList` applies only its newest request's response, because search-as-you-type overlaps requests. An unmatched name goes to Find Channels as `?q=`, run once on open: a YouTube search costs 100 quota units or seconds of yt-dlp, so never as-you-type.
+- The Channels page learns whether any TV folder exists from `hasTvFolders` on the `/getchannels` response (a layout cache read), never an extra request, so installs without TV folders load the page with the same requests as before.
 
 ## Per-tab download counts (issue #865)
 

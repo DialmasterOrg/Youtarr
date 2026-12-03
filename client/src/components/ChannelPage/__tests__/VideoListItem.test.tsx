@@ -895,6 +895,24 @@ describe('VideoListItem Component', () => {
       expect(screen.queryByText('Watched')).not.toBeInTheDocument();
     });
   });
+
+  describe('Episode Chip', () => {
+    test('renders the episode code for a video saved as a TV episode', () => {
+      const episodeVideo = {
+        ...mockVideo,
+        added: true,
+        removed: false,
+        episode: { showName: 'Test Show', season: 2024, episode: 3, code: 'S2024E03' },
+      };
+      renderWithProviders(<VideoListItem {...defaultProps} video={episodeVideo} />);
+      expect(screen.getByTestId('episode-chip')).toHaveTextContent('S2024E03');
+    });
+
+    test('does not render the episode chip for a video that is not an episode', () => {
+      renderWithProviders(<VideoListItem {...defaultProps} />);
+      expect(screen.queryByTestId('episode-chip')).not.toBeInTheDocument();
+    });
+  });
   describe('Members-only access', () => {
     test('shows the access chip and a checkbox for a video the cookies can open', () => {
       const video = { ...mockVideo, availability: 'subscriber_only', members_access: 'confirmed' as const };

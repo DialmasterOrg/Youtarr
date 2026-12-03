@@ -28,6 +28,8 @@ interface SubfolderOption {
   group: 'special' | 'subfolders' | 'actions';
   /** When set, the option stays listed but cannot be chosen; this is the reason shown under it */
   disabledReason?: string;
+  /** A second line under an enabled option */
+  caption?: string;
 }
 
 type SubfolderMode = 'global' | 'channel' | 'download';
@@ -41,6 +43,8 @@ interface SubfolderAutocompleteProps {
   subfolders: string[];
   /** Subfolders (with __ prefix) that are TV show folders: listed, but not selectable */
   tvSubfolders?: string[];
+  /** Channel settings: a TV show folder can be chosen (the channel is saved as a TV show) */
+  tvFoldersSelectable?: boolean;
   /** Global default subfolder for display purposes (without __ prefix) */
   defaultSubfolderDisplay?: string | null;
   /** Mode determines available options */
@@ -64,6 +68,7 @@ interface SubfolderAutocompleteProps {
 const ADD_NEW_SENTINEL = '__ADD_NEW__';
 const NO_TV_SUBFOLDERS: string[] = [];
 const TV_FOLDER_REASON = 'TV show folders are set per channel, in Channel Settings.';
+const TV_FOLDER_CAPTION = 'TV shows folder. This channel is saved as a TV show.';
 const MAIN_FOLDER_REASON = 'The main folder is not available while TV show folders exist.';
 
 /**
@@ -78,6 +83,7 @@ export function SubfolderAutocomplete({
   onChange,
   subfolders,
   tvSubfolders = NO_TV_SUBFOLDERS,
+  tvFoldersSelectable = false,
   defaultSubfolderDisplay,
   mode,
   disabled = false,
@@ -186,13 +192,15 @@ export function SubfolderAutocomplete({
     allSubfolders.forEach((folder) => {
       const cleanValue = stripSubfolderPrefix(folder);
       const displayLabel = addSubfolderPrefix(folder);
+      const isTvFolder = tvSubfolders.includes(folder);
       opts.push({
         label: displayLabel,
         value: cleanValue,
         isSpecial: false,
         isAddNew: false,
         group: 'subfolders',
-        disabledReason: tvSubfolders.includes(folder) ? TV_FOLDER_REASON : undefined,
+        disabledReason: isTvFolder && !tvFoldersSelectable ? TV_FOLDER_REASON : undefined,
+        caption: isTvFolder && tvFoldersSelectable ? TV_FOLDER_CAPTION : undefined,
       });
     });
 
@@ -200,7 +208,7 @@ export function SubfolderAutocomplete({
     // This makes it reliably clickable in tests without depending on Radix Select portal events.
 
     return opts;
-  }, [mode, allSubfolders, tvSubfolders, defaultSubfolderDisplay, noOverrideLabel]);
+  }, [mode, allSubfolders, tvSubfolders, tvFoldersSelectable, defaultSubfolderDisplay, noOverrideLabel]);
 
   // Find the current option based on value
   const currentOption = useMemo((): SubfolderOption | null => {
@@ -390,11 +398,12 @@ export function SubfolderAutocomplete({
           const optValue = option.value === null ? '__NULL_SELECT__' : option.value ?? '';
 
           const menuItemContent = renderOptionLabel(option);
-          const menuItemBody = option.disabledReason ? (
+          const secondLine = option.disabledReason ?? option.caption;
+          const menuItemBody = secondLine ? (
             <span style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
               {menuItemContent}
               <Typography variant="caption" color="text.secondary" style={{ display: 'block', whiteSpace: 'normal' }}>
-                {option.disabledReason}
+                {secondLine}
               </Typography>
             </span>
           ) : menuItemContent;

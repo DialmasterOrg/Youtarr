@@ -31,7 +31,7 @@ describe('importJobRunner.runImport', () => {
         register: jest.fn().mockResolvedValue(undefined),
       },
       folderChoice: {
-        channelFolderProblem: jest.fn().mockReturnValue(null),
+        videosFolderProblem: jest.fn().mockReturnValue(null),
       },
     };
   });
@@ -238,9 +238,9 @@ describe('importJobRunner.runImport', () => {
     );
   });
 
-  test('fails a row whose folder the folder rules refuse, without provisioning it', async () => {
+  test('fails a row whose folder is a TV folder, without provisioning it', async () => {
     const message = 'TV show folders are set per channel, in Channel Settings.';
-    deps.folderChoice.channelFolderProblem.mockReturnValue(message);
+    deps.folderChoice.videosFolderProblem.mockReturnValue(message);
     const channels = [
       {
         channelId: 'UC_tv_folder',
@@ -252,7 +252,7 @@ describe('importJobRunner.runImport', () => {
     activeJob = makeActiveJob(1);
     await runImport(deps, activeJob, channels);
 
-    expect(deps.folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
     expect(activeJob.results).toEqual([
       { channelId: 'UC_tv_folder', title: 'TV Folder Channel', state: 'error', error: message },
     ]);
@@ -277,7 +277,7 @@ describe('importJobRunner.runImport', () => {
     activeJob = makeActiveJob(1);
     await runImport(deps, activeJob, channels);
 
-    expect(deps.folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
     expect(deps.channelModule.getChannelInfo).toHaveBeenCalledWith(
       channels[0].url,
       false,

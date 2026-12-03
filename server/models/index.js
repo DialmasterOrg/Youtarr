@@ -21,6 +21,8 @@ const ExternalApiUsageBucket = require('./externalapiusagebucket');
 const VideoMembersAccess = require('./videomembersaccess');
 const ArrBridgeGrab = require('./arrbridgegrab');
 const ArrBridgeSearch = require('./arrbridgesearch');
+const TvShow = require('./tvshow');
+const VideoClassification = require('./videoclassification');
 
 Job.hasMany(JobVideo, { foreignKey: 'job_id', as: 'jobVideos' });
 Job.hasMany(JobVideoDownload, { foreignKey: 'job_id', as: 'jobVideoDownloads' });
@@ -79,4 +81,6 @@ module.exports = {
   VideoMembersAccess,
   ArrBridgeGrab,
   ArrBridgeSearch,
+  TvShow,
+  VideoClassification,
 };

@@ -1,13 +1,15 @@
 import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import SubscriptionSettingsFields, { SubscriptionSettingsValues } from '../SubscriptionSettingsFields';
 import { renderWithProviders } from '../../../../test-utils';
 
+let mockTvSubfolders: string[] = [];
 jest.mock('../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
-    subfolders: ['__Kids'],
-    tvSubfolders: [],
+    subfolders: ['__Kids', ...mockTvSubfolders],
+    tvSubfolders: mockTvSubfolders,
     loading: false,
     error: null,
     refetch: jest.fn(),
@@ -78,5 +80,57 @@ describe('SubscriptionSettingsFields', () => {
     renderFields({ disabled: true });
 
     expect(screen.getByLabelText('Video Quality')).toBeDisabled();
+  });
+
+  describe('TV folders', () => {
+    const TV_CAPTION = 'Saved as a TV show (season folders and episode NFO files).';
+
+    beforeEach(() => {
+      mockTvSubfolders = ['__TV Shows'];
+    });
+
+    afterEach(() => {
+      mockTvSubfolders = [];
+    });
+
+    test('with allowTvFolder, a chosen TV folder is captioned and limits the download type to video', async () => {
+      renderFields({ allowTvFolder: true, values: { ...values, sub_folder: 'TV Shows' } });
+
+      expect(screen.getByText(TV_CAPTION)).toBeInTheDocument();
+      expect(screen.getByText('TV shows are video-only.')).toBeInTheDocument();
+      fireEvent.mouseDown(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'MP3 Only' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: 'Video + MP3' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('with allowTvFolder, the TV folder can be chosen', async () => {
+      const user = userEvent.setup();
+      const { onChange } = renderFields({ allowTvFolder: true });
+
+      await user.click(screen.getByRole('combobox'));
+      expect(await screen.findByRole('option', { name: /__TV Shows/ })).not.toHaveAttribute('aria-disabled', 'true');
+      await user.click(screen.getByText('__TV Shows'));
+
+      expect(onChange).toHaveBeenCalledWith({ sub_folder: 'TV Shows' });
+    });
+
+    test('with allowTvFolder, a Videos folder has no caption and keeps the MP3 types', async () => {
+      renderFields({ allowTvFolder: true, values: { ...values, sub_folder: 'Kids' } });
+
+      expect(screen.queryByText(TV_CAPTION)).not.toBeInTheDocument();
+      fireEvent.mouseDown(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'MP3 Only' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('without allowTvFolder, the TV folder is listed but disabled with its reason', async () => {
+      renderFields();
+
+      fireEvent.click(screen.getByRole('combobox'));
+
+      expect(await screen.findByRole('option', { name: /__TV Shows/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText('TV show folders are set per channel, in Channel Settings.')).toBeInTheDocument();
+    });
   });
 });

@@ -35,6 +35,30 @@ describe('AudioFormatSelect', () => {
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
+  describe('videoOnly', () => {
+    test('disables the MP3 options, keeps video only enabled and shows the helper', async () => {
+      render(<AudioFormatSelect value={null} onChange={jest.fn()} videoOnly />);
+      expect(screen.getByText('TV shows are video-only.')).toBeInTheDocument();
+      fireEvent.mouseDown(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'Video + MP3' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: 'MP3 Only' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: 'Video Only (default)' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('still displays a value that is already an MP3 type', () => {
+      render(<AudioFormatSelect value="mp3_only" onChange={jest.fn()} videoOnly />);
+      expect(screen.getByLabelText('Download Type')).toHaveTextContent('MP3 Only');
+    });
+
+    test('leaves the MP3 options enabled without videoOnly', async () => {
+      render(<AudioFormatSelect value={null} onChange={jest.fn()} />);
+      fireEvent.mouseDown(screen.getByLabelText('Download Type'));
+
+      expect(await screen.findByRole('option', { name: 'MP3 Only' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+  });
+
   test('renders helper text when provided', () => {
     render(
       <AudioFormatSelect

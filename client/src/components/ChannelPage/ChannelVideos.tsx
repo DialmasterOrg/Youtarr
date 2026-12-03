@@ -36,6 +36,8 @@ interface ChannelVideosProps {
   channelVideoQuality?: string | null;
   channelAudioFormat?: string | null;
   channelAvailableTabs?: string | null;
+  /** Set for a channel saved as a TV show: the download dialogs say where a download goes */
+  tvShowName?: string | null;
   onVideosLoaded?: (channelId: string) => void;
 }
 
@@ -47,6 +49,7 @@ function ChannelVideos({
   token,
   channelAutoDownloadTabs,
   channelName = '',
+  tvShowName = null,
   ...channelProps
 }: ChannelVideosProps) {
   const isMobile = useMediaQuery('(max-width: 767px)');
@@ -255,6 +258,7 @@ function ChannelVideos({
         missingVideoCount={selection.missingVideoCount}
         selectedForDeletion={selection.selectedForDeletion.length}
         {...downloadDefaults}
+        tvShowName={tvShowName}
         selectedTab={selectedTab || 'videos'}
         tabLabel={tabLabel}
         tabStats={selectedTabStats}
@@ -278,6 +282,7 @@ function ChannelVideos({
         tabType={selectedTab || 'videos'}
         tabLabel={tabLabel}
         {...downloadDefaults}
+        tvShowName={tvShowName}
         runMetadataFetch={listing.runMetadataFetch}
         onStarted={listing.onDownloadAllStarted}
       />

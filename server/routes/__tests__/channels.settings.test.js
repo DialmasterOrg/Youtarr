@@ -15,6 +15,9 @@ const { findRouteHandler } = require('../../__tests__/testUtils');
 
 const PATH = '/api/channels/:channelId/settings';
 const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const HAS_DOWNLOADS_MESSAGE = 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
+
+const jobModule = { getInProgressJobId: jest.fn() };
 
 const createResponse = () => {
   const res = {};
@@ -32,6 +35,7 @@ const getHandler = () => {
     ratingMapper: require('../../modules/ratingMapper'),
     storageGuard: { isPausedError: jest.fn(() => false) },
     folderChoice: { videosFolderProblem: jest.fn().mockReturnValue(null) },
+    jobModule,
   });
   const app = express();
   app.use(router);
@@ -64,8 +68,34 @@ describe('PUT /api/channels/:channelId/settings', () => {
 
     await getHandler()(request({ sub_folder: 'Shows' }), res);
 
-    expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UC123', { sub_folder: 'Shows' });
+    expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith(
+      'UC123', { sub_folder: 'Shows' }, { isDownloadRunning: expect.any(Function) }
+    );
     expect(res.json).toHaveBeenCalledWith(result);
+  });
+
+  test('tells the module whether a download is running', async () => {
+    channelSettingsModule.updateChannelSettings.mockResolvedValue({ settings: {} });
+    jobModule.getInProgressJobId.mockReturnValue(null);
+
+    await getHandler()(request({ sub_folder: 'TV Shows' }), createResponse());
+
+    const { isDownloadRunning } = channelSettingsModule.updateChannelSettings.mock.calls[0][2];
+    expect(isDownloadRunning()).toBe(false);
+    jobModule.getInProgressJobId.mockReturnValue('job-1');
+    expect(isDownloadRunning()).toBe(true);
+  });
+
+  test('answers 409 with the message when the layout guard refuses the change', async () => {
+    channelSettingsModule.updateChannelSettings.mockRejectedValue(
+      Object.assign(new Error(HAS_DOWNLOADS_MESSAGE), { status: 409 })
+    );
+    const res = createResponse();
+
+    await getHandler()(request({ sub_folder: 'TV Shows' }), res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({ error: HAS_DOWNLOADS_MESSAGE });
   });
 
   test('still answers 409 while downloads for the channel are in progress', async () => {
@@ -89,7 +119,7 @@ describe('PUT /api/channels/:channelId/settings', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'Invalid video quality' });
   });
 
-  test('answers 500 for an error carrying a status other than 400', async () => {
+  test('answers 500 for an error carrying a status other than 400 or 409', async () => {
     channelSettingsModule.updateChannelSettings.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 401'), { status: 401 })
     );
