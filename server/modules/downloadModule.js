@@ -8,6 +8,8 @@ const DownloadExecutor = require('./download/downloadExecutor');
 const YtdlpCommandBuilder = require('./download/ytdlpCommandBuilder');
 const tempPathManager = require('./download/tempPathManager');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
+const channelFolders = require('./tvShows/channelFolders');
+const { coerceAudioFormat } = require('./tvShows/routing');
 const {
   MANUAL_DOWNLOAD_LABEL, EXTERNAL_REQUEST_JOB_LABEL, playlistJobLabel, playlistRetryJobLabel, autoRetryJobLabel,
   isArrBridgeJob,
@@ -864,7 +866,7 @@ class DownloadModule {
             const Channel = require('../models/channel');
             channelRecord = await Channel.findOne({
               where: { channel_id: channelId },
-              attributes: ['video_quality', 'audio_format', 'skip_video_folder'],
+              attributes: ['video_quality', 'audio_format', 'skip_video_folder', 'sub_folder'],
             });
 
             if (!effectiveQuality && channelRecord && channelRecord.video_quality) {
@@ -881,9 +883,17 @@ class DownloadModule {
         const subfolderFallback = overrideSettings.subfolderFallback !== undefined ? overrideSettings.subfolderFallback : null;
         const ratingFallback = overrideSettings.ratingFallback !== undefined ? overrideSettings.ratingFallback : null;
         // Use override audioFormat if explicitly provided (even if null), otherwise fall back to channel's audio_format setting
-        const audioFormat = overrideSettings.audioFormat !== undefined
-          ? overrideSettings.audioFormat
-          : (channelRecord && channelRecord.audio_format) || null;
+        const audio = coerceAudioFormat({
+          audioFormat: overrideSettings.audioFormat !== undefined
+            ? overrideSettings.audioFormat
+            : (channelRecord && channelRecord.audio_format) || null,
+          hardOverride: subfolderOverride,
+          ownerIsTvChannel: channelFolders.channelTvFolder(channelRecord) !== null,
+        });
+        if (audio.downgraded) {
+          logger.warn({ jobId, channelId }, 'MP3 download type downgraded to video for videos saved as TV episodes');
+        }
+        const { audioFormat } = audio;
 
         // Persist resolved quality for any subsequent retries of this job
         this.setJobDataValue(jobData, 'effectiveQuality', resolution);

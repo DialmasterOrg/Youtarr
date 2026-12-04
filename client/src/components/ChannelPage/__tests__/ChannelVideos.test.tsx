@@ -188,6 +188,7 @@ jest.mock('../ChannelVideosDialogs', () => ({
     defaultAudioFormat?: string | null;
     defaultAudioFormatSource?: string;
     defaultProtect?: boolean;
+    tvShowName?: string | null;
     tabStats?: { total: number | null; loaded?: number };
     onRefreshConfirm: () => void;
   }) {
@@ -206,6 +207,7 @@ jest.mock('../ChannelVideosDialogs', () => ({
         'data-default-audio-format': String(props.defaultAudioFormat),
         'data-default-audio-format-source': props.defaultAudioFormatSource,
         'data-default-protect': String(props.defaultProtect),
+        'data-tv-show-name': props.tvShowName ?? '',
         'data-tab-total': props.tabStats?.total,
         'data-tab-loaded': props.tabStats?.loaded,
       },
@@ -220,11 +222,13 @@ jest.mock('../DownloadAllVideosDialog', () => ({
     open: boolean;
     tabType: string;
     defaultProtect?: boolean;
+    tvShowName?: string | null;
   }) {
     const React = require('react');
     return React.createElement('div', {
       'data-testid': 'download-all-dialog',
       'data-default-protect': String(props.defaultProtect),
+      'data-tv-show-name': props.tvShowName ?? '',
       'data-open': String(props.open),
       'data-tab-type': props.tabType,
     });
@@ -1020,6 +1024,13 @@ describe('ChannelVideos', () => {
 
       expect(dialogs()).toHaveAttribute('data-default-protect', 'true');
       expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-default-protect', 'true');
+    });
+
+    test("hand a TV channel's show name to both download dialogs", async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show' });
+
+      expect(dialogs()).toHaveAttribute('data-tv-show-name', 'My Show');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-show-name', 'My Show');
     });
   });
 

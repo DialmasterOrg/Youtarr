@@ -1,0 +1,265 @@
+import React from 'react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn(), isAxiosError: jest.fn() }));
+jest.mock('../../../../hooks/useLibraryCheck', () => ({ useLibraryCheck: jest.fn() }));
+const axios = require('axios');
+import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
+import { AddFolderDialog } from '../dialogs/AddFolderDialog';
+import { folderNameError } from '../dialogs/AddFolderNameStep';
+import { folder, inPage, makePageValue, renderInPage } from '../../__tests__/renderPage';
+import type { LibraryLayout } from '../../../../types/tvShows';
+
+const renderDialog = (initialLayout: LibraryLayout = 'tv', onCreated = jest.fn(), onClose = jest.fn()) => {
+  const value = makePageValue({ folders: [folder('', { isDefault: true }), folder('Kids', { channels: 1 })] });
+  renderInPage(<AddFolderDialog open initialLayout={initialLayout} onClose={onClose} onCreated={onCreated} />, { value });
+  return { onCreated, onClose, value };
+};
+
+const createFolder = async (name: string) => {
+  await userEvent.type(screen.getByLabelText('Folder name'), name);
+  await userEvent.click(screen.getByRole('button', { name: `Create __${name}` }));
+};
+
+const checkResult = (extra: Record<string, unknown> = {}) => ({
+  data: null, loading: false, error: null, lastCheckedAt: null, refetch: jest.fn(), applyPlexMapping: jest.fn(), ...extra,
+});
+
+describe('AddFolderDialog', () => {
+  beforeEach(() => {
+    axios.post.mockReset();
+    axios.post.mockResolvedValue({ data: { name: 'Science', layout: 'tv', created: true } });
+    (useLibraryCheck as jest.Mock).mockReturnValue(checkResult());
+  });
+
+  test('step 1 names the types Videos and TV shows and says the type cannot be changed', () => {
+    renderDialog();
+    expect(screen.getByRole('radio', { name: /^Videos/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^TV shows/ })).toBeChecked();
+    expect(screen.getByText("A folder's type cannot be changed later.")).toBeInTheDocument();
+  });
+
+  test('the help line says a TV shows folder is created now and a Videos folder with the first download', async () => {
+    renderDialog('tv');
+    await userEvent.type(screen.getByLabelText('Folder name'), 'Science');
+    expect(screen.getByText('Youtarr creates /usr/src/app/data/__Science now.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: /^Videos/ }));
+    expect(screen.getByText('Youtarr creates /usr/src/app/data/__Science with the first download into it.')).toBeInTheDocument();
+  });
+
+  test('a created folder moves to step 2 and is reported to the page', async () => {
+    axios.post.mockResolvedValue({ data: { name: 'Science', layout: 'tv', created: true } });
+    const { onCreated } = renderDialog('tv');
+    await createFolder('Science');
+    expect(axios.post).toHaveBeenCalledWith('/api/subfolders', { name: 'Science', layout: 'tv' }, { headers: { 'x-access-token': 'token' } });
+    expect(onCreated).toHaveBeenCalledWith('Science');
+    expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+  });
+
+  test('a refused TV shows folder over a used main folder stays on step 1 and says what uses it', async () => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: {
+      error: 'The downloads folder is still in use.', code: 'MAIN_FOLDER_IN_USE',
+      mainFolder: { inUse: true, channels: 3, playlists: 0, isDefault: true, folders: ['A', 'B'] },
+    } } });
+    const { onCreated } = renderDialog('tv');
+    await createFolder('Science');
+    expect(await screen.findByText('The downloads folder is still in use.')).toBeInTheDocument();
+    expect(screen.getByText('In use by: 3 channels, the default folder, 2 folders in the downloads folder (A, B).')).toBeInTheDocument();
+    expect(screen.getByText('Moving them is not available yet.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/^The downloads folder is still in use\.In use by: 3 channels/);
+    expect(screen.getByLabelText('Folder name')).toBeInTheDocument();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  test('a server error on step 1 marks the field invalid', async () => {
+    axios.post.mockRejectedValue({ response: { status: 500, data: { error: "Couldn't create the folder on disk: EACCES" } } });
+    renderDialog('videos');
+    await createFolder('Science');
+    expect(await screen.findByText("Couldn't create the folder on disk: EACCES")).toBeInTheDocument();
+    expect(screen.getByLabelText('Folder name')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('a malformed main folder body falls back to the server message alone', async () => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: { error: 'In use.', code: 'MAIN_FOLDER_IN_USE', mainFolder: { channels: 'x' } } } });
+    renderDialog('tv');
+    await createFolder('Science');
+    expect(await screen.findByText('In use.')).toBeInTheDocument();
+    expect(screen.queryByText(/In use by/)).not.toBeInTheDocument();
+  });
+
+  test('step 2 moves focus to its heading when no media server is connected', async () => {
+    renderDialog('videos');
+    await createFolder('Science');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Set up your media servers' })).toHaveFocus());
+  });
+
+  test('step 2 moves focus to the first server section, which stays put when the check answers', async () => {
+    const checking = checkResult({ loading: true });
+    (useLibraryCheck as jest.Mock).mockReturnValue(checking);
+    const value = makePageValue({
+      servers: [{ serverType: 'plex', name: 'Plex' }, { serverType: 'jellyfin', name: 'Jellyfin' }], configuredServers: ['plex', 'jellyfin'],
+    });
+    const ui = () => <AddFolderDialog open initialLayout="videos" onClose={jest.fn()} onCreated={jest.fn()} />;
+    const { rerender } = renderInPage(ui(), { value });
+    await createFolder('Science');
+    await waitFor(() => expect(screen.getByTestId('add-folder-server-plex')).toHaveFocus());
+    expect(within(screen.getByTestId('add-folder-server-plex')).getByText('Checking Plex...')).toBeInTheDocument();
+
+    (useLibraryCheck as jest.Mock).mockReturnValue({ ...checking, loading: false, data: {
+      servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/data' },
+        { serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/data' }],
+      folders: [],
+    } });
+    rerender(inPage(ui(), value));
+    expect(screen.queryByText('Checking Plex...')).not.toBeInTheDocument();
+    expect(screen.getByTestId('add-folder-server-plex')).toHaveFocus();
+  });
+
+  test('step 2 gives See your options a 44px target on phones', async () => {
+    (useLibraryCheck as jest.Mock).mockReturnValue(checkResult({ data: {
+      servers: [{ serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/data' }],
+      folders: [{ name: 'Science', layout: 'tv', hasFiles: false, channels: 0, servers: [{
+        serverType: 'jellyfin', status: 'missing', issues: [{ code: 'nestedLibrary', message: 'Nested', libraryId: '1' }],
+        libraries: [{ id: '1', name: 'YouTube', type: 'videos', location: '/data', relation: 'covers' }],
+      }] }],
+    } }));
+    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />,
+      { value: makePageValue({ phone: true, servers: [{ serverType: 'jellyfin', name: 'Jellyfin' }], configuredServers: ['jellyfin'] }) });
+    await createFolder('Science');
+    expect(await screen.findByRole('button', { name: 'See your options' })).toHaveClass('inline-flex', 'min-h-[44px]', 'items-center');
+  });
+
+  const stepTwoNote = async (configured: Array<'plex' | 'jellyfin' | 'emby'>) => {
+    const names = { plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' };
+    (useLibraryCheck as jest.Mock).mockReturnValue(checkResult({ data: { servers: [], folders: [] } }));
+    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />,
+      { value: makePageValue({ servers: configured.map((serverType) => ({ serverType, name: names[serverType] })), configuredServers: configured }) });
+    await createFolder('Science');
+    await screen.findByRole('heading', { name: 'Set up your media servers' });
+  };
+
+  test('step 2 mentions only Kodi when every server is connected', async () => {
+    await stepTwoNote(['plex', 'jellyfin', 'emby']);
+    expect(screen.getByText('Kodi is never checked.')).toBeInTheDocument();
+  });
+
+  test('step 2 names each server that is not connected', async () => {
+    await stepTwoNote(['plex']);
+    expect(screen.getByText("Jellyfin and Emby aren't connected to Youtarr, so they weren't checked. Kodi is never checked.")).toBeInTheDocument();
+  });
+
+  describe('closing step 2 and the page check', () => {
+    const plexServers = { servers: [{ serverType: 'plex' as const, name: 'Plex' }], configuredServers: ['plex' as const] };
+    const missingData = {
+      servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/yt' }],
+      folders: [{ name: 'Science', layout: 'tv', hasFiles: false, channels: 0, servers: [{
+        serverType: 'plex', status: 'missing', libraries: [], plexMapping: { mappedLibraryId: null, suggestedLibraryId: null, choice: 'none' },
+        issues: [{ code: 'noLibrary', message: 'No Plex TV Shows library holds __Science.' }],
+      }] }],
+    };
+
+    const openStepTwo = async () => {
+      const dialogCheck = checkResult({ data: missingData });
+      (useLibraryCheck as jest.Mock).mockReturnValue(dialogCheck);
+      const onClose = jest.fn();
+      const value = makePageValue(plexServers);
+      renderInPage(<AddFolderDialog open initialLayout="tv" onClose={onClose} onCreated={jest.fn()} />, { value });
+      await createFolder('Science');
+      await screen.findByRole('heading', { name: 'Set up your media servers' });
+      return { dialogCheck, onClose, value };
+    };
+
+    test('refetches the page check once when the footer Check now ran, then Done', async () => {
+      const { dialogCheck, onClose, value } = await openStepTwo();
+      await userEvent.click(screen.getByRole('button', { name: 'Check now' }));
+      expect(dialogCheck.refetch).toHaveBeenCalledTimes(1);
+      await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(value.check.refetch).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    test('refetches the page check once when an in-card check ran, then Finish later', async () => {
+      const { dialogCheck, onClose, value } = await openStepTwo();
+      await userEvent.click(screen.getByRole('button', { name: 'I added it, check again' }));
+      expect(dialogCheck.refetch).toHaveBeenCalledTimes(1);
+      await userEvent.click(screen.getByRole('button', { name: 'Finish later' }));
+      expect(value.check.refetch).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    test('sends nothing when the dialog check was not run again, then Done', async () => {
+      const { onClose, value } = await openStepTwo();
+      await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(value.check.refetch).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('without servers the step states the first-download line once, however many boxes follow', async () => {
+    renderDialog('videos');
+    axios.post.mockResolvedValue({ data: { name: 'Science', layout: 'videos', created: true } });
+    await createFolder('Science');
+    await screen.findByRole('heading', { name: 'Set up your media servers' });
+    expect(screen.getAllByText('Youtarr creates this folder on disk with the first download into it. Add it to your library then.')).toHaveLength(1);
+    expect(screen.getAllByText('Your step: Youtarr does not create media server libraries.')).toHaveLength(1);
+  });
+
+  test('reopening shows step 1 again, and a changed initialLayout while open keeps a typed name', async () => {
+    const value = makePageValue({ folders: [folder('', { isDefault: true })] });
+    const dialog = (open: boolean, layout: LibraryLayout) => inPage(<AddFolderDialog open={open} initialLayout={layout} onClose={jest.fn()} onCreated={jest.fn()} />, value);
+    const { rerender } = renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />, { value });
+    await createFolder('Science');
+    await screen.findByRole('heading', { name: 'Set up your media servers' });
+    rerender(dialog(false, 'tv'));
+    rerender(dialog(true, 'videos'));
+    expect(screen.queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Folder name')).toHaveValue('');
+    expect(screen.getByRole('radio', { name: /^Videos/ })).toBeChecked();
+    await userEvent.type(screen.getByLabelText('Folder name'), 'Kept');
+    rerender(dialog(true, 'tv'));
+    expect(screen.getByLabelText('Folder name')).toHaveValue('Kept');
+  });
+
+  test('a refusal for a folder that is not empty shows only the server message', async () => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: { error: '__Science already holds files.', code: 'FOLDER_NOT_EMPTY' } } });
+    renderDialog('tv');
+    await createFolder('Science');
+    expect(await screen.findByText('__Science already holds files.')).toBeInTheDocument();
+    expect(screen.queryByText(/In use by/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Moving them is not available yet.')).not.toBeInTheDocument();
+  });
+
+  test('editing the name clears a refusal', async () => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: { error: 'Refused.', code: 'LAYOUT_FIXED' } } });
+    renderDialog('tv');
+    await createFolder('Science');
+    expect(await screen.findByText('Refused.')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Folder name'), 's');
+    expect(screen.queryByText('Refused.')).not.toBeInTheDocument();
+  });
+
+  test('Create stays disabled while the name breaks a rule', async () => {
+    renderDialog('tv');
+    await userEvent.type(screen.getByLabelText('Folder name'), 'Kids');
+    expect(screen.getByText('There is already a folder named __Kids.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create __Kids' })).toBeDisabled();
+  });
+});
+
+describe('folderNameError', () => {
+  test.each([
+    ['_x', 'Leave out the underscores: Youtarr adds __ for you.'],
+    ['a/b', 'Use letters, numbers, spaces, hyphens and underscores only.'],
+    ['x'.repeat(101), 'Use 100 characters or fewer.'],
+    ['Playlists', '"playlists" is reserved for Youtarr\'s playlist files.'],
+    ['kids', 'There is already a folder named __kids.'],
+  ])('%s', (name, message) => {
+    expect(folderNameError(name, ['Kids'])).toBe(message);
+  });
+
+  test('accepts a valid name and an empty one', () => {
+    expect(folderNameError('Science 2', ['Kids'])).toBeNull();
+    expect(folderNameError('  ', [])).toBeNull();
+  });
+});

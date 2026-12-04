@@ -98,6 +98,39 @@ const mockVideoPersistence = {
 
 jest.mock('../videoPersistence', () => mockVideoPersistence);
 
+// An empty layout cache: no TV folder. Routing runs for real over it by default
+// (set in beforeEach), so the tests below exercise the real folder precedence;
+// a test that needs another answer sets one on mockRouting.
+const mockLibraryLayouts = {
+  load: jest.fn(() => Promise.resolve(true)),
+  layoutOf: jest.fn(() => 'videos'),
+  isTvFolder: jest.fn(() => false),
+  tvFolderName: jest.fn(() => null),
+  tvFolderNames: jest.fn(() => []),
+  hasTvFolders: jest.fn(() => false),
+};
+
+jest.mock('../tvShows/libraryLayouts', () => mockLibraryLayouts);
+
+const mockRouting = {
+  resolveDestination: jest.fn(),
+};
+
+jest.mock('../tvShows/routing', () => mockRouting);
+
+// The episode's show, number and file moves are tested on their own.
+const mockEpisodePlacement = {
+  planEpisode: jest.fn(),
+  moveEpisodeFiles: jest.fn(),
+  writeEpisodeMetadata: jest.fn(),
+};
+
+jest.mock('../tvShows/episodePlacement', () => mockEpisodePlacement);
+
+// Loaded by the real routing (through channelFolders), never queried by it.
+jest.mock('../../models/video', () => ({}));
+jest.mock('../../models/videoclassification', () => ({}));
+
 jest.mock('../../logger');
 
 // downloadSettingsResolver is intentionally not mocked: it is a pure function, so these
@@ -125,6 +158,7 @@ const tempPathManager = require('../download/tempPathManager');
 const { JobVideoDownload } = require('../../models');
 const Channel = require('../../models/channel');
 const ChannelVideo = require('../../models/channelvideo');
+const actualRouting = jest.requireActual('../tvShows/routing');
 
 const flushPromises = () => new Promise((resolve) => queueMicrotask(resolve));
 
@@ -154,6 +188,12 @@ describe('videoDownloadPostProcessFiles', () => {
     JobVideoDownload.update.mockResolvedValue([0]);
     mockVideoPersistence.persistDownloadedVideoForJob.mockResolvedValue(null);
     mockLibraryRootCheck.channelFolderCreationBlock.mockResolvedValue(null);
+    mockLibraryLayouts.load.mockResolvedValue(true);
+    mockLibraryLayouts.tvFolderName.mockReturnValue(null);
+    mockRouting.resolveDestination.mockImplementation((inputs) => actualRouting.resolveDestination(inputs));
+    mockEpisodePlacement.planEpisode.mockReset();
+    mockEpisodePlacement.moveEpisodeFiles.mockResolvedValue([]);
+    mockEpisodePlacement.writeEpisodeMetadata.mockResolvedValue();
     Channel.findOne.mockResolvedValue(null);
     Channel.findAll.mockResolvedValue([]);
     ChannelVideo.findAll.mockResolvedValue([]);
@@ -2382,6 +2422,435 @@ describe('videoDownloadPostProcessFiles', () => {
         videoPath,
         expect.objectContaining({ tags: ['Custom One', 'Custom Two', 'tag1', 'tag2'] })
       );
+    });
+  });
+
+  describe('folder layouts and TV episodes', () => {
+    const tempVideoDir = '/tmp/youtarr-downloads/Channel/Video Title [abc123]';
+    const tempVideoPath = `${tempVideoDir}/Video Title [abc123].mp4`;
+    const tempJsonPath = `${tempVideoDir}/Video Title [abc123].info.json`;
+    const savedInfo = () => fs.writeFileSync.mock.calls
+      .filter(([target]) => target === '/mock/jobs/info/abc123.info.json')
+      .map(([, content]) => JSON.parse(content))
+      .pop();
+
+    beforeEach(() => {
+      process.argv = ['node', 'script', tempVideoPath];
+      tempPathManager.isTempPath.mockReturnValue(true);
+      tempPathManager.convertTempToFinal.mockImplementation((p) => p.replace('/tmp/youtarr-downloads', '/library'));
+    });
+
+    afterEach(() => {
+      delete process.env.YOUTARR_OWNER_CHANNEL_ID;
+    });
+
+    describe('loading the folder layouts', () => {
+      beforeEach(() => {
+        Channel.findOne.mockResolvedValue({
+          id: 1, channel_id: 'channel123', sub_folder: 'Entertainment', title: 'Channel', uploader: 'Channel', folder_name: 'Channel', enabled: true
+        });
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.includes('/library/__Entertainment/Channel'));
+      });
+
+      it('waits for the folder layouts before routing the video', async () => {
+        let finishLoad;
+        mockLibraryLayouts.load.mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockLibraryLayouts.load).toHaveBeenCalled();
+        expect(mockRouting.resolveDestination).not.toHaveBeenCalled();
+
+        finishLoad(true);
+        await settleAsync();
+
+        expect(mockRouting.resolveDestination).toHaveBeenCalled();
+        expect(mockLibraryLayouts.load.mock.invocationCallOrder[0])
+          .toBeLessThan(mockRouting.resolveDestination.mock.invocationCallOrder[0]);
+      });
+
+      it('loads the folder layouts once when the first load succeeds', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(mockLibraryLayouts.load).toHaveBeenCalledTimes(1);
+        expect(mockRouting.resolveDestination).toHaveBeenCalled();
+      });
+
+      it('tries the load twice, then logs an error once and saves the video by its folder settings', async () => {
+        mockLibraryLayouts.load.mockResolvedValue(false);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockLibraryLayouts.load).toHaveBeenCalledTimes(2);
+        const layoutErrors = logger.error.mock.calls.filter(
+          ([message]) => message === '[Post-Process] Could not load folder layouts; saving this video by its folder settings'
+        );
+        expect(layoutErrors).toHaveLength(1);
+        expect(mockRouting.resolveDestination).toHaveBeenCalled();
+        expect(fs.move).toHaveBeenCalledWith(
+          tempVideoDir,
+          expect.stringContaining('/library/__Entertainment/Channel/Video Title [abc123]')
+        );
+        expect(JobVideoDownload.update).toHaveBeenCalledWith(
+          { status: 'completed', file_path: expect.stringContaining('/library/__Entertainment/Channel/Video Title [abc123]') },
+          expect.any(Object)
+        );
+      });
+    });
+
+    it('gives routing the channel row even when the channel is not enabled', async () => {
+      const disabledChannel = {
+        id: 1, channel_id: 'channel123', sub_folder: 'Kids', title: 'Channel', uploader: 'Channel', folder_name: 'Channel', enabled: false
+      };
+      Channel.findOne.mockResolvedValue(disabledChannel);
+      fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.startsWith('/library/Channel'));
+
+      await loadModule();
+      await settleAsync();
+
+      expect(mockRouting.resolveDestination).toHaveBeenCalledWith({
+        hardOverride: null,
+        channelRecord: disabledChannel,
+        softFallback: null,
+        globalDefault: null,
+      });
+    });
+
+    describe('a Videos answer that replaces an unavailable folder choice', () => {
+      it('warns and saves the video to the default folder routing returned', async () => {
+        mockRouting.resolveDestination.mockReturnValue({ layout: 'videos', subfolder: 'Videos', redirectedFrom: 'main-folder' });
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.includes('/library/__Videos/Channel'));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'abc123', redirectedFrom: 'main-folder', subfolder: 'Videos' }),
+          '[Post-Process] This folder choice is not available; saving to the default folder instead'
+        );
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Videos/Channel/Video Title [abc123]');
+      });
+
+      it('warns and saves the video to the main folder when routing returned no folder', async () => {
+        mockRouting.resolveDestination.mockReturnValue({ layout: 'videos', subfolder: null, redirectedFrom: 'main-folder' });
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.startsWith('/library/Channel'));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'abc123', redirectedFrom: 'main-folder', subfolder: null }),
+          '[Post-Process] This folder choice is not available; saving to the main folder instead'
+        );
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/Channel/Video Title [abc123]');
+      });
+
+      it('does not warn when routing kept the folder choice', async () => {
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.startsWith('/library/Channel'));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockRouting.resolveDestination).toHaveBeenCalled();
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/Channel/Video Title [abc123]');
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.stringContaining('This folder choice is not available')
+        );
+      });
+    });
+
+    describe('a TV answer', () => {
+      const stem = 'S2024E01310000 - Video Title [abc123]';
+      const showDir = '/library/__TV Shows/Owner';
+      const seasonDir = `${showDir}/Season 2024`;
+      const episodePath = `${seasonDir}/${stem}.mp4`;
+      const ownerRecord = {
+        id: 1,
+        channel_id: 'UCowner',
+        sub_folder: 'TV Shows',
+        title: 'Owner Title',
+        uploader: 'Owner',
+        folder_name: 'Owner',
+        default_rating: null,
+        enabled: true,
+        description: 'About the owner',
+      };
+      const placement = {
+        show: { id: 5, channel_id: 'UCowner', name: 'Owner Show', folder_name: 'Owner', library_folder: 'TV Shows', external_key: 'UCowner' },
+        assignment: { season: 2024, episode: 1310000, dateNumbered: true, episodeTitle: 'Video Title', fileStem: stem },
+        showDir,
+        seasonDir,
+        stem,
+      };
+      const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
+      const stdoutThatFlushes = () => jest.spyOn(process.stdout, 'write').mockImplementation((chunk, done) => {
+        if (typeof done === 'function') done();
+        return true;
+      });
+
+      beforeEach(() => {
+        // The owner is not the uploader (channel123 in the info.json).
+        process.env.YOUTARR_OWNER_CHANNEL_ID = 'UCowner';
+        Channel.findOne.mockResolvedValue({ ...ownerRecord });
+        mockRouting.resolveDestination.mockReturnValue({ layout: 'tv', libraryFolder: 'TV Shows' });
+        mockEpisodePlacement.planEpisode.mockResolvedValue(placement);
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p === episodePath);
+        fs.readdir.mockResolvedValue(['Video Title [abc123].mp4', 'Video Title [abc123].jpg']);
+      });
+
+      it('plans the episode for the owner channel in the TV folder routing returned', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodePlacement.planEpisode).toHaveBeenCalledWith({
+          youtubeId: 'abc123',
+          info: expect.objectContaining({ id: 'abc123' }),
+          channelId: 'UCowner',
+          channelRecord: expect.objectContaining({ channel_id: 'UCowner' }),
+          libraryFolder: 'TV Shows',
+          uploaderFolderName: 'Channel',
+        });
+      });
+
+      it('places the video as an episode when the folder layouts load on the second try', async () => {
+        // The real routing, over a cache the second load fills.
+        mockRouting.resolveDestination.mockImplementation((inputs) => actualRouting.resolveDestination(inputs));
+        mockLibraryLayouts.load
+          .mockResolvedValueOnce(false)
+          .mockImplementationOnce(async () => {
+            mockLibraryLayouts.tvFolderName.mockImplementation((name) => (name === 'TV Shows' ? 'TV Shows' : null));
+            return true;
+          });
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockLibraryLayouts.load).toHaveBeenCalledTimes(2);
+        expect(mockLibraryLayouts.load.mock.invocationCallOrder[1])
+          .toBeLessThan(mockRouting.resolveDestination.mock.invocationCallOrder[0]);
+        expect(logger.error).not.toHaveBeenCalledWith(
+          '[Post-Process] Could not load folder layouts; saving this video by its folder settings'
+        );
+        expect(mockEpisodePlacement.planEpisode).toHaveBeenCalledWith(expect.objectContaining({ libraryFolder: 'TV Shows' }));
+        expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith({
+          sourceDir: tempVideoDir, youtubeId: 'abc123', seasonDir, stem,
+        });
+        expect(fs.move).not.toHaveBeenCalled();
+      });
+
+      it('writes no movie NFO', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(nfoGenerator.writeVideoNfoFile).not.toHaveBeenCalled();
+      });
+
+      it('tags the file as a TV episode without the channel prefix or season atoms', async () => {
+        await loadModule();
+        await settleAsync();
+
+        const args = getAtomicParsleyArgs(tempVideoPath);
+        expect(argAfter(args, '--title')).toBe('Video Title');
+        expect(argAfter(args, '--TVShowName')).toBe('Owner Show');
+        expect(argAfter(args, '--TVEpisode')).toBe('abc123');
+        expect(argAfter(args, '--stik')).toBe('TV Show');
+        expect(args).not.toContain('--TVSeasonNum');
+        expect(args).not.toContain('--TVEpisodeNum');
+      });
+
+      it('asks about the show folder before creating anything in it', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(mockLibraryRootCheck.channelFolderCreationBlock).toHaveBeenCalledWith('/library', showDir, mockVideo);
+        expect(mockLibraryRootCheck.channelFolderCreationBlock.mock.invocationCallOrder[0])
+          .toBeLessThan(mockEpisodePlacement.moveEpisodeFiles.mock.invocationCallOrder[0]);
+      });
+
+      it('moves the files into the season folder under the episode stem', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith({
+          sourceDir: tempVideoDir, youtubeId: 'abc123', seasonDir, stem,
+        });
+        expect(fs.move).not.toHaveBeenCalled();
+        expect(process.exit).not.toHaveBeenCalled();
+      });
+
+      it('records the episode path as the final file path', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(fs.writeFileSync).toHaveBeenCalledWith(
+          tempJsonPath,
+          expect.stringContaining(`"_actual_filepath": "${episodePath}"`)
+        );
+        expect(savedInfo()._actual_filepath).toBe(episodePath);
+        expect(JobVideoDownload.update).toHaveBeenCalledWith(
+          { status: 'completed', file_path: episodePath },
+          expect.any(Object)
+        );
+      });
+
+      it('writes the episode NFO files after the move, with the channel description as the show plot', async () => {
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodePlacement.writeEpisodeMetadata).toHaveBeenCalledWith({
+          placement,
+          info: expect.objectContaining({ id: 'abc123' }),
+          showPlot: 'About the owner',
+        });
+        expect(mockEpisodePlacement.moveEpisodeFiles.mock.invocationCallOrder[0])
+          .toBeLessThan(mockEpisodePlacement.writeEpisodeMetadata.mock.invocationCallOrder[0]);
+      });
+
+      it('writes the episode NFO files even when video NFO files are off', async () => {
+        configModule.__setConfig({ writeChannelPosters: false, writeVideoNfoFiles: false });
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodePlacement.writeEpisodeMetadata).toHaveBeenCalled();
+        expect(nfoGenerator.writeVideoNfoFile).not.toHaveBeenCalled();
+      });
+
+      it('copies the show owner\'s poster into the show folder, not the uploader\'s', async () => {
+        configModule.__setConfig({ writeChannelPosters: true, writeVideoNfoFiles: true });
+        const ownerThumb = '/mock/images/channelthumb-UCowner.jpg';
+        const uploaderThumb = '/mock/images/channelthumb-channel123.jpg';
+        fs.existsSync.mockImplementation((p) => [tempJsonPath, episodePath, ownerThumb, uploaderThumb].includes(p));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(fs.copySync).toHaveBeenCalledWith(ownerThumb, `${showDir}/poster.jpg`, { overwrite: true });
+        expect(fs.copySync).not.toHaveBeenCalledWith(uploaderThumb, expect.anything(), expect.anything());
+      });
+
+      it('refuses the move and reports it when the show folder looks unmounted', async () => {
+        mockLibraryRootCheck.channelFolderCreationBlock.mockResolvedValue({
+          ok: false, reason: 'subfolder-missing', path: '/library/__TV Shows', message: 'The TV Shows folder is missing.'
+        });
+        const stdoutSpy = stdoutThatFlushes();
+
+        try {
+          await loadModule();
+          await settleAsync();
+
+          expect(stdoutSpy).toHaveBeenCalledWith('[Youtarr:destinationUnavailable] abc123\n', expect.any(Function));
+        } finally {
+          stdoutSpy.mockRestore();
+        }
+
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: 'subfolder-missing', storageFolder: '/library/__TV Shows', src: tempVideoDir, dest: seasonDir }),
+          '[Post-Process] The destination folder looks unmounted; not moving this video into it'
+        );
+        expect(process.exit).toHaveBeenCalledWith(1);
+        expect(mockEpisodePlacement.moveEpisodeFiles).not.toHaveBeenCalled();
+        expect(mockVideoPersistence.persistDownloadedVideoForJob).not.toHaveBeenCalled();
+      });
+
+      it('fails the video rather than saving it as a regular video when it cannot be placed', async () => {
+        mockEpisodePlacement.planEpisode.mockRejectedValue(new Error('db down'));
+
+        await loadModule();
+        await settleAsync();
+
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'abc123' }),
+          '[Post-Process] Could not place the video as a TV episode'
+        );
+        expect(process.exit).toHaveBeenCalledWith(1);
+        expect(mockEpisodePlacement.moveEpisodeFiles).not.toHaveBeenCalled();
+        expect(fs.move).not.toHaveBeenCalled();
+      });
+
+      it('fails the video when its files cannot be moved, and never records it as saved', async () => {
+        mockEpisodePlacement.moveEpisodeFiles.mockRejectedValue(new Error('EACCES'));
+        mockVideoPersistence.persistDownloadedVideoForJob.mockResolvedValue({ id: 7 });
+        const stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        try {
+          await loadModule();
+          await settleAsync();
+
+          expect(stdoutSpy).not.toHaveBeenCalledWith(expect.stringContaining('[Youtarr:videoPersisted]'));
+        } finally {
+          stdoutSpy.mockRestore();
+        }
+
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ src: tempVideoDir, dest: seasonDir }),
+          '[Post-Process] ERROR moving episode files'
+        );
+        expect(process.exit).toHaveBeenCalledWith(1);
+        expect(mockVideoPersistence.persistDownloadedVideoForJob).not.toHaveBeenCalled();
+        expect(JobVideoDownload.update).not.toHaveBeenCalled();
+      });
+
+      it('fails the video when the episode file is missing after the move, and never records it as saved', async () => {
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath);
+        mockVideoPersistence.persistDownloadedVideoForJob.mockResolvedValue({ id: 7 });
+        const stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        try {
+          await loadModule();
+          await settleAsync();
+
+          expect(stdoutSpy).not.toHaveBeenCalledWith(expect.stringContaining('[Youtarr:videoPersisted]'));
+        } finally {
+          stdoutSpy.mockRestore();
+        }
+
+        expect(logger.error).toHaveBeenCalledWith(
+          { finalVideoPath: episodePath },
+          '[Post-Process] Final episode file doesn\'t exist after move'
+        );
+        expect(process.exit).toHaveBeenCalledWith(1);
+        expect(mockVideoPersistence.persistDownloadedVideoForJob).not.toHaveBeenCalled();
+        expect(JobVideoDownload.update).not.toHaveBeenCalled();
+      });
+
+      describe('MP3 output that reaches a TV folder', () => {
+        const audioPath = `${tempVideoDir}/Video Title [abc123].mp3`;
+        const companionVideoPath = `${tempVideoDir}/Video Title [abc123].mp4`;
+        const episodeAudioPath = `${seasonDir}/${stem}.mp3`;
+
+        beforeEach(() => {
+          process.argv = ['node', 'script', audioPath];
+        });
+
+        it('places an MP3-only download under the episode stem and warns that it has no video', async () => {
+          fs.existsSync.mockImplementation((p) => p === tempJsonPath || p === episodeAudioPath);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(savedInfo()._actual_audio_filepath).toBe(episodeAudioPath);
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'abc123', seasonDir }),
+            '[Post-Process] MP3-only download saved as a TV episode; media servers show no video for it'
+          );
+        });
+
+        it('places the MP4 of a Video + MP3 download as the episode, tagged as one, without the MP3 warning', async () => {
+          fs.existsSync.mockImplementation((p) => [tempJsonPath, companionVideoPath, episodeAudioPath].includes(p));
+
+          await loadModule();
+          await settleAsync();
+
+          expect(savedInfo()._actual_video_filepath).toBe(episodePath);
+          expect(argAfter(getAtomicParsleyArgs(companionVideoPath), '--stik')).toBe('TV Show');
+          expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('MP3-only'));
+        });
+      });
     });
   });
 });

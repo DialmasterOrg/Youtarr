@@ -54,7 +54,7 @@ describe('ManageSubfoldersDialog', () => {
   });
 
   test('deletes a deletable subfolder by its clean name', async () => {
-    mockDelete.mockResolvedValueOnce(undefined);
+    mockDelete.mockResolvedValueOnce({ deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false });
     render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
     fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('Spare'));
@@ -70,5 +70,58 @@ describe('ManageSubfoldersDialog', () => {
     render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
     fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
     expect(await screen.findByText('Subfolder is in use by 1 channel(s)')).toBeInTheDocument();
+  });
+
+  test('says what a delete did', async () => {
+    mockDelete.mockResolvedValueOnce({
+      deleted: true,
+      resets: { channels: [{ channelId: 'c', name: 'C', retiresShow: false }], playlists: [] },
+      removedPlexMapping: true,
+    });
+    render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
+    expect(await screen.findByText(
+      'Deleted __Spare. 1 unsubscribed channel went back to the default folder. Its Plex mapping was removed.'
+    )).toBeInTheDocument();
+  });
+
+  test('pluralizes channels and mentions playlists', async () => {
+    mockDelete.mockResolvedValueOnce({
+      deleted: true,
+      resets: {
+        channels: [
+          { channelId: 'a', name: 'A', retiresShow: false },
+          { channelId: 'b', name: 'B', retiresShow: false },
+        ],
+        playlists: [{ playlistId: 'p', name: 'P' }, { playlistId: 'q', name: 'Q' }],
+      },
+      removedPlexMapping: false,
+    });
+    render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
+    expect(await screen.findByText(
+      'Deleted __Spare. 2 unsubscribed channels went back to the default folder.'
+      + ' 2 unfollowed playlists went back to the default folder.'
+    )).toBeInTheDocument();
+  });
+
+  test('closing forgets the result line, so the next open starts clean', async () => {
+    mockDelete.mockResolvedValueOnce({ deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false });
+    const { rerender } = render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
+    expect(await screen.findByText('Deleted __Spare.')).toBeInTheDocument();
+
+    rerender(<ManageSubfoldersDialog open={false} onClose={jest.fn()} token="t" />);
+    rerender(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+
+    expect(screen.queryByText(/^Deleted/)).not.toBeInTheDocument();
+  });
+
+  test('a refused delete shows no result line', async () => {
+    mockDelete.mockRejectedValueOnce(new Error('Subfolder is in use'));
+    render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete __Spare' }));
+    await screen.findByText('Subfolder is in use');
+    expect(screen.queryByText(/^Deleted/)).not.toBeInTheDocument();
   });
 });

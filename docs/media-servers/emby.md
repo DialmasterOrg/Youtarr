@@ -5,6 +5,7 @@ Complete guide for integrating Youtarr with Emby Media Server.
 ## Table of Contents
 - [Overview](#overview)
 - [Library Setup](#library-setup)
+- [TV Shows](#tv-shows)
 - [Metadata Configuration](#metadata-configuration)
 - [Native Playlist Sync](#native-playlist-sync)
 - [Channel Playlist Files (.m3u)](#channel-playlist-files-m3u)
@@ -20,6 +21,7 @@ Youtarr provides comprehensive Emby support through:
 - Optional channel and video backdrop art
 - Embedded MP4 metadata
 - Multi-library support for content organization
+- TV shows: channels saved in a TV shows folder as shows with season folders and episode NFO files (see [TV Shows](#tv-shows))
 - Compatible folder structure
 - Native playlist sync: subscribed YouTube playlists appear as Emby playlists (see [Native Playlist Sync](#native-playlist-sync))
 
@@ -39,7 +41,7 @@ Youtarr writes each video as a standalone "movie" with its own NFO metadata, so 
 
 - **`Movies` (current recommendation)**: the most reliable option. Every video displays as a movie with full metadata and artwork. Limitation: Emby will NOT automatically import Youtarr's optional per-channel `.m3u` playlist files as playlists; that only happens in Mixed Content libraries. See [Channel Playlist Files (.m3u)](#channel-playlist-files-m3u).
 - **`Mixed Content`**: automatically imports the per-channel `.m3u` files as Emby playlists, but [Emby's own documentation](https://emby.media/support/articles/Library-Setup.html) notes that "support for mixed content is limited", and its TV-detection heuristics can misclassify channel content as TV series: video titles that look episode-like ("Season 3", "Episode 12") can be picked up as episodes and display with wrong metadata. This tends to work on smaller libraries and break as the library grows, since more titles means more chances for a false match.
-- **`TV Shows`**: not currently supported. Writing videos and metadata in a way that is compatible with TV Shows libraries is on our roadmap but is not supported yet.
+- **`TV shows`**: for TV shows folders only, where channels are saved as TV shows. See [TV Shows](#tv-shows).
 
 ### Step 2: Add Media Folders
 
@@ -72,6 +74,43 @@ In the library configuration:
 - **Save artwork and metadata into media folders**: No (see the NFO saver warning above)
 - **Prefer embedded metadata**: Yes
 - **Enable real-time monitoring**: Optional
+
+## TV Shows
+
+A channel saved in a TV shows folder is stored as a TV show: a show folder, a `Season YYYY` folder per year, and episodes named `SYYYYEMMDDHHMM - Title [id].ext`, for example `__TV Shows/<Show>/Season 2026/S2026E09281530 - Title [id].mp4`. The episode number is the upload's month, day, hour and minute (UTC). Youtarr also writes `tvshow.nfo` in the show folder and an `.nfo` file for every episode.
+
+In Youtarr, create a TV shows folder (Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show) and switch a channel to it in Channel Settings > TV Show. For now only a channel with no downloaded videos can be switched.
+
+### Library setup
+
+Youtarr does not create Emby libraries, so this step is yours. Until the library exists, episodes download but do not appear in Emby.
+
+In Emby, go to Settings (gear icon) > Emby Server > Library and click **New Library**:
+
+1. **Content type**: `TV shows`. Do not use `Mixed content`.
+2. **Folders**: click **Add** and pick the TV shows folder itself, for example `Q:\Youtube\__TV Shows`. Use the path as Emby sees it.
+3. **Metadata Readers**: leave Nfo on (the default).
+4. **Metadata Savers**: leave Nfo off (the default).
+5. **Metadata Downloaders**: turn all off, for every type listed (Series, Season and Episode).
+6. **Image Fetchers**: turn TheTVDB, FanArt, TheMovieDb and The Open Movie Database off, for every type listed.
+
+Image Capture can stay on. Everything else keeps its default.
+
+**Note:** Do NOT enable Emby's Nfo metadata saver. Emby would rewrite the `.nfo` files Youtarr maintains.
+
+To have Emby pick up files already on disk, right-click the library card and choose **Scan Library Files**.
+
+If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Emby), the TV library must be in that list. Otherwise new episodes wait for Emby's own scan. Leave the list empty and Youtarr refreshes every library.
+
+### One library per folder
+
+Emby shows a folder in one library only. A TV shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.
+
+To fix that, edit the other library: remove the downloads folder and add your Videos folders one by one instead. Then scan the TV library.
+
+### Checking your setup
+
+Settings > Library folders checks each connected server and lists what is missing or wrong for every folder: no library yet, a library of the wrong type, the Nfo saver on, online metadata downloaders on, a library that covers the folder from above, or a TV library missing from Video Library IDs. Channel Settings > TV Show shows the same checks for the channel's folder.
 
 ## Metadata Configuration
 
@@ -276,6 +315,14 @@ Configure in Advanced settings:
    ```
 3. For Docker: Verify volume permissions
 4. Check SELinux/AppArmor if applicable
+
+### TV Library Is Empty
+
+**Problem**: A TV shows library for a TV shows folder has nothing in it, while the episodes appear in another library
+
+**Cause**: Another library includes the TV shows folder, usually a library on the whole downloads folder. Emby shows a folder in one library only.
+
+**Solution**: Edit the other library: remove the downloads folder, add your Videos folders one by one, then scan. See [One library per folder](#one-library-per-folder).
 
 ### Duplicate Entries
 

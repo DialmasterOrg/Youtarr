@@ -18,6 +18,7 @@ export interface RowSettingsFieldsProps {
   rowState: RowState;
   dispatch: React.Dispatch<ImportFlowAction>;
   subfolders: string[];
+  tvSubfolders?: string[];
   createSubfolder: (name: string) => Promise<void>;
   defaultSubfolderDisplay: string | null;
 }
@@ -25,7 +26,7 @@ export interface RowSettingsFieldsProps {
 // One import row's settings controls, laid out by whichever container shows
 // them: the desktop popover or the phone sheet.
 const RowSettingsFields: React.FC<RowSettingsFieldsProps> = ({
-  channelId, rowState, dispatch, subfolders, createSubfolder, defaultSubfolderDisplay,
+  channelId, rowState, dispatch, subfolders, tvSubfolders, createSubfolder, defaultSubfolderDisplay,
 }) => {
   const { settings } = rowState;
   const qualityLabelId = useId();
@@ -81,6 +82,7 @@ const RowSettingsFields: React.FC<RowSettingsFieldsProps> = ({
         value={settings.subFolder}
         onChange={(newValue) => updateSettings({ subFolder: newValue })}
         subfolders={subfolders}
+        tvSubfolders={tvSubfolders}
         createSubfolder={createSubfolder}
         defaultSubfolderDisplay={defaultSubfolderDisplay}
         label="Subfolder"

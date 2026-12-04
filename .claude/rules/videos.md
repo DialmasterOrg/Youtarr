@@ -81,6 +81,8 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - Rescan anyway is offered for `empty`, `subfolder-empty` and `not-found` (with present rows to mark), or when the last run held rows back; its dialog shows the count (`presentCovered`) and requires a checkbox, since a moved library looks the same.
 - Automatic cleanup and the orphan folder sweep record a `skipped` run while the check covers present rows (`_libraryBlock`; a dry run never checks; the sweep removes an empty `__subfolder` nothing is stored in, which clears the check).
 - The orphan sweep and the post-delete cleanup (`keepIf`) keep an empty channel folder any present row is stored in: until a rescan marks those rows missing, the folder is what tells the probe and the gate they were deleted on purpose.
+- `_tryCleanupChannelDirectory` returns before the channel folder cleanup when the folder to clean is a TV folder's own directory (a file placed there by hand): a media server library points at it.
+- When the folder's parent is a TV folder, that cleanup still runs but the emptied parent is not removed, for the same reason.
 - Manual deletes (`deleteVideos`, `deleteVideosByYoutubeIds`) refuse each covered video with the message rather than stamping a row whose file may sit on an unmounted share: one check per batch, fail-open if the check itself throws.
 - Job recovery likewise leaves the removal columns alone when it cannot find the file.
 - Deletes remove a folder recursively only at the exact per-video position under the downloads root. Elsewhere they unlink the video's own files, then remove the folder only if it is named for that video and empty (#941).
@@ -111,7 +113,7 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - The watched strategy honors `watchStatusWatchedRule`, treats never-synced videos as unwatched, and is skipped with a warning when watch status sync is disabled.
 - `autoRemovalQueries` is read-only: candidate queries LEFT JOIN enabled channels to exclude `auto_removal_protected` ones; watched eligibility SQL comes from `watchStatusQueries.buildWatchedEligibilitySql`.
 - Every delete path (manual by id or YouTube id, and each automatic strategy) calls `playlistOutputRefresh` in the background afterwards, so no playlist keeps listing a deleted file.
-- `subfolderModule.getAll` is the union of the `subfolders` table, the config default and the Plex-mapping subfolders; `register` idempotently upserts a name; `delete` guards removal against non-empty disk paths and active references.
+- `subfolderModule.getAll` is the union of the `subfolders` table, the config default and the Plex-mapping subfolders; `register` idempotently upserts a name; `delete` refuses a folder with subscribed channels, followed playlists, the default folder, or files or videos on record.
 
 - `youtubeExistenceCheck` answers `exists`/`removed`/`unknown`; on `unknown` leave `youtube_removed_checked_at` alone, because it is an outage, not a verdict, and the check must run again later (`.claude/rules/server-runtime.md`).
 
@@ -124,4 +126,5 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - The pruner reads the archive through `archiveModule.readCompleteListLines`, not `filterArchivedVideoIds`, which treats an unreadable archive as empty and would let it delete what repair needs; a failed lookup rejects the run and removes nothing.
 - Each file's age is checked again right before its unlink, because a download finishing in between rewrites the file and `videoMetadataProcessor` still needs it; a file that vanished since the listing counts as gone, not failed.
 - The rating change is the only NFO writer besides the post-processor: it keeps `<dateadded>` (`nfoGenerator.readDateAdded`, else `last_downloaded_at`; Jellyfin takes DateCreated from it), reaches MP3-only rows through `audioFilePath`, honors `writeVideoNfoFiles`, and skips removed rows.
+- For an episode, the rating change rewrites its NFO through `rewriteEpisodeNfo`, never the movie NFO writer, which would replace the episode NFO beside the file.
 - A file problem during the rating change is reported as a warning on an id that still counts as a success, since the row is the source of truth; the Videos page shows neither warnings nor failures yet.

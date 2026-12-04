@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandlers, runRouteHandlers } = require('./testUtils');
+const { findRouteHandlers, runRouteHandlers, mockTvShowsModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   method: 'GET',
@@ -268,6 +268,7 @@ const createServerModule = ({
           updateChannelSettings: jest.fn(),
           getAllSubFolders: jest.fn()
         }));
+        mockTvShowsModules();
         jest.doMock('../modules/subfolderModule', () => ({
           getAll: jest.fn().mockResolvedValue([]),
           register: jest.fn().mockResolvedValue(undefined),
@@ -344,6 +345,7 @@ const createServerModule = ({
         jest.doMock('../modules/webSocketServer.js', () => jest.fn());
         jest.doMock('node-cron', () => ({ schedule: jest.fn() }));
         jest.doMock('../modules/mediaServers/watchStatusScheduler', () => ({ scheduleTask: jest.fn(), subscribe: jest.fn() }));
+        jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
         jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
         jest.doMock('../modules/channel/tabVideoCounts', () => ({ setRunHistory: jest.fn(), setDownloadActivityCheck: jest.fn(), refreshAtStartup: jest.fn().mockResolvedValue({}) }));
         jest.doMock('../modules/channel/autoDownloadScheduler', () => ({ setRunTracker: jest.fn() }));

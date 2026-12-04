@@ -4,6 +4,7 @@ module.exports = {
   watchStatusSync: require('./watchStatusSync'),
   watchStatusQueries: require('./watchStatusQueries'),
   watchStatusScheduler: require('./watchStatusScheduler'),
+  libraryCheck: require('./libraryCheck'),
   adapters: {
     BaseAdapter: require('./adapters/baseAdapter'),
     PlexAdapter: require('./adapters/plexAdapter'),

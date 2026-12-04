@@ -8,6 +8,11 @@ jest.mock('child_process');
 jest.mock('../../../logger');
 jest.mock('../../configModule', () => mockFactories.mockConfigModule());
 jest.mock('../../filesystem', () => mockFactories.mockFilesystem());
+jest.mock('../../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn().mockReturnValue(null),
+  showDirectory: jest.fn(),
+}));
+jest.mock('../../tvShows/showStore', () => ({ findChannelShow: jest.fn() }));
 
 describe('channelThumbnails', () => {
   let channelThumbnails;
@@ -466,6 +471,54 @@ describe('channelThumbnails', () => {
       await settle();
 
       expect(fsExtra.pathExists).not.toHaveBeenCalled();
+    });
+
+    describe('TV channels', () => {
+      let channelFolders;
+      let showStore;
+      const tvChannel = { channel_id: 'UC1', uploader: 'Channel One', sub_folder: 'Shows' };
+
+      beforeEach(() => {
+        channelFolders = require('../../tvShows/channelFolders');
+        showStore = require('../../tvShows/showStore');
+        channelFolders.channelTvFolder.mockReturnValue('Shows');
+      });
+
+      test('copies the poster into the show directory', async () => {
+        const show = { library_folder: 'Shows', folder_name: 'Channel One' };
+        showStore.findChannelShow.mockResolvedValue(show);
+        channelFolders.showDirectory.mockReturnValue('/path/to/videos/__Shows/Channel One');
+        existingPaths.add('/path/to/videos/__Shows/Channel One');
+
+        channelThumbnails.backfillChannelImagesInBackground([tvChannel]);
+        await settle();
+
+        expect(showStore.findChannelShow).toHaveBeenCalledWith('UC1');
+        expect(channelFolders.showDirectory).toHaveBeenCalledWith(show);
+        expect(copySyncWithFallback.mock.calls).toEqual([
+          ['/path/to/images/channelthumb-UC1.jpg', '/path/to/videos/__Shows/Channel One/poster.jpg'],
+        ]);
+      });
+
+      test('skips a TV channel with no show yet, without an error', async () => {
+        showStore.findChannelShow.mockResolvedValue(null);
+
+        channelThumbnails.backfillChannelImagesInBackground([tvChannel]);
+        await settle();
+
+        expect(copySyncWithFallback).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
+      });
+
+      test('a Videos channel still uses its channel path', async () => {
+        channelFolders.channelTvFolder.mockReturnValue(null);
+
+        channelThumbnails.backfillChannelImagesInBackground([channelOne]);
+        await settle();
+
+        expect(showStore.findChannelShow).not.toHaveBeenCalled();
+        expect(copySyncWithFallback.mock.calls).toEqual([posterCopy(channelOne)]);
+      });
     });
   });
 

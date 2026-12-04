@@ -31,6 +31,14 @@ jest.mock('../../models/video', () => {
   return MockVideo;
 });
 
+// hasActiveDownloads reads JobVideoDownload from the models index.
+jest.mock('../../models', () => ({
+  JobVideoDownload: {
+    count: jest.fn().mockResolvedValue(0),
+    findAll: jest.fn().mockResolvedValue([]),
+  },
+}));
+
 jest.mock('../configModule', () => ({
   directoryPath: '/test/output',
   getDefaultSubfolder: jest.fn().mockReturnValue(null)
@@ -58,11 +66,28 @@ jest.mock('../titleFilterRegex', () => ({
   checkSyntax: jest.fn(),
   matchTitles: jest.fn(),
 }));
+jest.mock('../tvShows/folderChoice', () => ({
+  channelFolderProblem: jest.fn().mockReturnValue(null),
+  videosFolderProblem: jest.fn().mockReturnValue(null),
+}));
+jest.mock('../tvShows/channelLayout', () => ({
+  MESSAGES: { mp3: 'TV shows are video-only. Change this channel\'s download type to Video Only first.' },
+  checkChannelSettingsChange: jest.fn(),
+  applyChannelFolderChange: jest.fn(),
+}));
+jest.mock('../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn(),
+}));
+
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
+const MP3_MESSAGE = 'TV shows are video-only. Change this channel\'s download type to Video Only first.';
+const NO_TV_CHANGE = { oldTvFolder: null, newTvFolder: null, involvesTv: false, folderChanged: false };
 
 describe('ChannelSettingsModule', () => {
   let channelSettingsModule;
   let fs;
   let titleFilterRegex;
+  let folderChoice;
   let logger;
   let Channel;
   let ChannelVideo;
@@ -70,6 +95,8 @@ describe('ChannelSettingsModule', () => {
   let jobModule;
   let plexModule;
   let m3uGenerator;
+  let channelLayout;
+  let channelFolders;
 
   const mockChannel = {
     channel_id: 'UC123456',
@@ -100,6 +127,12 @@ describe('ChannelSettingsModule', () => {
     jobModule = require('../jobModule');
     plexModule = require('../plexModule');
     m3uGenerator = require('../m3uGenerator');
+    folderChoice = require('../tvShows/folderChoice');
+    channelLayout = require('../tvShows/channelLayout');
+    channelFolders = require('../tvShows/channelFolders');
+    channelLayout.checkChannelSettingsChange.mockResolvedValue(NO_TV_CHANGE);
+    channelLayout.applyChannelFolderChange.mockResolvedValue(null);
+    channelFolders.channelTvFolder.mockReturnValue(null);
 
     // Reset mock implementations
     Channel.findOne.mockResolvedValue(null);
@@ -423,6 +456,43 @@ describe('ChannelSettingsModule', () => {
 
       expect(result.valid).toBe(false);
     });
+
+    test('refuses a folder the folder rules refuse, with their message', () => {
+      folderChoice.channelFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const result = channelSettingsModule.validateNewChannelSettings({ sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(result).toEqual({ valid: false, error: TV_FOLDER_PER_CHANNEL_MESSAGE });
+    });
+
+    test('accepts a folder the folder rules allow', () => {
+      const result = channelSettingsModule.validateNewChannelSettings({ sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(result).toEqual({ valid: true });
+    });
+
+    test('refuses an MP3 download type in a TV folder', () => {
+      channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+
+      const result = channelSettingsModule.validateNewChannelSettings({ sub_folder: 'TV Shows', audio_format: 'mp3_only' });
+
+      expect(channelFolders.channelTvFolder).toHaveBeenCalledWith({ sub_folder: 'TV Shows' });
+      expect(result).toEqual({ valid: false, error: MP3_MESSAGE });
+    });
+
+    test('accepts a video download type in a TV folder', () => {
+      channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+
+      expect(channelSettingsModule.validateNewChannelSettings({ sub_folder: 'TV Shows', audio_format: null }))
+        .toEqual({ valid: true });
+    });
+
+    test('accepts an MP3 download type in a Videos folder', () => {
+      expect(channelSettingsModule.validateNewChannelSettings({ sub_folder: 'Kids', audio_format: 'video_mp3' }))
+        .toEqual({ valid: true });
+    });
   });
 
   describe('validateAdditionalTags', () => {
@@ -727,6 +797,23 @@ describe('ChannelSettingsModule', () => {
       ).rejects.toThrow('Channel not found');
     });
 
+    test('refuses a subfolder change with status 409 while the channel has downloads in progress', async () => {
+      const channel = await Channel.findOne();
+      const { JobVideoDownload } = require('../../models');
+      jobModule.getAllJobs.mockReturnValue({ job1: { id: 'job1', status: 'In Progress' } });
+      JobVideoDownload.count.mockResolvedValue(1);
+      JobVideoDownload.findAll.mockResolvedValue([{ youtube_id: 'abc123def45' }]);
+      Video.findOne.mockResolvedValue({ channel_id: 'UC123456' });
+
+      const error = await channelSettingsModule
+        .updateChannelSettings('UC123456', { sub_folder: 'Music' })
+        .catch((err) => err);
+
+      expect(error.message).toBe('Cannot change subfolder while downloads are in progress for this channel');
+      expect(error.status).toBe(409);
+      expect(channel.update).not.toHaveBeenCalled();
+    });
+
     test('should allow subfolder change when no downloads are active', async () => {
       jobModule.getAllJobs.mockReturnValue({});
 
@@ -806,6 +893,38 @@ describe('ChannelSettingsModule', () => {
           sub_folder: '__invalid'
         })
       ).rejects.toThrow('Subfolder names cannot start with __ (reserved prefix)');
+    });
+
+    test('refuses a folder the folder rules refuse with a 400 error and saves nothing', async () => {
+      const channel = await Channel.findOne();
+      const subfolderModule = require('../subfolderModule');
+      folderChoice.channelFolderProblem.mockReturnValue(TV_FOLDER_PER_CHANNEL_MESSAGE);
+
+      const error = await channelSettingsModule
+        .updateChannelSettings('UC123456', { sub_folder: 'Shows' })
+        .catch((err) => err);
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(error.message).toBe(TV_FOLDER_PER_CHANNEL_MESSAGE);
+      expect(error.status).toBe(400);
+      expect(channel.update).not.toHaveBeenCalled();
+      expect(subfolderModule.register).not.toHaveBeenCalled();
+    });
+
+    test('saves a folder the folder rules allow', async () => {
+      const channel = await Channel.findOne();
+
+      const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Shows' });
+
+      expect(folderChoice.channelFolderProblem).toHaveBeenCalledWith('Shows');
+      expect(channel.update).toHaveBeenCalledWith({ sub_folder: 'Shows' });
+      expect(result.settings.sub_folder).toBe('Shows');
+    });
+
+    test('does not consult the folder rules when sub_folder is not sent', async () => {
+      await channelSettingsModule.updateChannelSettings('UC123456', { video_quality: '720' });
+
+      expect(folderChoice.channelFolderProblem).not.toHaveBeenCalled();
     });
 
     test('should validate video quality before updating', async () => {
@@ -1206,6 +1325,141 @@ describe('ChannelSettingsModule', () => {
 
       expect(result.settings.auto_removal_protected).toBe(false);
       expect(result.settings.auto_removal_keep_recent_count).toBe(5);
+    });
+  });
+
+  describe('updateChannelSettings with TV folders', () => {
+    const TO_TV = { oldTvFolder: null, newTvFolder: 'TV Shows', involvesTv: true, folderChanged: true };
+    let channel;
+    let subfolderModule;
+    const isDownloadRunning = () => false;
+
+    beforeEach(() => {
+      channel = {
+        ...mockChannel,
+        sub_folder: 'Kids',
+        update: jest.fn().mockImplementation(async (data) => {
+          Object.assign(channel, data);
+          return channel;
+        }),
+      };
+      Channel.findOne.mockResolvedValue(channel);
+      subfolderModule = require('../subfolderModule');
+      // Only the channel's current Videos folder exists, so a folder move would run.
+      fs.existsSync.mockImplementation((p) => p.includes('__Kids'));
+    });
+
+    test('passes the change to the guard', async () => {
+      await channelSettingsModule.updateChannelSettings(
+        'UC123456', { sub_folder: ' TV Shows ', audio_format: 'video_mp3' }, { isDownloadRunning }
+      );
+
+      expect(channelLayout.checkChannelSettingsChange).toHaveBeenCalledWith({
+        channel,
+        newSubFolder: 'TV Shows',
+        newAudioFormat: 'video_mp3',
+        isDownloadRunning,
+      });
+    });
+
+    test('passes no folder to the guard when sub_folder is not sent', async () => {
+      await channelSettingsModule.updateChannelSettings('UC123456', { video_quality: '720' });
+
+      expect(channelLayout.checkChannelSettingsChange).toHaveBeenCalledWith(
+        expect.objectContaining({ newSubFolder: undefined, newAudioFormat: undefined, isDownloadRunning: undefined })
+      );
+    });
+
+    test('writes nothing and rethrows with its status when the guard refuses', async () => {
+      const refusal = Object.assign(new Error('has downloads'), { status: 409 });
+      channelLayout.checkChannelSettingsChange.mockRejectedValue(refusal);
+
+      const error = await channelSettingsModule
+        .updateChannelSettings('UC123456', { sub_folder: 'TV Shows' }, { isDownloadRunning })
+        .catch((err) => err);
+
+      expect(error).toBe(refusal);
+      expect(error.status).toBe(409);
+      expect(channel.update).not.toHaveBeenCalled();
+      expect(subfolderModule.register).not.toHaveBeenCalled();
+      expect(fs.move).not.toHaveBeenCalled();
+      expect(channelLayout.applyChannelFolderChange).not.toHaveBeenCalled();
+    });
+
+    test('a change involving a TV folder moves no files and updates the show', async () => {
+      channelLayout.checkChannelSettingsChange.mockResolvedValue(TO_TV);
+
+      const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' });
+
+      expect(channel.update).toHaveBeenCalledWith({ sub_folder: 'TV Shows' });
+      expect(fs.move).not.toHaveBeenCalled();
+      expect(result.moveResult).toBeNull();
+      expect(subfolderModule.register).toHaveBeenCalledWith('TV Shows');
+      expect(channelLayout.applyChannelFolderChange).toHaveBeenCalledWith({
+        channel, previousSubFolder: 'Kids', change: TO_TV,
+      });
+      expect(result.settings.sub_folder).toBe('TV Shows');
+    });
+
+    test('restores the folder and rethrows when the show update fails', async () => {
+      channelLayout.checkChannelSettingsChange.mockResolvedValue(TO_TV);
+      const showError = new Error('show failed');
+      channelLayout.applyChannelFolderChange.mockRejectedValue(showError);
+
+      await expect(
+        channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' })
+      ).rejects.toBe(showError);
+
+      expect(channel.update).toHaveBeenLastCalledWith({ sub_folder: 'Kids' });
+      expect(channel.sub_folder).toBe('Kids');
+    });
+
+    test('a move between Videos folders still moves the channel folder', async () => {
+      const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Music' });
+
+      expect(fs.move).toHaveBeenCalled();
+      expect(result.moveResult.success).toBe(true);
+      expect(channelLayout.applyChannelFolderChange).not.toHaveBeenCalled();
+    });
+
+    test('a channel that is now TV gets its .m3u deleted instead of generated', async () => {
+      channel.m3u_enabled = true;
+      channelLayout.checkChannelSettingsChange.mockResolvedValue(TO_TV);
+
+      await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' });
+
+      expect(m3uGenerator.deleteChannelM3UInBackground).toHaveBeenCalledWith('UC123456', 'settings-update');
+      expect(m3uGenerator.generateChannelM3UInBackground).not.toHaveBeenCalled();
+    });
+
+    test('a TV channel changing its m3u order gets no .m3u', async () => {
+      channel.sub_folder = 'TV Shows';
+      channel.m3u_enabled = true;
+      channelLayout.checkChannelSettingsChange.mockResolvedValue({
+        oldTvFolder: 'TV Shows', newTvFolder: 'TV Shows', involvesTv: true, folderChanged: false,
+      });
+
+      await channelSettingsModule.updateChannelSettings('UC123456', { m3u_sort_order: 'newest_first' });
+
+      expect(m3uGenerator.deleteChannelM3UInBackground).toHaveBeenCalledWith('UC123456', 'settings-update');
+      expect(m3uGenerator.generateChannelM3UInBackground).not.toHaveBeenCalled();
+      expect(channelLayout.applyChannelFolderChange).not.toHaveBeenCalled();
+    });
+
+    test('a channel leaving TV for Videos gets its .m3u generated', async () => {
+      channel.sub_folder = 'TV Shows';
+      channel.m3u_enabled = true;
+      const change = { oldTvFolder: 'TV Shows', newTvFolder: null, involvesTv: true, folderChanged: true };
+      channelLayout.checkChannelSettingsChange.mockResolvedValue(change);
+
+      await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Kids' });
+
+      expect(fs.move).not.toHaveBeenCalled();
+      expect(channelLayout.applyChannelFolderChange).toHaveBeenCalledWith({
+        channel, previousSubFolder: 'TV Shows', change,
+      });
+      expect(m3uGenerator.generateChannelM3UInBackground).toHaveBeenCalledWith('UC123456', 'settings-update');
+      expect(m3uGenerator.deleteChannelM3UInBackground).not.toHaveBeenCalled();
     });
   });
 

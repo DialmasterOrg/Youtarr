@@ -5,6 +5,7 @@ Complete guide for integrating Youtarr with Plex Media Server.
 ## Table of Contents
 - [Overview](#overview)
 - [Library Setup](#library-setup)
+- [TV Shows](#tv-shows)
 - [Youtarr Settings](#youtarr-settings)
 - [Native Playlist Sync](#native-playlist-sync)
 - [Watch Status Sync](#watch-status-sync)
@@ -26,7 +27,12 @@ Youtarr provides full Plex integration with:
 
 ## Library Setup
 
-There are two ways to add Youtarr content to Plex. The "Other Videos" library is the standard, recommended method: it has been in place since Youtarr's inception, is extensively tested, and works out of the box. The "TV Shows" library is an alternative you can try if you want a more series-style presentation in Plex. It requires a specific file naming convention, so you need to set the file naming before you start downloading, or re-download existing videos after changing it.
+Each `__name` download folder is either a **Videos folder** or a **TV shows folder**, and Plex needs a library of the matching kind for it:
+
+- **Videos folder** (the default): give it an "Other Videos" library. This is the standard method, in place since Youtarr's inception, extensively tested, and it works out of the box.
+- **TV shows folder**: give it a "TV Shows" library. Youtarr saves each channel there as a TV show, with a season folder per year and an episode NFO file for every video. See [TV Shows](#tv-shows).
+
+Youtarr never creates Plex libraries. Settings > Library folders checks each connected server and lists the steps to take.
 
 ### Other Videos
 
@@ -66,30 +72,45 @@ Point the library to your Youtarr download directory:
 - Default: `/path/to/youtube`
 - Or specific subfolder: `/path/to/youtube/__kids`
 
-### TV Shows
+## TV Shows
 
-#### Step 1: Set Naming Convention
-In Youtarr, go to `Settings -> Core -> Naming`, find `Video filename template` and select the `Plex TV Series` preset.
+A channel saved in a TV shows folder is stored as a TV show: a show folder, a `Season YYYY` folder per year, and episodes named `SYYYYEMMDDHHMM - Title [id].ext`, for example `__TV Shows/<Show>/Season 2026/S2026E09281530 - Title [id].mp4`. The episode number is the upload's month, day, hour and minute (UTC). Youtarr also writes `tvshow.nfo` in the show folder and an `.nfo` file for every episode.
 
-This will **not** rename previously downloaded videos. It is best to set this before you start downloading; otherwise, re-download videos so they pick up the new naming.
+### Step 1: Create the folder and switch a channel
 
-While you are there, turn off `Channel name in embedded title` in the same `Naming` section. Plex reads the embedded MP4 title as the episode title, and in a TV Shows library the channel is already the show name, so the prefix would only repeat it. This also only applies to new downloads.
+1. In Youtarr, create a TV shows folder: Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show.
+2. Switch a channel to it in Channel Settings > TV Show. For now only a channel with no downloaded videos can be switched.
 
-#### Step 2: Create a New Library
-1. In Plex, go to Settings → Manage → Libraries
-2. Click "Add Library"
-3. Configure as follows:
-   - **Type**: TV Shows
-   - **Name**: YouTube (or your preference)
-   - **Language**: Your preferred language
+### Step 2: Create the library in Plex
 
-#### Step 3: Advanced Settings
+Youtarr does not create Plex libraries, so this step is yours. Until the library exists, episodes download but do not appear in Plex.
 
-Choose the appropriate agent:
-* **Agent**: Plex Personal Media
-* **Use local assets**: this **must** be enabled so Plex uses the local metadata
+1. In Plex, go to Settings (wrench icon) > your server name > Manage > Libraries and click **Add Library**.
+2. **Select type**: TV Shows.
+3. **Add folders**: click **Browse For Media Folder** and pick the TV shows folder itself, for example `/path/to/youtube/__TV Shows`. Use the path as Plex sees it.
+4. **Advanced**:
+   - **Agent**: Plex NFO Series (or Plex Personal Media)
+   - **Use local assets**: on. It is on by default and must stay on, so Plex uses Youtarr's artwork.
 
-It is also recommended to disable the settings that scan shows, like intro detection, credit detection, and voice activity detection. They do not work for this content, but Plex will still spend time scanning for them if left enabled.
+Everything else keeps its default, including Use season titles and Use original titles. If your Plex shows a Scanner choice, pick Plex TV Series.
+
+**Note:** Do not pick the Plex Series agent. It matches shows online and can match a channel to an unrelated TV series.
+
+To have Plex pick up files already on disk, hover over the library, open More Actions and choose **Scan Library Files**.
+
+### Step 3: Plex refreshes the library by itself
+
+Once the library exists, Youtarr maps the folder to it, so new episodes refresh that library. Youtarr does this by itself when you add the folder on the Library folders page or open the channel's TV Show settings. The Library folders page shows a **Refresh this library** button when the mapping is still missing. You can see the mapping, and change it, in Settings > Plex.
+
+### Checking your setup
+
+Settings > Library folders checks each connected server and lists what is missing or wrong for every folder: no library yet, a library of the wrong type, an agent that matches shows online, or another library that covers the same folder. Channel Settings > TV Show shows the same checks for the channel's folder.
+
+**Note:** Avoid a library that includes a TV shows folder from a parent folder, such as a "YouTube - All" library on your whole downloads folder. Plex shows every episode there a second time.
+
+### Plex TV Series filename preset
+
+The **Plex TV Series** preset (Settings > Core > **Naming**, **Video filename template**) only names files like episodes. It keeps working unchanged for installs that already use it. It is not the way to get TV shows: use a TV shows folder as described above.
 
 ## Youtarr Settings
 

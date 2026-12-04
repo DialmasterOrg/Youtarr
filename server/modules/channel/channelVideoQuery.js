@@ -4,6 +4,8 @@ const fileCheckModule = require('../fileCheckModule');
 const ratingMapper = require('../ratingMapper');
 const { PUBLISHED_AT_SOURCE } = require('../constants/publishedAtSource');
 const { buildVideoThumbnailUrl } = require('../constants/youtube');
+const episodeInfo = require('../tvShows/episodeInfo');
+const logger = require('../../logger');
 const { REMOVAL_STATES, removalState } = require('../videoRemovalState');
 
 class ChannelVideoQuery {
@@ -107,6 +109,14 @@ class ChannelVideoQuery {
       downloadedVideos.map((v) => v.id)
     );
 
+    // Episode details are decoration: a failed lookup must not fail the listing.
+    const episodesByVideoId = await episodeInfo.getEpisodeInfoMap(
+      downloadedVideos.map((v) => ({ youtubeId: v.youtubeId, filePath: v.filePath }))
+    ).catch((err) => {
+      logger.warn({ err }, 'Failed to read episode details for the channel listing');
+      return new Map();
+    });
+
     return videos.map((video) => {
       const plainVideoObject = video.toJSON ? video.toJSON() : video;
       const videoId = plainVideoObject.youtube_id || plainVideoObject.youtubeId;
@@ -133,6 +143,7 @@ class ChannelVideoQuery {
           ? new Date(status.last_downloaded_at).toISOString()
           : null;
         plainVideoObject.watchedBy = watchedByVideoId.get(status.id) || [];
+        plainVideoObject.episode = episodesByVideoId.get(videoId) || null;
       } else {
         // Video never downloaded
         plainVideoObject.added = false;
@@ -147,6 +158,7 @@ class ChannelVideoQuery {
         plainVideoObject.protected = false;
         plainVideoObject.video_resolution = null;
         plainVideoObject.watchedBy = [];
+        plainVideoObject.episode = null;
       }
 
       // Replace thumbnail with template format (unless video is removed from YouTube)

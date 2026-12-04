@@ -15,6 +15,7 @@ import StillLiveDot from './StillLiveDot';
 import RatingBadge from '../shared/RatingBadge';
 import DownloadFormatIndicator from '../shared/DownloadFormatIndicator';
 import WatchedChip from '../shared/WatchedChip';
+import EpisodeChip from '../shared/EpisodeChip';
 import { SHARED_STATUS_CHIP_SMALL_STYLE } from '../shared/chipStyles';
 import { getPublishedDateDisplay } from './publishedDateDisplay';
 import { canSelectForDelete, canSelectForDownload, getChannelVideoRowState, toggleRowSelection } from './channelVideoRowState';
@@ -307,6 +308,7 @@ function VideoTableView({
                     {!video.added && isMembersOnlyVideo(video) && video.members_access && video.members_access !== 'no_cookies' && (
                       <MembersAccessChip access={video.members_access} />
                     )}
+                    <EpisodeChip episode={video.episode} />
                     <WatchedChip watchedBy={video.watchedBy || []} />
                     <VideoStatusChip status={status} downloadedLabel="Available" removalRow={video} />
                   </div>

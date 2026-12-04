@@ -26,6 +26,8 @@ const createFeedRoutes = require('./feeds');
 const createArrBridgeRoutes = require('./arrBridge');
 const createArrBridgeSettingsRoutes = require('./arrBridgeSettings');
 const createExternalRequestReviewRoutes = require('./externalRequests');
+const createTvShowRoutes = require('./tvShows');
+const createLibraryFolderRoutes = require('./libraryFolders');
 const { createExternalApiRoutes } = require('./externalApi');
 const { sendExternalError } = require('../modules/externalApi/externalApiResponse');
 const videoMetadataModule = require('../modules/videoMetadataModule');
@@ -35,10 +37,16 @@ const videoOembedEnricher = require('../modules/videoOembedEnricher');
 const playlistModule = require('../modules/playlistModule');
 const m3uGenerator = require('../modules/m3uGenerator');
 const mediaServers = require('../modules/mediaServers');
+const libraryCheck = require('../modules/mediaServers/libraryCheck');
 const channelSettingsModule = require('../modules/channelSettingsModule');
 const channelDownloadAllModule = require('../modules/channelDownloadAllModule');
 const ratingMapper = require('../modules/ratingMapper');
 const subfolderModule = require('../modules/subfolderModule');
+const libraryLayouts = require('../modules/tvShows/libraryLayouts');
+const folderChoice = require('../modules/tvShows/folderChoice');
+const channelLayout = require('../modules/tvShows/channelLayout');
+const libraryFolders = require('../modules/tvShows/libraryFolders');
+const folderDetail = require('../modules/tvShows/folderDetail');
 const supportPromptModule = require('../modules/supportPromptModule');
 const playlistVideoFilters = require('../modules/playlistVideoFilters');
 const playlistDownloadModule = require('../modules/playlistDownloadModule');
@@ -127,16 +135,19 @@ function registerRoutes(app, deps) {
   // Config routes
   app.use(createConfigRoutes({
     verifyToken, configModule, validateEnvAuthCredentials, isWslEnvironment, filenamePreviewRateLimiter,
-    cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus: logger.getLoggingStatus,
+    cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus: logger.getLoggingStatus, folderChoice,
   }));
 
   // Channel routes
-  app.use(createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard }));
+  app.use(createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice, jobModule }));
+
+  // A channel's TV show state and its switch between Videos and TV show
+  app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models }));
 
   // Video routes
   app.use(createVideoRoutes({
     verifyToken, videosModule, downloadModule, videoOembedEnricher, videoLocalStatus, storageGuard, scheduledTaskManager, ratingMapper,
-    youtubeUrlParser,
+    youtubeUrlParser, folderChoice,
   }));
 
   // Trash routes: deleted and missing videos (counts, mark as deleted, purge)
@@ -180,7 +191,7 @@ function registerRoutes(app, deps) {
   app.use(createVideoDetailRoutes({ verifyToken, videosModule, videoMetadataModule, mediaServers }));
 
   // Playlist routes
-  app.use(createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, membersAccess }));
+  app.use(createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, folderChoice, membersAccess }));
 
   // Media server routes
   app.use(createMediaServerRoutes({ verifyToken, configModule, mediaServers, scheduledTaskManager }));
@@ -191,7 +202,10 @@ function registerRoutes(app, deps) {
   }));
 
   // Subfolder registry routes
-  app.use(createSubfolderRoutes({ verifyToken, subfolderModule }));
+  app.use(createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts }));
+
+  // Library folder listing, detail and media server library check routes
+  app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck }));
 
   // One-time support prompt routes
   app.use(createSupportPromptRoutes({ verifyToken, supportPromptModule }));

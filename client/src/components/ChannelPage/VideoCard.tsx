@@ -10,6 +10,7 @@ import VideoStatusChip from '../shared/VideoStatusChip';
 import RatingBadge from '../shared/RatingBadge';
 import DownloadFormatIndicator from '../shared/DownloadFormatIndicator';
 import WatchedChip from '../shared/WatchedChip';
+import EpisodeChip from '../shared/EpisodeChip';
 import { SHARED_STATUS_CHIP_SMALL_STYLE } from '../shared/chipStyles';
 import ChannelVideoThumbnail from './components/ChannelVideoThumbnail';
 import { getPublishedDateDisplay } from './publishedDateDisplay';
@@ -162,6 +163,7 @@ function VideoCard({
                   size="small"
                   style={{ ...SHARED_STATUS_CHIP_SMALL_STYLE, flexShrink: 0 }}
                 />
+                <EpisodeChip episode={video.episode} />
                 <WatchedChip watchedBy={video.watchedBy || []} />
                 <VideoStatusChip
                   status={status}

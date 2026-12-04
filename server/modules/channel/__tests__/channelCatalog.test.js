@@ -13,7 +13,12 @@ jest.mock('../../m3uGenerator', () => ({
   generateChannelM3UInBackground: jest.fn(),
   deleteChannelM3UInBackground: jest.fn(),
 }));
+jest.mock('../../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn().mockReturnValue(null),
+  layoutWhere: jest.fn(),
+}));
 jest.mock('../tabDownloadStats', () => ({ getForChannels: jest.fn().mockResolvedValue(new Map()) }));
+jest.mock('../../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
 
 describe('channelCatalog', () => {
   let channelCatalog;
@@ -21,6 +26,8 @@ describe('channelCatalog', () => {
   let logger;
   let m3uGenerator;
   let tabDownloadStats;
+  let channelFolders;
+  let libraryLayouts;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -32,6 +39,10 @@ describe('channelCatalog', () => {
     logger = require('../../../logger');
     m3uGenerator = require('../../m3uGenerator');
     tabDownloadStats = require('../tabDownloadStats');
+    channelFolders = require('../../tvShows/channelFolders');
+    channelFolders.channelTvFolder.mockReturnValue(null);
+    libraryLayouts = require('../../tvShows/libraryLayouts');
+    libraryLayouts.hasTvFolders.mockReturnValue(false);
 
     channelCatalog = require('../channelCatalog');
   });
@@ -89,6 +100,7 @@ describe('channelCatalog', () => {
           terminated_at: null,
           auto_removal_protected: false,
           auto_removal_keep_recent_count: null,
+          layout: 'videos',
         },
         {
           url: 'https://youtube.com/@channel2',
@@ -105,6 +117,7 @@ describe('channelCatalog', () => {
           terminated_at: null,
           auto_removal_protected: false,
           auto_removal_keep_recent_count: null,
+          layout: 'videos',
         }
       ]);
     });
@@ -194,14 +207,42 @@ describe('channelCatalog', () => {
             terminated_at: null,
             auto_removal_protected: false,
             auto_removal_keep_recent_count: null,
+            layout: 'videos',
           }
         ],
         total: 25,
         page: 2,
         pageSize: 10,
         totalPages: 3,
-        subFolders: ['__default__', '_Kids']
+        subFolders: ['__default__', '_Kids'],
+        hasTvFolders: false,
       });
+    });
+
+    test('reports hasTvFolders from the layout cache without another query', async () => {
+      libraryLayouts.hasTvFolders.mockReturnValue(true);
+
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result.hasTvFolders).toBe(true);
+      expect(libraryLayouts.hasTvFolders).toHaveBeenCalled();
+      expect(Channel.findAndCountAll).toHaveBeenCalledTimes(1);
+      expect(Channel.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports hasTvFolders false when no TV shows folder exists', async () => {
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result.hasTvFolders).toBe(false);
+    });
+
+    test('answers hasTvFolders false when the list query fails', async () => {
+      libraryLayouts.hasTvFolders.mockReturnValue(true);
+      Channel.findAndCountAll.mockRejectedValueOnce(new Error('db down'));
+
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result).toEqual(expect.objectContaining({ channels: [], total: 0, hasTvFolders: false }));
     });
 
     test('applies search filtering when a term is provided', async () => {
@@ -233,6 +274,43 @@ describe('channelCatalog', () => {
           sub_folder: '_Kids'
         })
       }));
+    });
+
+    test('adds the layout condition when layout is tv', async () => {
+      channelFolders.layoutWhere.mockReturnValue({ sub_folder: { [Op.in]: ['Shows'] } });
+
+      await channelCatalog.getChannelsPaginated({ layout: 'tv' });
+
+      expect(channelFolders.layoutWhere).toHaveBeenCalledWith('tv');
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true, [Op.and]: [{ sub_folder: { [Op.in]: ['Shows'] } }] }
+      }));
+    });
+
+    test('changes nothing when layout is videos and layoutWhere answers null', async () => {
+      channelFolders.layoutWhere.mockReturnValue(null);
+
+      await channelCatalog.getChannelsPaginated({ layout: 'videos' });
+
+      expect(channelFolders.layoutWhere).toHaveBeenCalledWith('videos');
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true }
+      }));
+    });
+
+    test('ignores an unknown layout and calls layoutWhere zero times', async () => {
+      await channelCatalog.getChannelsPaginated({ layout: 'bogus' });
+
+      expect(channelFolders.layoutWhere).not.toHaveBeenCalled();
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true }
+      }));
+    });
+
+    test('calls layoutWhere zero times when no layout is given', async () => {
+      await channelCatalog.getChannelsPaginated();
+
+      expect(channelFolders.layoutWhere).not.toHaveBeenCalled();
     });
 
     test('adds tab download stats to each channel', async () => {
@@ -458,9 +536,42 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', settings);
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', settings, { isDownloadRunning: undefined });
         expect(channelSettingsModule.updateChannelSettings.mock.invocationCallOrder[0])
           .toBeLessThan(mockChannel.update.mock.invocationCallOrder[0]);
+      });
+
+      test('passes the running-download check to the settings save of an existing channel', async () => {
+        const mockChannel = { channel_id: 'UCpending', update: jest.fn().mockResolvedValue(true) };
+        Channel.findOne = jest.fn().mockResolvedValue(mockChannel);
+        const isDownloadRunning = jest.fn(() => false);
+
+        await channelCatalog.updateChannelsByDelta({
+          enableUrls: [{ url: 'https://youtube.com/@pending', channel_id: 'UCpending', settings }],
+          channelSettingsModule,
+          isDownloadRunning,
+        });
+
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', settings, { isDownloadRunning });
+      });
+
+      test('passes the running-download check to the settings save of a fetched channel', async () => {
+        Channel.findOne = jest.fn().mockResolvedValue(null);
+        Channel.update = jest.fn().mockResolvedValue([1]);
+        const channelProvisioning = require('../channelProvisioning');
+        jest.spyOn(channelProvisioning, 'getChannelInfo').mockResolvedValue({ id: 'UCfetched' });
+        const isDownloadRunning = jest.fn(() => false);
+
+        await channelCatalog.updateChannelsByDelta({
+          enableUrls: [{ url: 'https://youtube.com/@fetched', settings }],
+          channelSettingsModule,
+          isDownloadRunning,
+        });
+
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCfetched', settings, { isDownloadRunning });
       });
 
       test('leaves settings untouched for an add item without settings', async () => {
@@ -486,7 +597,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCfetched', settings);
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCfetched', settings, { isDownloadRunning: undefined });
       });
 
       test('leaves an unchanged subfolder out so active downloads do not block the save', async () => {
@@ -505,7 +617,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', { video_quality: '720' });
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', { video_quality: '720' }, { isDownloadRunning: undefined });
       });
 
       test('passes a changed subfolder through', async () => {
@@ -517,7 +630,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', { sub_folder: 'Kids' });
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', { sub_folder: 'Kids' }, { isDownloadRunning: undefined });
       });
 
       test('provisions a fetched channel disabled and enables it only after applying settings', async () => {

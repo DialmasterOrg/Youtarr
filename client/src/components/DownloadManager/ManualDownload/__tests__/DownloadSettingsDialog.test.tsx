@@ -4,6 +4,20 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import DownloadSettingsDialog from '../DownloadSettingsDialog';
 
+// Without a token the real hook lists no folders; the TV tests need one to choose.
+let mockSubfolders: string[] = [];
+jest.mock('../../../../hooks/useSubfolders', () => ({
+  useSubfolders: () => ({
+    subfolders: mockSubfolders,
+    tvSubfolders: [],
+    loading: false,
+    error: null,
+    refetch: () => Promise.resolve(),
+    createSubfolder: () => Promise.resolve(),
+    deleteSubfolder: () => Promise.resolve(),
+  }),
+}));
+
 describe('DownloadSettingsDialog', () => {
   const mockOnClose = jest.fn();
   const mockOnConfirm = jest.fn();
@@ -1400,6 +1414,68 @@ describe('DownloadSettingsDialog', () => {
 
       expect(screen.queryByText(/already exists? on disk/)).not.toBeInTheDocument();
       expect(screen.queryByText(/no longer available on YouTube/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('TV show channel', () => {
+    const EPISODE_LINE = 'Saves as an episode of My Show.';
+    const REGULAR_LINE = 'Saves as a regular video in __Kids, not as an episode.';
+
+    beforeEach(() => {
+      mockSubfolders = ['__Kids'];
+    });
+
+    afterEach(() => {
+      mockSubfolders = [];
+    });
+
+    const openCustomSettings = () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: /Use custom settings/i }));
+    };
+
+    const openDownloadTypeOptions = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByLabelText('Download Type'));
+      const listbox = await screen.findByRole('listbox');
+      return {
+        videoAndMp3: within(listbox).getByRole('option', { name: 'Video + MP3' }),
+        mp3Only: within(listbox).getByRole('option', { name: 'MP3 Only' }),
+      };
+    };
+
+    test('says the download is saved as an episode and disables the MP3 types', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+
+      expect(screen.getByText(EPISODE_LINE)).toBeInTheDocument();
+      openCustomSettings();
+      expect(screen.getByText('TV shows are video-only.')).toBeInTheDocument();
+      const { videoAndMp3, mp3Only } = await openDownloadTypeOptions(user);
+      expect(videoAndMp3).toHaveAttribute('aria-disabled', 'true');
+      expect(mp3Only).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('says a chosen folder saves a regular video and enables the MP3 types', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getByText(REGULAR_LINE)).toBeInTheDocument();
+      expect(screen.queryByText(EPISODE_LINE)).not.toBeInTheDocument();
+      expect(screen.queryByText('TV shows are video-only.')).not.toBeInTheDocument();
+      const { videoAndMp3, mp3Only } = await openDownloadTypeOptions(user);
+      expect(videoAndMp3).not.toHaveAttribute('aria-disabled', 'true');
+      expect(mp3Only).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('shows neither line without a show name', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" />);
+      openCustomSettings();
+
+      expect(screen.queryByText(/Saves as an episode of/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Saves as a regular video in/)).not.toBeInTheDocument();
     });
   });
 });

@@ -1,6 +1,7 @@
 import { VideoStatus } from '../../../utils/videoStatus';
 import type { RemovalInfo } from '../../../utils/videoRemoval';
 import type { MembersAccessState } from '../../../types/ChannelVideo';
+import type { EpisodeInfo } from '../../../types/tvShows';
 
 export interface VideoModalData {
   youtubeId: string;
@@ -52,6 +53,7 @@ export interface VideoModalProps {
 
 export interface VideoExtendedMetadata {
   description: string | null;
+  episode?: EpisodeInfo | null;
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;

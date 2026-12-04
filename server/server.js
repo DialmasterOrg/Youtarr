@@ -272,6 +272,8 @@ const initialize = async () => {
     logLevelSync.subscribe();
     const channelModule = require('./modules/channelModule');
     const subfolderModule = require('./modules/subfolderModule');
+    const { libraryLayouts, folderChoice } = require('./modules/tvShows');
+    await libraryLayouts.load();
     const plexModule = require('./modules/plexModule');
     const downloadModule = require('./modules/downloadModule');
     const jobModule = require('./modules/jobModule');
@@ -433,6 +435,7 @@ const initialize = async () => {
       messageEmitter,
       Channel,
       subfolderModule,
+      folderChoice,
     });
 
     logger.info({ directoryPath: configModule.directoryPath }, 'YouTube downloads directory configured');

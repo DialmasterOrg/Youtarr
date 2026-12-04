@@ -553,4 +553,121 @@ describe('JellyfinAdapter', () => {
       await expect(adapter.fetchWatchStates()).rejects.toBeInstanceOf(MediaServerUnavailableError);
     });
   });
+
+  describe('library check', () => {
+    const virtualFolder = (overrides = {}) => ({
+      Name: 'TV', ItemId: 'lib1', CollectionType: 'tvshows', Locations: ['/media/__TV Shows'],
+      LibraryOptions: { SaveLocalMetadata: false, MetadataSavers: [], TypeOptions: [{ Type: 'Series', MetadataFetchers: [] }] },
+      ...overrides,
+    });
+
+    test('lists libraries with their type, locations and metadata settings', async () => {
+      axios.get.mockResolvedValueOnce({ data: [virtualFolder()] });
+
+      const libraries = await new JellyfinAdapter(cfg).listLibraries();
+
+      expect(axios.get).toHaveBeenCalledWith('http://jf:8096/Library/VirtualFolders', expect.any(Object));
+      expect(libraries).toEqual([{
+        id: 'lib1', name: 'TV', type: 'tv', locations: ['/media/__TV Shows'], nfoSaver: false, onlineFetchers: false, inScanList: null,
+      }]);
+    });
+
+    test('reads a library without CollectionType as Mixed', async () => {
+      axios.get.mockResolvedValueOnce({ data: [virtualFolder({ CollectionType: undefined })] });
+
+      const [library] = await new JellyfinAdapter(cfg).listLibraries();
+
+      expect(library.type).toBe('mixed');
+    });
+
+    test('reads the server default when a library leaves its savers unset', async () => {
+      axios.get
+        .mockResolvedValueOnce({ data: [virtualFolder({ LibraryOptions: { SaveLocalMetadata: true, MetadataSavers: null } })] })
+        .mockResolvedValueOnce({ data: { MetadataOptions: [{ ItemType: 'Series', DisabledMetadataSavers: [] }] } });
+
+      const [library] = await new JellyfinAdapter(cfg).listLibraries();
+
+      expect(axios.get).toHaveBeenLastCalledWith('http://jf:8096/System/Configuration', expect.any(Object));
+      expect(library.nfoSaver).toBe(true);
+    });
+
+    test('reports inScanList as null when no Video Library IDs are set', async () => {
+      axios.get.mockResolvedValueOnce({ data: [virtualFolder()] });
+
+      const [library] = await new JellyfinAdapter(cfg).listLibraries();
+
+      expect(library.inScanList).toBeNull();
+    });
+
+    test('reports inScanList true for a listed library and false for an unlisted one', async () => {
+      axios.get.mockResolvedValueOnce({ data: [virtualFolder(), virtualFolder({ ItemId: 'lib2', Name: 'Other' })] });
+
+      const libraries = await new JellyfinAdapter({ ...cfg, jellyfinVideoLibraryIds: ['lib1'] }).listLibraries();
+
+      expect(libraries.map((l) => l.inScanList)).toEqual([true, false]);
+    });
+
+    test.each([
+      ['in upper case', 'F137A2DD21BBC1B99AA5C0F6BF02A805'],
+      ['with dashes', 'f137a2dd-21bb-c1b9-9aa5-c0f6bf02a805'],
+    ])('reports inScanList true for a library id listed %s', async (_label, listed) => {
+      axios.get.mockResolvedValueOnce({ data: [virtualFolder({ ItemId: 'f137a2dd21bbc1b99aa5c0f6bf02a805' })] });
+
+      const [library] = await new JellyfinAdapter({ ...cfg, jellyfinVideoLibraryIds: [listed] }).listLibraries();
+
+      expect(library.inScanList).toBe(true);
+    });
+
+    test.each([
+      ['an HTML page', '<html><body>Sign in</body></html>'],
+      ['a JSON error object', { error: 'Unauthorized' }],
+    ])('rejects listing libraries when the server answers %s', async (_label, data) => {
+      axios.get.mockResolvedValueOnce({ data });
+
+      await expect(new JellyfinAdapter(cfg).listLibraries()).rejects.toThrow(
+        'Jellyfin answered with something that is not a library list. Check the server address in Youtarr\'s settings.'
+      );
+    });
+
+    test('lists no libraries when the server has none', async () => {
+      axios.get.mockResolvedValueOnce({ data: [] });
+
+      expect(await new JellyfinAdapter(cfg).listLibraries()).toEqual([]);
+    });
+
+    test('rejects listing libraries when the server answers 401', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { isAxiosError: true, response: { status: 401 } }));
+
+      await expect(new JellyfinAdapter(cfg).listLibraries()).rejects.toThrow('unauthorized');
+    });
+
+    test('rejects listing libraries when the request times out', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('timeout of 30000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' }));
+
+      await expect(new JellyfinAdapter(cfg).listLibraries()).rejects.toThrow('timeout');
+    });
+
+    test('samples a few file paths from one library', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [{ Path: '/media/a.mp4' }, { Path: null }, { Path: '/media/b.mp4' }] } });
+
+      const paths = await new JellyfinAdapter(cfg).sampleItemPaths({ id: 'lib1', type: 'tv' }, 10);
+
+      expect(paths).toEqual(['/media/a.mp4', '/media/b.mp4']);
+      expect(axios.get).toHaveBeenCalledWith('http://jf:8096/Items', expect.objectContaining({
+        params: expect.objectContaining({ parentId: 'lib1', limit: 10 }),
+      }));
+    });
+
+    test('resolves no samples when the request fails', async () => {
+      axios.get.mockRejectedValueOnce(new Error('boom'));
+
+      expect(await new JellyfinAdapter(cfg).sampleItemPaths({ id: 'lib1', type: 'tv' }, 10)).toEqual([]);
+    });
+
+    test('resolves no samples for a library with no items', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [] } });
+
+      expect(await new JellyfinAdapter(cfg).sampleItemPaths({ id: 'lib1', type: 'tv' }, 10)).toEqual([]);
+    });
+  });
 });

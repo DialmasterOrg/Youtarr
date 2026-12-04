@@ -81,7 +81,7 @@ const PlaylistSettingsDialog: React.FC<PlaylistSettingsDialogProps> = ({
   const [form, setForm] = useState<FormState>(() => fromPlaylist(playlist));
   const sortOrderLabelId = useId();
 
-  const { subfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
   const { config, refetch: refetchConfig } = useConfig(token);
   const { updateSettings, pending, error } = usePlaylistMutations({ token });
   // The hook keeps its last error until the next save. It described the values
@@ -197,6 +197,7 @@ const PlaylistSettingsDialog: React.FC<PlaylistSettingsDialogProps> = ({
               value={form.default_sub_folder}
               onChange={(value) => update('default_sub_folder', value)}
               subfolders={subfolders}
+              tvSubfolders={tvSubfolders}
               loading={subfoldersLoading}
               createSubfolder={createSubfolder}
               defaultSubfolderDisplay={config.defaultSubfolder || null}

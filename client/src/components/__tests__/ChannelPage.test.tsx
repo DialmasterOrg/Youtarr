@@ -471,6 +471,66 @@ describe('ChannelPage Component', () => {
       });
     });
 
+    test('passes the channel name as the TV show name for a TV channel', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValueOnce({ ...mockChannel, sub_folder: 'Kids TV', layout: 'tv' })
+      });
+
+      render(
+        <BrowserRouter>
+          <ChannelPage token={mockToken} />
+        </BrowserRouter>
+      );
+
+      await screen.findByText('Tech Channel');
+      expect(channelVideosPropsStore.current.tvShowName).toBe('Tech Channel');
+    });
+
+    test('follows a saved folder into the TV layout and back', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValueOnce({ ...mockChannel, sub_folder: 'Sports', layout: 'videos' })
+      });
+
+      render(
+        <BrowserRouter>
+          <ChannelPage token={mockToken} />
+        </BrowserRouter>
+      );
+
+      await screen.findByText('Tech Channel');
+      expect(channelVideosPropsStore.current.tvShowName).toBeNull();
+
+      act(() => {
+        dialogPropsStore.current.onSettingsSaved?.({
+          sub_folder: 'Kids TV',
+          video_quality: null,
+          min_duration: null,
+          max_duration: null,
+          title_filter_regex: null,
+          layout: 'tv',
+        });
+      });
+      await waitFor(() => {
+        expect(channelVideosPropsStore.current.tvShowName).toBe('Tech Channel');
+      });
+
+      act(() => {
+        dialogPropsStore.current.onSettingsSaved?.({
+          sub_folder: 'Sports',
+          video_quality: null,
+          min_duration: null,
+          max_duration: null,
+          title_filter_regex: null,
+          layout: 'videos',
+        });
+      });
+      await waitFor(() => {
+        expect(channelVideosPropsStore.current.tvShowName).toBeNull();
+      });
+    });
+
     test('handles onSettingsSaved when channel is not loaded', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,

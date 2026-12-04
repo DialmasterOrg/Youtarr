@@ -186,8 +186,9 @@ describe('PlexAdapter', () => {
       axios.get.mockResolvedValue({ data: { MediaContainer: { Metadata: [] } } });
       const adapter = new PlexAdapter(cfg);
       await adapter.resolveItemIdByFilepath('/data/x.mp4');
-      // enumeration + sections: 2 (configured), 37 (movie), 42 (show). Music/photo skipped.
-      expect(axios.get).toHaveBeenCalledTimes(4);
+      // enumeration + sections: 2 (configured), 37 (movie). Music/photo skipped,
+      // and so is the show section 42 because the file is not named like an episode.
+      expect(axios.get).toHaveBeenCalledTimes(3);
       const queried = axios.get.mock.calls.slice(1).map((c) => c[0]);
       expect(queried.some((u) => u.includes('/library/sections/40/all'))).toBe(false);
       expect(queried.some((u) => u.includes('/library/sections/41/all'))).toBe(false);
@@ -264,6 +265,48 @@ describe('PlexAdapter', () => {
       const adapter = new PlexAdapter(cfg);
       const resolved = await adapter.resolveItemIdsByFilepaths(['/data/__New/Ch/v [aaa].mp4']);
       expect(resolved.get('/data/__New/Ch/v [aaa].mp4')).toBe('200');
+    });
+
+    describe('show sections', () => {
+      const MOVIE_AND_SHOW = [
+        { key: '1', type: 'movie', title: 'Movies' },
+        { key: '2', type: 'show', title: 'TV' },
+      ];
+      const mockSectionListings = (listings) => {
+        axios.get.mockImplementation(async (url) => {
+          if (url.endsWith('/library/sections')) {
+            return { data: { MediaContainer: { Directory: MOVIE_AND_SHOW } } };
+          }
+          const match = url.match(/\/library\/sections\/(\d+)\/all$/);
+          return { data: { MediaContainer: { Metadata: listings[match[1]] || [] } } };
+        });
+      };
+      const sectionCall = (id) =>
+        axios.get.mock.calls.find((c) => c[0].endsWith(`/library/sections/${id}/all`));
+
+      test('lists a show section with type=4 when a file is named like an episode', async () => {
+        const target = '/data/__TV/Show/Season 2024/S2024E03151200 - Title [abcdefghijk].mp4';
+        mockSectionListings({
+          2: [{ ratingKey: '555', Media: [{ Part: [{ file: '/plex/TV/Show/Season 2024/S2024E03151200 - Title [abcdefghijk].mp4' }] }] }],
+        });
+
+        const adapter = new PlexAdapter(cfg);
+        const resolved = await adapter.resolveItemIdsByFilepaths([target]);
+
+        expect(resolved.get(target)).toBe('555');
+        expect(sectionCall('2')[1].params).toEqual(expect.objectContaining({ type: 4 }));
+        expect(sectionCall('1')[1].params).not.toHaveProperty('type');
+      });
+
+      test('skips show sections when no file is named like an episode', async () => {
+        mockSectionListings({});
+
+        const adapter = new PlexAdapter(cfg);
+        await adapter.resolveItemIdsByFilepaths(['/data/__New/Ch/v [aaa].mp4']);
+
+        expect(sectionCall('1')).toBeDefined();
+        expect(sectionCall('2')).toBeUndefined();
+      });
     });
 
     test('makes no requests for an empty batch', async () => {
@@ -1079,6 +1122,79 @@ describe('PlexAdapter', () => {
 
       expect(users).toEqual([]);
       expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('library check', () => {
+    test('lists sections with their type, agent, scanner and locations', async () => {
+      mockSections([
+        { key: '41', type: 'show', title: 'TV', agent: 'tv.plex.agents.nfo.series', scanner: 'Plex TV Series', Location: [{ path: 'Q:\\Y\\__TV' }] },
+        { key: '40', type: 'artist', title: 'Music', agent: 'tv.plex.agents.music', scanner: 'Plex Music', Location: [{ path: 'Q:\\Y' }] },
+        { key: '9', type: 'photo', title: 'Photos', Location: [] },
+      ]);
+
+      const libraries = await new PlexAdapter(cfg).listLibraries();
+
+      expect(axios.get.mock.calls[0][1].params).toEqual({ 'X-Plex-Token': 'TOKEN' });
+      expect(libraries.map(({ id, type, agent, locations }) => ({ id, type, agent, locations }))).toEqual([
+        { id: '41', type: 'tv', agent: 'tv.plex.agents.nfo.series', locations: ['Q:\\Y\\__TV'] },
+        { id: '40', type: 'music', agent: 'tv.plex.agents.music', locations: ['Q:\\Y'] },
+        { id: '9', type: 'other', agent: null, locations: [] },
+      ]);
+    });
+
+    test('rejects listing sections when the server answers 401', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { isAxiosError: true, response: { status: 401 } }));
+
+      await expect(new PlexAdapter(cfg).listLibraries()).rejects.toThrow('unauthorized');
+    });
+
+    test.each([
+      ['an HTML page', '<html><body>Sign in</body></html>'],
+      ['a JSON error object', { errors: [{ code: 1001, message: 'User could not be authenticated' }] }],
+    ])('rejects listing sections when the server answers %s', async (_label, data) => {
+      axios.get.mockResolvedValueOnce({ data });
+
+      await expect(new PlexAdapter(cfg).listLibraries()).rejects.toThrow(
+        'Plex answered with something that is not a library list. Check the server address in Youtarr\'s settings.'
+      );
+    });
+
+    test('lists no sections when the server has none', async () => {
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { size: 0, title1: 'Plex Library' } } });
+
+      expect(await new PlexAdapter(cfg).listLibraries()).toEqual([]);
+    });
+
+    test('rejects listing sections when the request times out', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('timeout of 30000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' }));
+
+      await expect(new PlexAdapter(cfg).listLibraries()).rejects.toThrow('timeout');
+    });
+
+    test('samples episodes from a TV section with the admin token', async () => {
+      axios.get.mockResolvedValueOnce({
+        data: { MediaContainer: { Metadata: [{ Media: [{ Part: [{ file: 'Q:\\Y\\__TV\\Chan\\Season 2024\\E [id1].mp4' }] }] }] } },
+      });
+
+      const paths = await new PlexAdapter(cfg).sampleItemPaths({ id: '41', type: 'tv' }, 10);
+
+      expect(paths).toEqual(['Q:\\Y\\__TV\\Chan\\Season 2024\\E [id1].mp4']);
+      expect(axios.get.mock.calls[0][1].params).toEqual(
+        expect.objectContaining({ type: 4, 'X-Plex-Container-Size': 10, 'X-Plex-Token': 'TOKEN' })
+      );
+    });
+
+    test('resolves no samples when the request fails', async () => {
+      axios.get.mockRejectedValueOnce(new Error('boom'));
+
+      expect(await new PlexAdapter(cfg).sampleItemPaths({ id: '41', type: 'tv' }, 10)).toEqual([]);
+    });
+
+    test('resolves no samples for a section with no items', async () => {
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+
+      expect(await new PlexAdapter(cfg).sampleItemPaths({ id: '41', type: 'tv' }, 10)).toEqual([]);
     });
   });
 });

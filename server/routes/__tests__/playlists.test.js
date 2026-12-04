@@ -79,6 +79,11 @@ const buildDeps = (overrides = {}) => ({
     register: jest.fn().mockResolvedValue(undefined),
     ...overrides.subfolderModule,
   },
+  folderChoice: {
+    videosFolderProblem: jest.fn().mockReturnValue(null),
+    channelFolderProblem: jest.fn().mockReturnValue(null),
+    ...overrides.folderChoice,
+  },
   // Real ratingMapper: it is a pure module with no DB/IO deps, so route tests
   // exercise the actual rating validation/normalization.
   ratingMapper: require('../../modules/ratingMapper'),
@@ -1252,6 +1257,37 @@ describe('PUT /api/playlists/:playlistId/settings', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({ error: 'Invalid default_sub_folder' });
     expect(p.update).not.toHaveBeenCalled();
+  });
+
+  test('refuses a default_sub_folder the folder rules refuse without persisting', async () => {
+    const message = 'TV shows folders are set per channel, in Channel Settings.';
+    const deps = buildDeps({ folderChoice: { videosFolderProblem: jest.fn().mockReturnValue(message) } });
+    const p = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(p);
+
+    const handler = getHandler('put', '/api/playlists/:playlistId/settings', deps);
+    const res = createResponse();
+    await handler({ params: { playlistId: 'PLtest123' }, body: { default_sub_folder: 'Shows' }, log: loggerMock }, res);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: message });
+    expect(p.update).not.toHaveBeenCalled();
+    expect(deps.subfolderModule.register).not.toHaveBeenCalled();
+  });
+
+  test('saves a default_sub_folder the folder rules allow', async () => {
+    const deps = buildDeps();
+    const p = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(p);
+
+    const handler = getHandler('put', '/api/playlists/:playlistId/settings', deps);
+    const res = createResponse();
+    await handler({ params: { playlistId: 'PLtest123' }, body: { default_sub_folder: 'Shows' }, log: loggerMock }, res);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(p.update).toHaveBeenCalledWith({ default_sub_folder: 'Shows' });
+    expect(res.json).toHaveBeenCalledWith({ settings: { default_sub_folder: 'Shows' } });
   });
 });
 

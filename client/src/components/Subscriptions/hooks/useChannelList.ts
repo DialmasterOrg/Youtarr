@@ -4,6 +4,7 @@ import { serverErrorMessage } from '../../../utils/requestError';
 import { Channel } from '../../../types/Channel';
 import { normalizeSubFolderKey } from '../../../utils/channelHelpers';
 import { ALLOWED_PAGE_SIZES } from '../../shared/VideoList/pageSizes';
+import { LibraryLayout } from '../../../types/tvShows';
 
 // The largest page /getchannels serves (MAX_CHANNEL_PAGE_SIZE in channelCatalog.js).
 const RELOAD_PAGE_SIZE = Math.max(...ALLOWED_PAGE_SIZES);
@@ -15,6 +16,8 @@ interface UseChannelListParams {
   searchTerm: string;
   sortOrder: 'asc' | 'desc';
   subFolder?: string;
+  /** Lists only the channels saved as TV shows ('tv') or as regular videos ('videos') */
+  layout?: LibraryLayout;
   append?: boolean;
 }
 
@@ -23,6 +26,7 @@ export interface ChannelListResponse {
   total: number;
   totalPages: number;
   subFolders?: Array<string | null>;
+  hasTvFolders?: boolean;
 }
 
 export type ChannelListEntry = Channel & { database_id: number };
@@ -34,6 +38,7 @@ export const useChannelList = ({
   searchTerm,
   sortOrder,
   subFolder,
+  layout,
   append = false,
 }: UseChannelListParams) => {
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -42,6 +47,8 @@ export const useChannelList = ({
   const [loading, setLoading] = useState(!!token);
   const [error, setError] = useState<string | null>(null);
   const [subFolders, setSubFolders] = useState<string[]>([]);
+  // Whether any TV shows folder exists, read from the list response so the page needs no folder request.
+  const [hasTvFolders, setHasTvFolders] = useState(false);
   // Only the newest request may update state: search-as-you-type sends
   // overlapping requests, and an older one can answer last.
   const latestRequestRef = useRef(0);
@@ -86,6 +93,7 @@ export const useChannelList = ({
               search: searchTerm || undefined,
               sortOrder,
               subFolder: subFolder || undefined,
+              layout: layout || undefined,
             },
           })
         )
@@ -121,6 +129,7 @@ export const useChannelList = ({
       setSubFolders(
         (payload.subFolders || []).map((value) => normalizeSubFolderKey(value)).filter(Boolean)
       );
+      setHasTvFolders(payload.hasTvFolders === true);
     } catch (err: unknown) {
       if (!isLatest()) return;
       setError(serverErrorMessage(err, 'Failed to load channels'));
@@ -129,7 +138,7 @@ export const useChannelList = ({
         setLoading(false);
       }
     }
-  }, [token, page, pageSize, searchTerm, sortOrder, subFolder, append]);
+  }, [token, page, pageSize, searchTerm, sortOrder, subFolder, layout, append]);
 
   useEffect(() => {
     fetchChannels();
@@ -150,5 +159,6 @@ export const useChannelList = ({
     error,
     refetch,
     subFolders,
+    hasTvFolders,
   };
 };

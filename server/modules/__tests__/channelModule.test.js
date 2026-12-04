@@ -8,6 +8,7 @@
 const mockFactories = require('../channel/__tests__/mockFactories');
 
 jest.mock('../membersAccess');
+jest.mock('../tvShows/episodeInfo', () => ({ getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) }));
 jest.mock('fs');
 jest.mock('child_process');
 jest.mock('node-cron');
@@ -24,6 +25,13 @@ jest.mock('../youtubeApi', () => mockFactories.mockYoutubeApi());
 jest.mock('../../db', () => mockFactories.mockDb());
 jest.mock('../filesystem', () => mockFactories.mockFilesystem());
 jest.mock('../fileCheckModule', () => mockFactories.mockFileCheckModule());
+jest.mock('../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn().mockReturnValue(null),
+  layoutWhere: jest.fn().mockReturnValue(null),
+  showDirectory: jest.fn(),
+}));
+jest.mock('../tvShows/showStore', () => ({ findChannelShow: jest.fn() }));
+jest.mock('../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
 jest.mock('../m3uGenerator', () => ({
   generateChannelM3UInBackground: jest.fn(),
   deleteChannelM3UInBackground: jest.fn(),

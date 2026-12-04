@@ -46,3 +46,9 @@ Plex, Jellyfin and Emby: library refresh, native playlist sync, and watch status
 - `watchStatusQueries` is the stateless read side: `getWatchedByMap()` honors `watchStatusWatchedRule` ('any' default, 'primary' = owner plus configured user); `buildWatchedExistsSql()` is the same rule as a raw-SQL EXISTS fragment for videosModule's paginated listing; `getStatusesForVideo()` shapes the modal rows.
 - `buildWatchedEligibilitySql` feeds auto-removal's watched strategy; a qualifying played row with a NULL `last_watched_at` blocks days-since-watched removal. Listing filters (`watchedFilter` off/only/exclude; the playlist route's `watchedState`) always count unknown and never-synced videos as unwatched.
 - `watchStatusScheduler` is a config-driven cron (`watchStatusSyncEnabled`, `watchStatusSyncFrequency`, default every 4 hours) that reschedules on config change.
+
+## Library check
+
+- `listLibraries` and `sampleItemPaths` live in the shared Emby/Jellyfin class, with one hook (`_listVirtualFolders`) for the library listing endpoint.
+- `listLibraries` reports `inScanList`: null when the server's Video Library IDs setting is empty, else whether the library is listed. A TV library outside a set list waits for the server's own scan.
+- The library check never writes to a media server; its one config write is the add-only Plex mapping suggestion (`.claude/rules/library-folders.md`).

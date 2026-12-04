@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { ChevronRight, Download, Link as IntegrationsIcon, RefreshCw, Server, Settings as SettingsIcon } from '../../lib/icons';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
+import { LibraryAttentionBadge, useLibraryAttentionCount } from './LibraryAttentionBadge';
 
 export type SettingsGroupKey = 'downloads' | 'servers' | 'automation' | 'integrations' | 'system';
 
@@ -11,6 +12,8 @@ export interface SettingsPage {
   key: string;
   /** Index row title and page title */
   title: string;
+  /** Shorter name for the nav menus, when the title is long */
+  navLabel?: string;
   description: string;
   group: SettingsGroupKey;
 }
@@ -30,6 +33,7 @@ export const SETTINGS_GROUPS: Array<{ key: SettingsGroupKey; title: string; desc
  */
 export const SETTINGS_PAGES: SettingsPage[] = [
   { key: 'core', title: 'Core', group: 'downloads', description: 'Downloads folder, quality, defaults, and core behavior.' },
+  { key: 'library', title: 'Library folders', navLabel: 'Library', group: 'downloads', description: 'Your folders, their type (Videos or TV shows), and the media server library for each.' },
   { key: 'downloading', title: 'YT-DLP', group: 'downloads', description: 'yt-dlp backend settings for downloads and reliability.' },
   { key: 'cookies', title: 'Cookies', group: 'downloads', description: 'Cookie configuration and login helpers.' },
   { key: 'sponsorblock', title: 'SponsorBlock', group: 'downloads', description: 'Skip segments and SponsorBlock settings.' },
@@ -57,7 +61,7 @@ const LEFT: SettingsGroupKey[] = ['downloads', 'automation'];
 const RIGHT: SettingsGroupKey[] = ['servers', 'integrations', 'system'];
 const STACKED: SettingsGroupKey[] = ['downloads', 'servers', 'automation', 'integrations', 'system'];
 
-function Group({ groupKey }: { groupKey: SettingsGroupKey }) {
+function Group({ groupKey, libraryAttention }: { groupKey: SettingsGroupKey; libraryAttention: number | null }) {
   const group = SETTINGS_GROUPS.find((entry) => entry.key === groupKey)!;
   const titleId = `settings-group-${groupKey}`;
   return (
@@ -74,6 +78,7 @@ function Group({ groupKey }: { groupKey: SettingsGroupKey }) {
                 <span className="block text-sm font-semibold leading-5">{page.title}</span>
                 <span className="mt-0.5 block text-[13px] leading-[19.5px] text-muted-foreground">{page.description}</span>
               </span>
+              {page.key === 'library' && <LibraryAttentionBadge count={libraryAttention} />}
               <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted-foreground group-hover:text-foreground" />
             </RouterLink>
           </li>
@@ -84,19 +89,20 @@ function Group({ groupKey }: { groupKey: SettingsGroupKey }) {
 }
 
 /** /settings: pages grouped as list cards. */
-export function SettingsIndex() {
+export function SettingsIndex({ token, hasTvFolders }: { token: string | null; hasTvFolders: boolean }) {
+  const libraryAttention = useLibraryAttentionCount(token, hasTvFolders);
   const [measureRef, width] = useContainerWidth<HTMLDivElement>();
   const columns = width !== null && width >= TWO_COLUMN_MIN_WIDTH;
   return (
     <div ref={measureRef}>
       {columns ? (
         <div className="grid grid-cols-2 items-start gap-6">
-          <div className="flex flex-col gap-8">{LEFT.map((key) => <Group key={key} groupKey={key} />)}</div>
-          <div className="flex flex-col gap-8">{RIGHT.map((key) => <Group key={key} groupKey={key} />)}</div>
+          <div className="flex flex-col gap-8">{LEFT.map((key) => <Group key={key} groupKey={key} libraryAttention={libraryAttention} />)}</div>
+          <div className="flex flex-col gap-8">{RIGHT.map((key) => <Group key={key} groupKey={key} libraryAttention={libraryAttention} />)}</div>
         </div>
       ) : (
         <div className="flex flex-col gap-8">
-          {STACKED.map((key) => <Group key={key} groupKey={key} />)}
+          {STACKED.map((key) => <Group key={key} groupKey={key} libraryAttention={libraryAttention} />)}
         </div>
       )}
     </div>

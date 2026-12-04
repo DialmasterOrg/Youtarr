@@ -3,6 +3,11 @@ import { ConfigState, PlatformManagedState, DeploymentEnvironment, LoggingStatus
 import { DEFAULT_CONFIG } from '../config/configSchema';
 
 export const CONFIG_UPDATED_EVENT = 'config-updated';
+/**
+ * A field the server saved outside the Settings form (detail: the saved
+ * fields), taken into both the draft and the saved copy so a later Save keeps it.
+ */
+export const CONFIG_PATCHED_EVENT = 'config-patched';
 
 interface UseConfigResult {
   config: ConfigState;
@@ -10,6 +15,7 @@ interface UseConfigResult {
   isPlatformManaged: PlatformManagedState;
   deploymentEnvironment: DeploymentEnvironment;
   loggingStatus: LoggingStatus | null;
+  hasTvFolders: boolean;
   customArgsCheck: CustomArgsCheck | null;
   loading: boolean;
   error: Error | null;
@@ -34,6 +40,7 @@ export function useConfig(token: string | null): UseConfigResult {
     isWsl: false,
   });
   const [loggingStatus, setLoggingStatus] = useState<LoggingStatus | null>(null);
+  const [hasTvFolders, setHasTvFolders] = useState<boolean>(false);
   const [customArgsCheck, setCustomArgsCheck] = useState<CustomArgsCheck | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<Error | null>(null);
@@ -86,6 +93,9 @@ export function useConfig(token: string | null): UseConfigResult {
       setLoggingStatus(data.logging ?? null);
       delete data.logging;
 
+      setHasTvFolders(Boolean(data.libraryFolders?.hasTvFolders));
+      delete data.libraryFolders;
+
       setCustomArgsCheck(data.customArgsCheck ?? null);
       delete data.customArgsCheck;
 
@@ -133,10 +143,19 @@ export function useConfig(token: string | null): UseConfigResult {
       }
     };
 
+    const handleConfigPatched = (event: Event) => {
+      const patch = (event as CustomEvent<Partial<ConfigState> | undefined>).detail;
+      if (!patch) return;
+      setConfig((prev) => ({ ...prev, ...patch }));
+      setInitialConfig((prev) => (prev ? { ...prev, ...patch } : prev));
+    };
+
     window.addEventListener(CONFIG_UPDATED_EVENT, handleConfigUpdated);
+    window.addEventListener(CONFIG_PATCHED_EVENT, handleConfigPatched);
 
     return () => {
       window.removeEventListener(CONFIG_UPDATED_EVENT, handleConfigUpdated);
+      window.removeEventListener(CONFIG_PATCHED_EVENT, handleConfigPatched);
     };
   }, [fetchConfig]);
 
@@ -146,6 +165,7 @@ export function useConfig(token: string | null): UseConfigResult {
     isPlatformManaged,
     deploymentEnvironment,
     loggingStatus,
+    hasTvFolders,
     customArgsCheck,
     loading,
     error,

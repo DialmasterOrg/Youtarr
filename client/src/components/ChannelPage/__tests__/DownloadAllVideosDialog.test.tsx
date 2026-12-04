@@ -36,6 +36,7 @@ jest.mock('../../DownloadManager/ManualDownload/DownloadSettingsDialog', () => (
     videoCount?: number;
     hideRedownloadOption?: boolean;
     defaultProtect?: boolean;
+    tvShowName?: string | null;
     onConfirm: (settings: unknown) => void;
   }) {
     const ReactLib = require('react');
@@ -46,6 +47,7 @@ jest.mock('../../DownloadManager/ManualDownload/DownloadSettingsDialog', () => (
         'data-testid': 'download-settings-dialog',
         'data-hide-redownload': String(props.hideRedownloadOption),
         'data-default-protect': String(props.defaultProtect),
+        'data-tv-show-name': props.tvShowName ?? '',
       },
       ReactLib.createElement('span', null, `settings-count:${props.videoCount}`),
       ReactLib.createElement(
@@ -218,6 +220,26 @@ describe('DownloadAllVideosDialog', () => {
     await user.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(await screen.findByTestId('download-settings-dialog')).toHaveAttribute('data-default-protect', 'true');
+  });
+
+  test("passes a TV channel's show name to the settings step", async () => {
+    mockHookState.preview = PREVIEW;
+    const user = userEvent.setup();
+
+    render(
+      <DownloadAllVideosDialog
+        {...baseProps}
+        tvShowName="My Show"
+        runMetadataFetch={jest.fn().mockResolvedValue({})}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+
+    expect(await screen.findByTestId('download-settings-dialog')).toHaveAttribute('data-tv-show-name', 'My Show');
   });
 
   test('ignores repeat confirm clicks so only one download job is queued', async () => {

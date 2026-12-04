@@ -1,8 +1,14 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 // Mock axios (factory + require per project testing conventions)
+// The layouts request is routed to its own mock so the folder-list tests keep
+// counting and sequencing only the folder-list calls.
+const mockFolderGet = jest.fn();
+const mockLayoutsGet = jest.fn();
 jest.mock('axios', () => ({
-  get: jest.fn(),
+  // A plain function: the project's resetMocks would wipe a jest.fn implementation.
+  get: (url: string, config: unknown) =>
+    url === '/api/subfolders/layouts' ? mockLayoutsGet(url, config) : mockFolderGet(url, config),
   post: jest.fn(),
   delete: jest.fn(),
   isAxiosError: (e: unknown) => Boolean(e && (e as { isAxiosError?: boolean }).isAxiosError),
@@ -11,6 +17,7 @@ jest.mock('axios', () => ({
 const axios = require('axios');
 
 import { useSubfolders, SUBFOLDERS_UPDATED_EVENT } from '../useSubfolders';
+import { CONFIG_PATCHED_EVENT } from '../useConfig';
 
 describe('useSubfolders', () => {
   const mockToken = 'test-token-123';
@@ -18,6 +25,7 @@ describe('useSubfolders', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLayoutsGet.mockResolvedValue({ data: { tv: [] } });
     // Suppress console.error for expected errors
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -38,11 +46,11 @@ describe('useSubfolders', () => {
     test('does not fetch when token is null', () => {
       renderHook(() => useSubfolders(null));
 
-      expect(axios.get).not.toHaveBeenCalled();
+      expect(mockFolderGet).not.toHaveBeenCalled();
     });
 
     test('starts loading when token is provided', () => {
-      axios.get.mockImplementation(() => new Promise(() => {})); // Never resolves
+      mockFolderGet.mockImplementation(() => new Promise(() => {})); // Never resolves
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -52,7 +60,7 @@ describe('useSubfolders', () => {
 
   describe('Successful Data Fetching', () => {
     test('fetches and returns subfolders successfully', async () => {
-      axios.get.mockResolvedValueOnce({ data: mockSubfolders });
+      mockFolderGet.mockResolvedValueOnce({ data: mockSubfolders });
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -65,15 +73,15 @@ describe('useSubfolders', () => {
     });
 
     test('includes correct authentication header', async () => {
-      axios.get.mockResolvedValueOnce({ data: mockSubfolders });
+      mockFolderGet.mockResolvedValueOnce({ data: mockSubfolders });
 
       renderHook(() => useSubfolders(mockToken));
 
       await waitFor(() => {
-        expect(axios.get).toHaveBeenCalledTimes(1);
+        expect(mockFolderGet).toHaveBeenCalledTimes(1);
       });
 
-      expect(axios.get).toHaveBeenCalledWith('/api/channels/subfolders', {
+      expect(mockFolderGet).toHaveBeenCalledWith('/api/channels/subfolders', {
         headers: {
           'x-access-token': mockToken,
         },
@@ -81,7 +89,7 @@ describe('useSubfolders', () => {
     });
 
     test('handles empty subfolders array', async () => {
-      axios.get.mockResolvedValueOnce({ data: [] });
+      mockFolderGet.mockResolvedValueOnce({ data: [] });
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -96,7 +104,7 @@ describe('useSubfolders', () => {
 
   describe('Error Handling', () => {
     test('handles API error response', async () => {
-      axios.get.mockRejectedValueOnce(new Error('Request failed: Not Found'));
+      mockFolderGet.mockRejectedValueOnce(new Error('Request failed: Not Found'));
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -110,7 +118,7 @@ describe('useSubfolders', () => {
     });
 
     test('handles network error', async () => {
-      axios.get.mockRejectedValueOnce(new Error('Network error'));
+      mockFolderGet.mockRejectedValueOnce(new Error('Network error'));
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -124,7 +132,7 @@ describe('useSubfolders', () => {
     });
 
     test('handles non-Error throw', async () => {
-      axios.get.mockRejectedValueOnce('String error');
+      mockFolderGet.mockRejectedValueOnce('String error');
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -137,9 +145,57 @@ describe('useSubfolders', () => {
     });
   });
 
+  describe('TV folder layouts', () => {
+    test('resolves subfolders and tvSubfolders from the two endpoints', async () => {
+      mockFolderGet.mockResolvedValueOnce({ data: ['__Kids', '__TV Shows'] });
+      mockLayoutsGet.mockResolvedValueOnce({ data: { tv: ['__TV Shows'] } });
+
+      const { result } = renderHook(() => useSubfolders(mockToken));
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.subfolders).toEqual(['__Kids', '__TV Shows']);
+      expect(result.current.tvSubfolders).toEqual(['__TV Shows']);
+      expect(mockLayoutsGet).toHaveBeenCalledWith('/api/subfolders/layouts', {
+        headers: { 'x-access-token': mockToken },
+      });
+    });
+
+    test('keeps the folder list and leaves tvSubfolders empty when the layouts request fails', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockFolderGet.mockResolvedValueOnce({ data: mockSubfolders });
+      mockLayoutsGet.mockRejectedValueOnce(new Error('Layouts unavailable'));
+
+      const { result } = renderHook(() => useSubfolders(mockToken));
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.subfolders).toEqual(mockSubfolders);
+      expect(result.current.tvSubfolders).toEqual([]);
+      expect(result.current.error).toBeNull();
+    });
+
+    test('tvSubfolders is empty when the layouts answer has no tv list', async () => {
+      mockFolderGet.mockResolvedValueOnce({ data: mockSubfolders });
+      mockLayoutsGet.mockResolvedValueOnce({ data: {} });
+
+      const { result } = renderHook(() => useSubfolders(mockToken));
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.tvSubfolders).toEqual([]);
+    });
+  });
+
   describe('Token Changes', () => {
     test('re-fetches when token changes', async () => {
-      axios.get.mockResolvedValue({ data: mockSubfolders });
+      mockFolderGet.mockResolvedValue({ data: mockSubfolders });
 
       const { result, rerender } = renderHook(
         ({ token }: { token: string | null }) => useSubfolders(token),
@@ -150,16 +206,16 @@ describe('useSubfolders', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(mockFolderGet).toHaveBeenCalledTimes(1);
 
       // Change to a different token
       rerender({ token: 'new-token' });
 
       await waitFor(() => {
-        expect(axios.get).toHaveBeenCalledTimes(2);
+        expect(mockFolderGet).toHaveBeenCalledTimes(2);
       });
 
-      expect(axios.get).toHaveBeenLastCalledWith('/api/channels/subfolders', {
+      expect(mockFolderGet).toHaveBeenLastCalledWith('/api/channels/subfolders', {
         headers: {
           'x-access-token': 'new-token',
         },
@@ -167,7 +223,7 @@ describe('useSubfolders', () => {
     });
 
     test('does not fetch when token changes to null', async () => {
-      axios.get.mockResolvedValueOnce({ data: mockSubfolders });
+      mockFolderGet.mockResolvedValueOnce({ data: mockSubfolders });
 
       const { result, rerender } = renderHook(
         ({ token }: { token: string | null }) => useSubfolders(token),
@@ -178,13 +234,13 @@ describe('useSubfolders', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(mockFolderGet).toHaveBeenCalledTimes(1);
 
       // Change to null token
       rerender({ token: null });
 
       // Should not have made another fetch call
-      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(mockFolderGet).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -193,7 +249,7 @@ describe('useSubfolders', () => {
       const firstResponse = ['__Sports'];
       const secondResponse = ['__Sports', '__Music'];
 
-      axios.get
+      mockFolderGet
         .mockResolvedValueOnce({ data: firstResponse })
         .mockResolvedValueOnce({ data: secondResponse });
 
@@ -204,14 +260,14 @@ describe('useSubfolders', () => {
       });
 
       expect(result.current.subfolders).toEqual(firstResponse);
-      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(mockFolderGet).toHaveBeenCalledTimes(1);
 
       // Call refetch
       await act(async () => {
         await result.current.refetch();
       });
 
-      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(mockFolderGet).toHaveBeenCalledTimes(2);
       expect(result.current.subfolders).toEqual(secondResponse);
     });
 
@@ -221,7 +277,7 @@ describe('useSubfolders', () => {
         resolvePromise = resolve;
       });
 
-      axios.get
+      mockFolderGet
         .mockResolvedValueOnce({ data: mockSubfolders })
         .mockImplementationOnce(() => promise);
 
@@ -256,11 +312,11 @@ describe('useSubfolders', () => {
         await result.current.refetch();
       });
 
-      expect(axios.get).not.toHaveBeenCalled();
+      expect(mockFolderGet).not.toHaveBeenCalled();
     });
 
     test('refetch clears previous error', async () => {
-      axios.get
+      mockFolderGet
         .mockRejectedValueOnce(new Error('Error'))
         .mockResolvedValueOnce({ data: mockSubfolders });
 
@@ -287,7 +343,7 @@ describe('useSubfolders', () => {
         resolvePromise = resolve;
       });
 
-      axios.get.mockImplementationOnce(() => promise);
+      mockFolderGet.mockImplementationOnce(() => promise);
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -313,7 +369,7 @@ describe('useSubfolders', () => {
         rejectPromise = reject;
       });
 
-      axios.get.mockImplementationOnce(() => promise);
+      mockFolderGet.mockImplementationOnce(() => promise);
 
       const { result } = renderHook(() => useSubfolders(mockToken));
 
@@ -335,7 +391,7 @@ describe('useSubfolders', () => {
 
   describe('mutations', () => {
     test('createSubfolder POSTs and dispatches the update event', async () => {
-      axios.get.mockResolvedValue({ data: ['__A', '__B'] });
+      mockFolderGet.mockResolvedValue({ data: ['__A', '__B'] });
       axios.post.mockResolvedValueOnce({ data: { name: 'B' } });
 
       const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
@@ -352,8 +408,46 @@ describe('useSubfolders', () => {
       expect(dispatchSpy.mock.calls.some(([e]) => (e as Event).type === SUBFOLDERS_UPDATED_EVENT)).toBe(true);
     });
 
+    test('createSubfolder posts the layout when one is given', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockResolvedValueOnce({ data: { name: 'TV Shows', layout: 'tv', created: true } });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.createSubfolder('TV Shows', 'tv'); });
+
+      expect(axios.post).toHaveBeenCalledWith(
+        '/api/subfolders',
+        { name: 'TV Shows', layout: 'tv' },
+        { headers: { 'x-access-token': 't' } }
+      );
+    });
+
+    test('createSubfolder posts only the name when no layout is given', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockResolvedValueOnce({ data: { name: 'Kids' } });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.createSubfolder('Kids'); });
+
+      expect(axios.post.mock.calls[0][1]).toEqual({ name: 'Kids' });
+    });
+
+    test('createSubfolder rejects with the server message on 409', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Folder is already a Videos folder' } },
+      });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await expect(result.current.createSubfolder('TV Shows', 'tv')).rejects.toThrow('Folder is already a Videos folder');
+    });
+
     test('deleteSubfolder throws the server error message on 409', async () => {
-      axios.get.mockResolvedValueOnce({ data: [] });
+      mockFolderGet.mockResolvedValueOnce({ data: [] });
       axios.delete.mockRejectedValueOnce({
         isAxiosError: true,
         response: { status: 409, data: { error: 'Subfolder is in use by 1 channel(s)' } },
@@ -363,6 +457,75 @@ describe('useSubfolders', () => {
       await waitFor(() => expect(result.current.loading).toBe(false));
 
       await expect(result.current.deleteSubfolder('Used')).rejects.toThrow('Subfolder is in use by 1 channel(s)');
+    });
+
+    test('deleteSubfolder rejects with the blockers the server named', async () => {
+      mockFolderGet.mockResolvedValueOnce({ data: [] });
+      const blockers = [{ code: 'channels', count: 1, items: [{ channelId: 'UC1', name: 'One' }], more: 0 }];
+      axios.delete.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Subfolder is in use by 1 channel(s)', blockers } },
+      });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await expect(result.current.deleteSubfolder('Used')).rejects.toMatchObject({
+        message: 'Subfolder is in use by 1 channel(s)',
+        blockers,
+      });
+    });
+
+    test('deleteSubfolder resolves the response body and announces the change', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      const body = { deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false };
+      axios.delete.mockResolvedValueOnce({ data: body });
+      const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let resolved;
+      await act(async () => { resolved = await result.current.deleteSubfolder('Old'); });
+
+      expect(resolved).toEqual(body);
+      expect(axios.delete).toHaveBeenCalledWith('/api/subfolders/Old', { headers: { 'x-access-token': 't' } });
+      expect(dispatchSpy.mock.calls.some(([e]) => (e as Event).type === SUBFOLDERS_UPDATED_EVENT)).toBe(true);
+    });
+
+    test('deleteSubfolder hands a removed Plex mapping list to the config before it resolves', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      const mappings = [{ subfolder: 'Kids', libraryId: '12' }];
+      axios.delete.mockResolvedValueOnce({
+        data: {
+          deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: true,
+          plexSubfolderLibraryMappings: mappings,
+        },
+      });
+      const patches: unknown[] = [];
+      const listener = (event: Event) => { patches.push((event as CustomEvent).detail); };
+      window.addEventListener(CONFIG_PATCHED_EVENT, listener);
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.deleteSubfolder('TV'); });
+
+      expect(patches).toEqual([{ plexSubfolderLibraryMappings: mappings }]);
+      window.removeEventListener(CONFIG_PATCHED_EVENT, listener);
+    });
+
+    test('deleteSubfolder sends no config patch when no mapping was removed', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.delete.mockResolvedValueOnce({
+        data: { deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false },
+      });
+      const listener = jest.fn();
+      window.addEventListener(CONFIG_PATCHED_EVENT, listener);
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.deleteSubfolder('Old'); });
+
+      expect(listener).not.toHaveBeenCalled();
+      window.removeEventListener(CONFIG_PATCHED_EVENT, listener);
     });
   });
 });

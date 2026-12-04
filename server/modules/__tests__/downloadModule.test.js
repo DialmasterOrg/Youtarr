@@ -50,6 +50,9 @@ jest.mock('../videoValidationModule', () => ({ getCachedChannelId: jest.fn(() =>
 jest.mock('../channelDownloadGrouper', () => ({
   generateDownloadGroups: jest.fn()
 }));
+jest.mock('../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn(() => null)
+}));
 jest.mock('../../logger', () => ({
   info: jest.fn(),
   error: jest.fn(),
@@ -2160,7 +2163,7 @@ describe('DownloadModule', () => {
 
       expect(ChannelModelMock.findOne).toHaveBeenCalledWith({
         where: { channel_id: 'UC123456' },
-        attributes: ['video_quality', 'audio_format', 'skip_video_folder']
+        attributes: ['video_quality', 'audio_format', 'skip_video_folder', 'sub_folder']
       });
       expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('720', false, null, false, { cookiesEnabled: true, membersFilter: null });
     });
@@ -2217,6 +2220,65 @@ describe('DownloadModule', () => {
       await downloadModule.doSpecificDownloads(request);
 
       expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('720', false, null, false, { cookiesEnabled: true, membersFilter: null });
+    });
+
+    describe('for a channel saved as a TV show', () => {
+      const tvChannelRecord = { video_quality: '720', audio_format: null, sub_folder: 'TV Shows' };
+      let channelFolders;
+
+      beforeEach(() => {
+        jobModuleMock.getJob.mockReturnValue({ status: 'In Progress' });
+        ChannelModelMock.findOne.mockResolvedValue(tvChannelRecord);
+        channelFolders = require('../tvShows/channelFolders');
+        channelFolders.channelTvFolder.mockImplementation((channel) =>
+          (channel && channel.sub_folder === 'TV Shows' ? 'TV Shows' : null));
+      });
+
+      it('asks about the TV folder of the channel row it loaded', async () => {
+        await downloadModule.doSpecificDownloads({
+          body: { urls: ['https://youtube.com/watch?v=test'], channelId: 'UCtv', overrideSettings: { audioFormat: 'mp3_only' } },
+        });
+
+        expect(channelFolders.channelTvFolder).toHaveBeenCalledWith(tvChannelRecord);
+      });
+
+      it('downloads video when the download type is MP3', async () => {
+        await downloadModule.doSpecificDownloads({
+          body: { urls: ['https://youtube.com/watch?v=test'], channelId: 'UCtv', overrideSettings: { audioFormat: 'mp3_only' } },
+        });
+
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('720', false, null, false, { cookiesEnabled: true, membersFilter: null });
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ channelId: 'UCtv', jobId: mockJobId }),
+          expect.any(String)
+        );
+      });
+
+      it('keeps the MP3 download type when the download names a folder', async () => {
+        await downloadModule.doSpecificDownloads({
+          body: {
+            urls: ['https://youtube.com/watch?v=test'],
+            channelId: 'UCtv',
+            overrideSettings: { audioFormat: 'mp3_only', subfolder: 'Kids' },
+          },
+        });
+
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('720', false, 'mp3_only', false, { cookiesEnabled: true, membersFilter: null });
+      });
+
+      it('keeps the MP3 download type for a channel that is not a TV channel', async () => {
+        ChannelModelMock.findOne.mockResolvedValue({ ...tvChannelRecord, sub_folder: 'Kids' });
+
+        await downloadModule.doSpecificDownloads({
+          body: { urls: ['https://youtube.com/watch?v=test'], channelId: 'UCkids', overrideSettings: { audioFormat: 'mp3_only' } },
+        });
+
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('720', false, 'mp3_only', false, { cookiesEnabled: true, membersFilter: null });
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.objectContaining({ channelId: 'UCkids' }),
+          expect.any(String)
+        );
+      });
     });
 
     it('should handle allowRedownload override setting', async () => {

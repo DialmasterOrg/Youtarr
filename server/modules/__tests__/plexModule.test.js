@@ -399,6 +399,7 @@ describe('plexModule', () => {
               {
                 key: '1',
                 title: 'YouTube',
+                type: 'movie',
                 Location: [{ id: 1, path: '/data/youtube' }]
               }
             ]
@@ -416,6 +417,7 @@ describe('plexModule', () => {
         {
           id: '1',
           title: 'YouTube',
+          type: 'movie',
           locations: [{ id: 1, path: '/data/youtube' }]
         }
       ]);
@@ -480,6 +482,7 @@ describe('plexModule', () => {
               {
                 key: '1',
                 title: 'Movies',
+                type: 'movie',
                 Location: [
                   { id: 1, path: '/movies' },
                   { id: 2, path: '/more-movies' }
@@ -488,6 +491,7 @@ describe('plexModule', () => {
               {
                 key: '2',
                 title: 'TV Shows',
+                type: 'show',
                 Location: [{ id: 3, path: '/tv' }]
               }
             ]
@@ -508,6 +512,7 @@ describe('plexModule', () => {
         {
           id: '1',
           title: 'Movies',
+          type: 'movie',
           locations: [
             { id: 1, path: '/movies' },
             { id: 2, path: '/more-movies' }
@@ -516,6 +521,7 @@ describe('plexModule', () => {
         {
           id: '2',
           title: 'TV Shows',
+          type: 'show',
           locations: [{ id: 3, path: '/tv' }]
         }
       ]);

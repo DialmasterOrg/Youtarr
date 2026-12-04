@@ -9,6 +9,7 @@ const { isValidLevelSetting } = require('../logging/logLevel');
 const { getLinkTemplateError } = require('../modules/notifications/utils');
 const { getItemLimitError, getMediaTypesError } = require('../modules/feeds/feedSettings');
 const arrBridgeConfig = require('../modules/arrBridge/arrBridgeConfig');
+const libraryLayouts = require('../modules/tvShows/libraryLayouts');
 
 // Summarize the allowlist check of a saved custom-args string for the client,
 // without the resolved args (which may carry secret values). Returns null when
@@ -104,7 +105,7 @@ const cookieUpload = multer({
  */
 module.exports = function createConfigRoutes({
   verifyToken, configModule, validateEnvAuthCredentials, isWslEnvironment, filenamePreviewRateLimiter,
-  cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus,
+  cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus, folderChoice,
 }) {
   const router = express.Router();
 
@@ -170,6 +171,13 @@ module.exports = function createConfigRoutes({
    *                   type: object
    *                   nullable: true
    *                   description: Allowlist check of the saved ytdlpCustomArgs (blocked, warnings, errors; option names only, never values). Null when no custom args are saved. Read-only.
+   *                 libraryFolders:
+   *                   type: object
+   *                   description: Library folder facts, read from memory without a database query. Read-only.
+   *                   properties:
+   *                     hasTvFolders:
+   *                       type: boolean
+   *                       description: True while a TV shows folder exists
    */
   router.get('/getconfig', verifyToken, (req, res) => {
     const config = configModule.getConfig();
@@ -205,6 +213,7 @@ module.exports = function createConfigRoutes({
     safeConfig.youtubeOutputDirectory = process.env.YOUTUBE_OUTPUT_DIR || process.env.DATA_PATH || null;
     safeConfig.logging = getLoggingStatus();
     safeConfig.customArgsCheck = summarizeCustomArgs(config.ytdlpCustomArgs);
+    safeConfig.libraryFolders = { hasTvFolders: libraryLayouts.hasTvFolders() };
 
     res.json(safeConfig);
   });
@@ -214,7 +223,7 @@ module.exports = function createConfigRoutes({
    * /updateconfig:
    *   post:
    *     summary: Update application configuration
-   *     description: Update the application configuration. Sensitive fields (passwordHash, username) are protected.
+   *     description: Update the application configuration. Sensitive fields (passwordHash, username) are protected. The read-only libraryFolders block that /getconfig adds is ignored, never saved.
    *     tags: [Configuration]
    *     requestBody:
    *       required: true
@@ -260,7 +269,7 @@ module.exports = function createConfigRoutes({
    *                 enum: ['', warn, info, debug]
    *     responses:
    *       400:
-   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message
+   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV shows folder, or the main folder while TV shows folders exist, is refused with its reason.
    *       200:
    *         description: Configuration updated successfully
    *         content:
@@ -282,6 +291,7 @@ module.exports = function createConfigRoutes({
     const updateData = { ...req.body };
     delete updateData.deploymentEnvironment;
     delete updateData.logging;
+    delete updateData.libraryFolders;
 
     // The snackbar needs the label to say which schedule failed; the field
     // error renders under a card that already carries it, so it stands alone.
@@ -402,6 +412,18 @@ module.exports = function createConfigRoutes({
       }
     }
 
+    // Folder rules judge only a changed value: the client saves the whole
+    // config, so an unchanged stored folder must not block every save.
+    if (
+      Object.prototype.hasOwnProperty.call(updateData, 'defaultSubfolder') &&
+      updateData.defaultSubfolder !== currentConfig.defaultSubfolder
+    ) {
+      const folderProblem = folderChoice.videosFolderProblem(updateData.defaultSubfolder, { emptyMeans: 'main' });
+      if (folderProblem) {
+        return res.status(400).json({ error: folderProblem });
+      }
+    }
+
     // Sonarr/Radarr bridge settings. A tab loaded before they existed posts a
     // config without them, and a save replaces the whole config, so a setting
     // the client did not send keeps its stored value instead of being dropped.
@@ -410,6 +432,22 @@ module.exports = function createConfigRoutes({
       return res.status(400).json({ error: arrBridgeError });
     }
     Object.assign(updateData, arrBridgeConfig.cleanSettings(updateData));
+    // Judged in the saved form, where a blank subfolder is already null. A
+    // category's name is its identity (names differ ignoring case), and one
+    // whose subfolder is unchanged is not judged; a new category always is.
+    const storedCategorySubfolders = new Map(
+      (Array.isArray(currentConfig.arrBridgeCategories) ? currentConfig.arrBridgeCategories : [])
+        .filter((category) => category && typeof category.name === 'string')
+        .map((category) => [category.name.toLowerCase(), category.subfolder])
+    );
+    for (const category of updateData.arrBridgeCategories || []) {
+      if (category.subfolder === null) continue;
+      if (storedCategorySubfolders.get(category.name.toLowerCase()) === category.subfolder) continue;
+      const folderProblem = folderChoice.videosFolderProblem(category.subfolder, { emptyMeans: 'none' });
+      if (folderProblem) {
+        return res.status(400).json({ error: `Sonarr/Radarr categories: ${folderProblem}` });
+      }
+    }
     const keptArrBridgeSettings = {};
     for (const key of arrBridgeConfig.SETTING_KEYS) {
       if (updateData[key] === undefined && currentConfig[key] !== undefined) {

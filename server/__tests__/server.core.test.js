@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandlers } = require('./testUtils');
+const { findRouteHandlers, mockTvShowsModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   method: 'GET',
@@ -251,6 +251,7 @@ const createServerModule = ({
           updateChannelSettings: jest.fn(),
           getAllSubFolders: jest.fn()
         }));
+        mockTvShowsModules();
         jest.doMock('../modules/subfolderModule', () => ({
           getAll: jest.fn().mockResolvedValue([]),
           register: jest.fn().mockResolvedValue(undefined),
@@ -283,6 +284,7 @@ const createServerModule = ({
         }));
         jest.doMock('../modules/cronJobs', () => cronJobsMock);
         jest.doMock('../modules/mediaServers/watchStatusScheduler', () => watchStatusSchedulerMock);
+        jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
         jest.doMock('../modules/scheduledTaskRuns', () => scheduledTaskRunsMock);
         jest.doMock('../modules/scheduledTaskManager', () => scheduledTaskManagerMock);
         jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
@@ -682,8 +684,29 @@ describe('server initialization', () => {
       sortBy: 'name',
       sortOrder: 'desc',
       subFolder: undefined,
+      layout: undefined,
     });
     expect(res.statusCode).toBe(200);
+  });
+
+  test('passes the layout filter to /getchannels handler', async () => {
+    const { app, channelModuleMock } = await createServerModule();
+
+    const handlers = findRouteHandlers(app, 'get', '/getchannels');
+    const getChannelsHandler = handlers[1];
+
+    const req = createMockRequest({
+      path: '/getchannels',
+      headers: { 'x-access-token': 'valid-token' },
+      query: { layout: 'tv' }
+    });
+    const res = createMockResponse();
+
+    await getChannelsHandler(req, res);
+
+    expect(channelModuleMock.getChannelsPaginated).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: 'tv' })
+    );
   });
 
   test('handles /getVideos endpoint with default parameters', async () => {

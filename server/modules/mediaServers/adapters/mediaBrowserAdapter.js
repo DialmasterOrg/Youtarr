@@ -9,7 +9,9 @@ const {
   isServerUnavailableError,
   describeHttpError,
   MediaServerUnavailableError,
+  UnexpectedLibraryListError,
 } = require('./baseAdapter');
+const { libraryTypeOf, nfoSaverOf, onlineFetchersOf, needsServerDefaults } = require('./libraryOptions');
 const logger = require('../../../logger');
 
 // Jellyfin/Emby report playback position in ticks (100ns units).
@@ -17,6 +19,12 @@ const TICKS_PER_MS = 10000;
 
 const WATCH_STATE_FILTERS = [{ isPlayed: true }, { filters: 'IsResumable' }];
 const WATCH_STATE_PAGE_SIZE = 1000;
+
+// Video Library IDs are typed by hand: an id pasted in upper case or with
+// dashes is the same library.
+function libraryIdKey(id) {
+  return String(id).replace(/-/g, '').toLowerCase();
+}
 
 /**
  * Shared adapter for Jellyfin and Emby, which both descend from MediaBrowser
@@ -242,6 +250,63 @@ class MediaBrowserAdapter extends BaseAdapter {
       percentWatched,
       lastWatchedAt: ud.LastPlayedDate ? new Date(ud.LastPlayedDate) : null,
     };
+  }
+
+  // The raw library list. Emby overrides this: its current API lists libraries
+  // at /Library/VirtualFolders/Query, in an `Items` wrapper.
+  async _listVirtualFolders() {
+    const res = await axios.get(`${this.url}/Library/VirtualFolders`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+    if (!Array.isArray(res.data)) throw new UnexpectedLibraryListError(this.serverType);
+    return res.data;
+  }
+
+  async listLibraries() {
+    const folders = await this._listVirtualFolders();
+    let serverMetadataOptions = null;
+    if (needsServerDefaults(folders)) {
+      try {
+        const config = await axios.get(`${this.url}/System/Configuration`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+        serverMetadataOptions = config.data?.MetadataOptions || null;
+      } catch (err) {
+        logger.debug({ serverType: this.serverType, ...describeHttpError(err) }, 'Could not read the media server metadata defaults');
+      }
+    }
+    const scanListKeys = new Set(this.videoLibraryIds.map(libraryIdKey));
+    return folders.map((folder) => {
+      const id = String(folder.ItemId);
+      const type = libraryTypeOf(folder.CollectionType);
+      return {
+        id,
+        name: folder.Name || id,
+        type,
+        locations: (folder.Locations || []).filter(Boolean),
+        nfoSaver: nfoSaverOf(folder.LibraryOptions, type, serverMetadataOptions),
+        onlineFetchers: onlineFetchersOf(folder.LibraryOptions, type),
+        inScanList: scanListKeys.size === 0 ? null : scanListKeys.has(libraryIdKey(id)),
+      };
+    });
+  }
+
+  async sampleItemPaths(library, limit) {
+    try {
+      const res = await axios.get(`${this.url}/Items`, {
+        headers: this._headers(),
+        params: {
+          userId: this.userId,
+          parentId: library.id,
+          includeItemTypes: 'Video,Movie,Episode,Audio',
+          ...this._itemListParams(),
+          recursive: true,
+          fields: 'Path',
+          limit,
+        },
+        timeout: REQUEST_TIMEOUT_MS,
+      });
+      return (res.data?.Items || []).map((item) => item.Path).filter(Boolean).slice(0, limit);
+    } catch (err) {
+      logger.debug({ serverType: this.serverType, ...describeHttpError(err), libraryId: library.id }, 'Could not sample a media server library');
+      return [];
+    }
   }
 
   async replacePlaylistItems(playlistId, itemIds, opts = {}) {

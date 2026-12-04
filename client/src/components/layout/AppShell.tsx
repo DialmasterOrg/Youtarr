@@ -116,7 +116,7 @@ export function AppShell({
     () =>
       SETTINGS_PAGES.map((page) => ({
         key: page.key,
-        label: page.title,
+        label: page.navLabel ?? page.title,
         to: `/settings/${page.key}`,
         matchPrefix: true,
         group: SETTINGS_GROUPS.find((group) => group.key === page.group)?.title,

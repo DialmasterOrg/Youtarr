@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { LIBRARY_FOLDERS_PATH } from '../../../../utils/libraryLayouts';
 import { Button, TextField } from '../../../ui';
 import { Plus as AddIcon, Settings as SettingsIcon } from '../../../../lib/icons';
 import { cn } from '../../../../lib/cn';
@@ -39,7 +41,7 @@ export interface CoreFoldersSectionProps {
 /** Settings > Core: the downloads folder and the default subfolder. */
 export function CoreFoldersSection({ config, deploymentEnvironment, onConfigChange, token }: CoreFoldersSectionProps) {
   const phone = useMediaQuery(PHONE_QUERY);
-  const { subfolders, loading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading, createSubfolder } = useSubfolders(token);
   const [addOpen, setAddOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [pendingDefault, setPendingDefault] = useState<PendingDefault | null>(null);
@@ -69,9 +71,13 @@ export function CoreFoldersSection({ config, deploymentEnvironment, onConfigChan
         <div className={cn(phone ? 'px-4 py-3.5' : 'px-5 py-4')}>
           <div className="md:max-w-md">
             <SubfolderAutocomplete mode="global" value={config.defaultSubfolder || null} onChange={requestDefault}
-              subfolders={subfolders} loading={loading} label="Default Subfolder" showAddAction={false}
+              subfolders={subfolders} tvSubfolders={tvSubfolders} loading={loading} label="Default Subfolder" showAddAction={false}
               helperText="Where untracked channels and channels set to 'Default Subfolder' download. No subfolder: the root of the downloads folder." />
           </div>
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            Folder types and media server libraries are on the{' '}
+            <RouterLink to={LIBRARY_FOLDERS_PATH} className="underline">Library folders</RouterLink> page.
+          </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <Button variant="text" size="sm" startIcon={<AddIcon size={14} />} onClick={() => setAddOpen(true)}>Add Subfolder</Button>
             <Button variant="text" size="sm" startIcon={<SettingsIcon size={14} />} onClick={() => setManageOpen(true)}>Manage Subfolders</Button>

@@ -44,6 +44,8 @@ export interface ChannelVideosDialogsProps {
   defaultAudioFormat?: string | null;
   defaultAudioFormatSource?: 'channel' | 'global';
   defaultProtect?: boolean;
+  // Set for a channel saved as a TV show.
+  tvShowName?: string | null;
   selectedTab: string;
   tabLabel: string;
   // Channel page stats for the selected tab; without a YouTube total the
@@ -78,6 +80,7 @@ function ChannelVideosDialogs({
   defaultAudioFormat,
   defaultAudioFormatSource,
   defaultProtect,
+  tvShowName = null,
   selectedTab,
   tabLabel,
   tabStats,
@@ -106,6 +109,7 @@ function ChannelVideosDialogs({
         defaultAudioFormat={defaultAudioFormat}
         defaultAudioFormatSource={defaultAudioFormatSource}
         defaultProtect={defaultProtect}
+        tvShowName={tvShowName}
         mode="manual"
         token={token}
       />

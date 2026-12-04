@@ -28,10 +28,15 @@ import {
   Tabs,
   Chip,
 } from '../ui';
-import { CheckCircle as CheckCircleIcon, XCircle as CancelIcon, Info as InfoIcon, Copy as ContentCopyIcon, Settings as SettingsIcon, Download as DownloadIcon, Filter as FilterAltIcon, Shield as RatingIcon, Tag as TagIcon, ShieldCheck as AutoRemovalIcon } from '../../lib/icons';
+import { CheckCircle as CheckCircleIcon, XCircle as CancelIcon, Info as InfoIcon, Copy as ContentCopyIcon, Settings as SettingsIcon, Download as DownloadIcon, Filter as FilterAltIcon, Shield as RatingIcon, Tag as TagIcon, ShieldCheck as AutoRemovalIcon, Tv as TvIcon } from '../../lib/icons';
 import useMediaQuery from '../../hooks/useMediaQuery';
 import { useConfig } from '../../hooks/useConfig';
 import { useSubfolders } from '../../hooks/useSubfolders';
+import { ChannelLayoutSwitchResult, useChannelTv } from './hooks/useChannelTv';
+import ChannelTvSection from './components/ChannelTvSection';
+import { LibraryLayout } from '../../types/tvShows';
+import { isTvSubfolder } from '../../utils/tvFolders';
+import { stripSubfolderPrefix } from '../../utils/subfolderDisplay';
 import { SubfolderAutocomplete } from '../shared/SubfolderAutocomplete';
 import { ResolutionSelect } from '../shared/ResolutionSelect';
 import { AudioFormatSelect } from '../shared/AudioFormatSelect';
@@ -108,7 +113,8 @@ interface ChannelSettingsDialogProps {
   channelId: string;
   channelName: string;
   token: string | null;
-  onSettingsSaved?: (settings: ChannelSettings & ChannelTabsState) => void;
+  /** layout is the saved folder's, so the page follows a change without a reload */
+  onSettingsSaved?: (settings: ChannelSettings & ChannelTabsState & { layout: LibraryLayout }) => void;
 }
 
 const regexExamples = [
@@ -133,6 +139,7 @@ function ChannelSettingsDialog({
   open,
   onClose,
   channelId,
+  channelName,
   token,
   onSettingsSaved
 }: ChannelSettingsDialogProps) {
@@ -151,7 +158,14 @@ function ChannelSettingsDialog({
   const { config, refetch: refetchConfig } = useConfig(token);
   const globalQuality = config.preferredResolution || '1080';
 
-  const { subfolders, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, createSubfolder } = useSubfolders(token);
+  // Loaded only while the TV Show section shows: installs without TV folders send no extra request.
+  const { tv, loading: tvLoading, error: tvError, refetch: refetchTv, switchLayout } =
+    useChannelTv(channelId, token, open && activeSection === 'tv');
+  const isTvFolderChosen = isTvSubfolder(settings.sub_folder, tvSubfolders);
+  const videosFolders = subfolders
+    .filter((folder) => !tvSubfolders.includes(folder))
+    .map(stripSubfolderPrefix);
 
   // Duration input state (in minutes for UI convenience)
   const [minDurationMinutes, setMinDurationMinutes] = useState<string>('');
@@ -175,7 +189,8 @@ function ChannelSettingsDialog({
     { id: 'filters', label: 'Filters', icon: <FilterAltIcon size={18} /> },
     { id: 'ratings', label: 'Ratings', icon: <RatingIcon size={18} /> },
     { id: 'tags', label: 'Tags', icon: <TagIcon size={18} /> },
-    { id: 'autoremoval', label: 'Auto-Removal', icon: <AutoRemovalIcon size={18} /> }
+    { id: 'autoremoval', label: 'Auto-Removal', icon: <AutoRemovalIcon size={18} /> },
+    { id: 'tv', label: 'TV Show', icon: <TvIcon size={18} /> }
   ];
 
   useEffect(() => {
@@ -300,7 +315,14 @@ function ChannelSettingsDialog({
 
       if (!response.ok) {
         if (response.status === 409) {
-          throw new Error('Cannot change subfolder while downloads are in progress for this channel. Please wait for downloads to complete.');
+          let conflictMessage = 'Cannot change subfolder while downloads are in progress for this channel. Please wait for downloads to complete.';
+          try {
+            const data = await response.json();
+            conflictMessage = data.error || conflictMessage;
+          } catch (parseError) {
+            // No JSON body: keep the generic conflict message
+          }
+          throw new Error(conflictMessage);
         }
 
         let errorMessage = 'Failed to update settings';
@@ -360,6 +382,7 @@ function ChannelSettingsDialog({
           ...updatedSettings,
           detectedTabs: resultDetectedTabs,
           availableTabs: resultAvailableTabs,
+          layout: isTvSubfolder(updatedSettings.sub_folder, tvSubfolders) ? 'tv' : 'videos',
         });
       }
 
@@ -426,6 +449,37 @@ function ChannelSettingsDialog({
       hidden_tabs: result.hiddenTabs,
       auto_download_enabled_tabs: result.autoDownloadEnabledTabs ?? prev.auto_download_enabled_tabs,
     }));
+  };
+
+  // A layout switch saves the folder at once: it moves the saved baseline too,
+  // and leaves the user's other unsaved edits in place.
+  const handleLayoutSwitch = async (layout: LibraryLayout, folder?: string) => {
+    let result: ChannelLayoutSwitchResult;
+    try {
+      result = await switchLayout(layout, folder);
+    } catch (err: unknown) {
+      // The switch drops any refetch already in flight (a TV folder the setup
+      // just created), so reload the state before reporting the refusal.
+      try {
+        await refetchTv();
+      } catch {
+        // The refusal is what the user needs to see; a failed reload shows its own error.
+      }
+      throw err;
+    }
+    const savedSubFolder = result.settings.sub_folder || null;
+    setSettings((prev) => ({ ...prev, sub_folder: savedSubFolder }));
+    setOriginalSettings((prev) => ({ ...prev, sub_folder: savedSubFolder }));
+    if (onSettingsSaved) {
+      onSettingsSaved({
+        ...originalSettings,
+        sub_folder: savedSubFolder,
+        detectedTabs,
+        availableTabs: detectedTabs.filter((tab) => !originalSettings.hidden_tabs.includes(tab)),
+        // The server's answer: a TV folder the setup form just created is not in tvSubfolders yet.
+        layout: result.tv.layout,
+      });
+    }
   };
 
   const handlePreviewFilter = async () => {
@@ -614,6 +668,7 @@ function ChannelSettingsDialog({
                 audio_format: value
               })}
               helperText={settings.audio_format ? 'MP3 files are saved at 192kbps in the same folder as videos.' : undefined}
+              videoOnly={isTvFolderChosen}
             />
 
             <div className="mt-2">
@@ -704,6 +759,8 @@ function ChannelSettingsDialog({
                   });
                 }}
                 subfolders={subfolders}
+                tvSubfolders={tvSubfolders}
+                tvFoldersSelectable
                 defaultSubfolderDisplay={config.defaultSubfolder || null}
                 label="Subfolder"
                 helperText="Choose where this channel's videos are saved"
@@ -997,6 +1054,20 @@ function ChannelSettingsDialog({
                 : "Auto-removal always keeps this many of the channel's most recently downloaded videos. Leave empty for no per-channel limit."}
             />
           </div>
+        );
+      case 'tv':
+        return (
+          <ChannelTvSection
+            channelName={channelName}
+            tv={tv}
+            loading={tvLoading}
+            error={tvError}
+            videosFolders={videosFolders}
+            onSwitch={handleLayoutSwitch}
+            createSubfolder={createSubfolder}
+            token={token}
+            disabled={saving}
+          />
         );
       default:
         return null;
