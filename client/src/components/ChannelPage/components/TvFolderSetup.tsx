@@ -4,7 +4,7 @@ import { LibraryLayout } from '../../../types/tvShows';
 
 export const DEFAULT_TV_FOLDER_NAME = 'TV Shows';
 export const EMPTY_FOLDER_NAME_MESSAGE = 'Enter a folder name.';
-const SETUP_FAILED_MESSAGE = "Couldn't set up the TV folder.";
+const SETUP_FAILED_MESSAGE = "Couldn't set up the TV shows folder.";
 
 export interface TvFolderSetupProps {
   /** Creates the TV folder; rejects with the server's message */
@@ -47,10 +47,10 @@ function TvFolderSetup({ createSubfolder, onSwitch, disabled = false }: TvFolder
     >
       <Box className="flex flex-col gap-1">
         <Typography variant="body2" className="font-semibold">
-          Set up a TV folder
+          Set up a TV shows folder
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          TV shows are saved in a library folder of their own. Create one to switch this channel to it.
+          TV shows are saved in a folder of their own. Create one to switch this channel to it.
         </Typography>
       </Box>
       <TextField
@@ -70,7 +70,7 @@ function TvFolderSetup({ createSubfolder, onSwitch, disabled = false }: TvFolder
       )}
       <Box>
         <Button type="submit" variant="contained" size="small" loading={busy} disabled={disabled}>
-          Create TV folder
+          Create TV shows folder
         </Button>
       </Box>
     </Box>

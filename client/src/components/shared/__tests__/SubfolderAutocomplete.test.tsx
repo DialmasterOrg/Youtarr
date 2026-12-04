@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { SubfolderAutocomplete } from '../SubfolderAutocomplete';
@@ -390,6 +390,137 @@ describe('SubfolderAutocomplete', () => {
       await waitFor(() => expect(createSubfolder).toHaveBeenCalledWith('Sports'));
       expect(onChange).toHaveBeenCalledWith('Sports', { isNewlyCreated: true });
     });
+
+    describe('when persisting the new subfolder fails', () => {
+      const refusal = 'Videos are still saved directly in the downloads folder.';
+      let consoleError: jest.SpyInstance;
+
+      beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        consoleError.mockRestore();
+      });
+
+      interface FormState { sub_folder: string | null; other: string }
+
+      // Models Channel Settings: onChange writes the whole form state it closed over.
+      function ParentForm({ initial, createSubfolder }: {
+        initial: string | null;
+        createSubfolder: (name: string) => Promise<void>;
+      }) {
+        const [state, setState] = React.useState<FormState>({ sub_folder: initial, other: 'original' });
+        return (
+          <div>
+            <SubfolderAutocomplete
+              mode="channel"
+              value={state.sub_folder}
+              onChange={(next) => setState({ ...state, sub_folder: next })}
+              subfolders={['__Library1', '__Library2']}
+              createSubfolder={createSubfolder}
+            />
+            <button type="button" onClick={() => setState((prev) => ({ ...prev, other: 'edited' }))}>Edit other</button>
+            <output aria-label="form state">{`sub_folder=${String(state.sub_folder)} other=${state.other}`}</output>
+          </div>
+        );
+      }
+
+      const pendingCreate = () => {
+        let reject: (err: Error) => void = () => undefined;
+        const createSubfolder = jest.fn(() => new Promise<void>((_resolve, rej) => { reject = rej; }));
+        return { createSubfolder, rejectCreate: () => reject(new Error(refusal)) };
+      };
+
+      const addSports = () => {
+        fireEvent.click(screen.getByText('Add Subfolder'));
+        fireEvent.change(screen.getByLabelText('Subfolder Name'), { target: { value: 'Sports' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add Subfolder' }));
+      };
+
+      const rejectedAdd = async (initial: string | null = null) => {
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial={initial} createSubfolder={createSubfolder} />);
+        addSports();
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+      };
+
+      test("shows the server's text under the picker", async () => {
+        await rejectedAdd();
+
+        expect(screen.getByText(refusal)).toBeInTheDocument();
+      });
+
+      test('takes the optimistic option back out of the list', async () => {
+        await rejectedAdd();
+
+        fireEvent.click(screen.getByRole('combobox'));
+
+        expect(await screen.findByRole('option', { name: /__Library1/ })).toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: /__Sports/ })).not.toBeInTheDocument();
+      });
+
+      test('puts the value from before the add back', async () => {
+        await rejectedAdd('Library1');
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library1');
+      });
+
+      test('selects the main folder again when nothing was chosen before', async () => {
+        await rejectedAdd(null);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=null');
+      });
+
+      test('keeps a field edited while the create was pending', async () => {
+        const user = userEvent.setup();
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial="Library1" createSubfolder={createSubfolder} />);
+        addSports();
+
+        await user.click(screen.getByRole('button', { name: 'Edit other' }));
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library1 other=edited');
+      });
+
+      test('leaves a folder picked while the create was pending selected', async () => {
+        const user = userEvent.setup();
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial={null} createSubfolder={createSubfolder} />);
+        addSports();
+
+        await user.click(screen.getByRole('combobox'));
+        await user.click(await screen.findByRole('option', { name: /__Library2/ }));
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library2');
+        await user.click(screen.getByRole('combobox'));
+        expect(screen.queryByRole('option', { name: /__Sports/ })).not.toBeInTheDocument();
+      });
+
+      test('logs the failure without the error object', async () => {
+        await rejectedAdd();
+
+        expect(consoleError).toHaveBeenCalledWith('Failed to persist subfolder:', { message: refusal });
+      });
+
+      test('clears the message when another subfolder is added', async () => {
+        const createSubfolder = jest.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(undefined);
+        render(<ParentForm initial={null} createSubfolder={createSubfolder} />);
+        addSports();
+        await screen.findByText(refusal);
+
+        fireEvent.click(screen.getByText('Add Subfolder'));
+        fireEvent.change(screen.getByLabelText('Subfolder Name'), { target: { value: 'Music' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add Subfolder' }));
+
+        await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+      });
+    });
   });
 
   describe('State and Props', () => {
@@ -514,8 +645,8 @@ describe('SubfolderAutocomplete', () => {
   });
 
   describe('TV show folders', () => {
-    const TV_REASON = 'TV show folders are set per channel, in Channel Settings.';
-    const MAIN_REASON = 'The main folder is not available while TV show folders exist.';
+    const TV_REASON = 'TV shows folders are set per channel, in Channel Settings.';
+    const MAIN_REASON = 'The main folder is not available while TV shows folders exist.';
     const tvProps = {
       onChange: mockOnChange,
       subfolders: ['__Kids', '__TV Shows'],

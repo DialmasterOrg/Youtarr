@@ -142,6 +142,10 @@ const mockTvShowsModules = () => {
   const showStore = { findChannelShow: jest.fn().mockResolvedValue(null) };
   const episodeInfo = { getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) };
   const episodePlacement = { rewriteEpisodeNfo: jest.fn().mockResolvedValue(false) };
+  const folderVideos = {
+    videosInFolder: jest.fn().mockResolvedValue([]),
+    countVideosByFolder: jest.fn().mockResolvedValue(new Map()),
+  };
   jest.doMock('../modules/tvShows/channelFolders', () => channelFolders);
   jest.doMock('../modules/tvShows/showStore', () => showStore);
   jest.doMock('../modules/tvShows/episodeInfo', () => episodeInfo);
@@ -150,7 +154,23 @@ const mockTvShowsModules = () => {
   jest.doMock('../modules/tvShows/folderChoice', () => folderChoice);
   jest.doMock('../modules/tvShows/mainFolder', () => mainFolder);
   jest.doMock('../modules/tvShows/channelLayout', () => channelLayout);
-  jest.doMock('../modules/tvShows', () => ({ libraryLayouts, folderChoice, mainFolder, channelLayout }));
+  const folderUsage = {
+    chosenFolderOf: jest.fn().mockReturnValue(''),
+    effectiveFolderOf: jest.fn().mockReturnValue(''),
+    describeUsage: jest.fn().mockImplementation(async (folders) => folders),
+  };
+  const folderDetail = {
+    MAIN_FOLDER_KEY: '~main',
+    getFolderDetail: jest.fn().mockResolvedValue({}),
+  };
+  const libraryFolders = { listLibraryFolders: jest.fn().mockResolvedValue([]) };
+  jest.doMock('../modules/tvShows/folderVideos', () => folderVideos);
+  jest.doMock('../modules/tvShows/folderUsage', () => folderUsage);
+  jest.doMock('../modules/tvShows/folderDetail', () => folderDetail);
+  jest.doMock('../modules/tvShows/libraryFolders', () => libraryFolders);
+  jest.doMock('../modules/tvShows', () => ({
+    libraryLayouts, folderChoice, mainFolder, channelLayout, folderVideos, folderUsage, folderDetail, libraryFolders,
+  }));
 };
 
 module.exports = {

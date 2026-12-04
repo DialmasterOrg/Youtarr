@@ -83,7 +83,7 @@ describe('createOverrideSettingsValidator', () => {
   });
 
   test('rejects a subfolder the folder rules refuse', () => {
-    folderChoice.videosFolderProblem.mockReturnValue('TV show folders are set per channel, in Channel Settings.');
+    folderChoice.videosFolderProblem.mockReturnValue('TV shows folders are set per channel, in Channel Settings.');
 
     expect(validate({ subfolder: 'Shows' })).toEqual({ ok: false });
     expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'none' });

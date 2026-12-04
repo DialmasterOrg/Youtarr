@@ -18,8 +18,8 @@ jest.mock('../../filesystem/showFolderCleanup', () => ({ cleanupOrphanShowFolder
 
 const path = require('path');
 
-const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
-const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 
 describe('channelLayout', () => {
   let channelLayout;

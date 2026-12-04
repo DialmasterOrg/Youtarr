@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useId, useEffect } from 'react';
+import React, { useMemo, useState, useId, useEffect, useRef } from 'react';
 import {
   InputLabel,
   Select,
@@ -16,6 +16,7 @@ import {
 } from '../../utils/channelHelpers';
 import { AddSubfolderDialog } from './AddSubfolderDialog';
 import { addSubfolderPrefix, stripSubfolderPrefix } from '../../utils/subfolderDisplay';
+import { describeRequestError, serverErrorMessage } from '../../utils/requestError';
 
 /**
  * Represents an option in the subfolder autocomplete
@@ -66,10 +67,11 @@ interface SubfolderAutocompleteProps {
 }
 
 const ADD_NEW_SENTINEL = '__ADD_NEW__';
+const CREATE_FAILED_MESSAGE = 'Failed to create subfolder';
 const NO_TV_SUBFOLDERS: string[] = [];
-const TV_FOLDER_REASON = 'TV show folders are set per channel, in Channel Settings.';
+const TV_FOLDER_REASON = 'TV shows folders are set per channel, in Channel Settings.';
 const TV_FOLDER_CAPTION = 'TV shows folder. This channel is saved as a TV show.';
-const MAIN_FOLDER_REASON = 'The main folder is not available while TV show folders exist.';
+const MAIN_FOLDER_REASON = 'The main folder is not available while TV shows folders exist.';
 
 /**
  * Reusable subfolder autocomplete component
@@ -102,6 +104,11 @@ export function SubfolderAutocomplete({
   const [localSubfolders, setLocalSubfolders] = useState<string[]>([]);
   // Controlled open state for the underlying Select
   const [isOpen, setIsOpen] = useState(false);
+  // The server's reason when the last added subfolder could not be created
+  const [createError, setCreateError] = useState<string | null>(null);
+  // A failed create settles later: it must act on what the parent holds then, not on the render that started it
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
 
   // Open AddSubfolderDialog after the Select has closed and React has flushed
   useEffect(() => {
@@ -294,14 +301,24 @@ export function SubfolderAutocomplete({
 
   // Handle new subfolder addition from dialog
   const handleAddSubfolder = (newName: string) => {
+    const previousValue = value ?? null;
+    setCreateError(null);
     // Optimistically show it immediately.
     setLocalSubfolders((prev) => [...prev, addSubfolderPrefix(newName)]);
     onChange(newName, { isNewlyCreated: true });
     setAddDialogOpen(false);
     // Persist so it survives navigation and is reusable everywhere.
     if (createSubfolder) {
-      createSubfolder(newName).catch((err) => {
-        console.error('Failed to persist subfolder:', err);
+      createSubfolder(newName).catch((err: unknown) => {
+        console.error('Failed to persist subfolder:', describeRequestError(err));
+        setLocalSubfolders((prev) => prev.filter((folder) => folder !== addSubfolderPrefix(newName)));
+        // Only undo the selection the add made; a folder picked meanwhile stays.
+        const current = latest.current.value;
+        if (current != null && stripSubfolderPrefix(current) === stripSubfolderPrefix(newName)) {
+          latest.current.onChange(previousValue);
+        }
+        // The create hook rejects with an Error that already carries the server's text.
+        setCreateError(err instanceof Error && err.message ? err.message : serverErrorMessage(err, CREATE_FAILED_MESSAGE));
       });
     }
   };
@@ -427,6 +444,11 @@ export function SubfolderAutocomplete({
       {helperText && (
         <Typography variant="caption" color="text.secondary" style={{ marginTop: 4, display: 'block' }}>
           {helperText}
+        </Typography>
+      )}
+      {createError && (
+        <Typography role="alert" variant="caption" color="error" style={{ marginTop: 4, display: 'block' }}>
+          {createError}
         </Typography>
       )}
       {/* "Add Subfolder" lives outside the Radix portal so it sits inside the

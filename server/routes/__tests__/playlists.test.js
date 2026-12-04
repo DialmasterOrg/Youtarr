@@ -1260,7 +1260,7 @@ describe('PUT /api/playlists/:playlistId/settings', () => {
   });
 
   test('refuses a default_sub_folder the folder rules refuse without persisting', async () => {
-    const message = 'TV show folders are set per channel, in Channel Settings.';
+    const message = 'TV shows folders are set per channel, in Channel Settings.';
     const deps = buildDeps({ folderChoice: { videosFolderProblem: jest.fn().mockReturnValue(message) } });
     const p = makePlaylist();
     deps.models.Playlist.findOne.mockResolvedValue(p);

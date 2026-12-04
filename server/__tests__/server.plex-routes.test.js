@@ -186,6 +186,7 @@ const setupServer = async ({ authEnabled = 'false', passwordHash = null } = {}) 
 
   jest.doMock('node-cron', () => ({ schedule: jest.fn() }));
   jest.doMock('../modules/mediaServers/watchStatusScheduler', () => ({ scheduleTask: jest.fn(), subscribe: jest.fn() }));
+  jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
   jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
   jest.doMock('../modules/channel/tabVideoCounts', () => ({ setRunHistory: jest.fn(), setDownloadActivityCheck: jest.fn(), refreshAtStartup: jest.fn().mockResolvedValue({}) }));
   jest.doMock('../modules/channel/autoDownloadScheduler', () => ({ setRunTracker: jest.fn() }));

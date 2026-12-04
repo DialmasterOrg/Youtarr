@@ -27,6 +27,7 @@ const createArrBridgeRoutes = require('./arrBridge');
 const createArrBridgeSettingsRoutes = require('./arrBridgeSettings');
 const createExternalRequestReviewRoutes = require('./externalRequests');
 const createTvShowRoutes = require('./tvShows');
+const createLibraryFolderRoutes = require('./libraryFolders');
 const { createExternalApiRoutes } = require('./externalApi');
 const { sendExternalError } = require('../modules/externalApi/externalApiResponse');
 const videoMetadataModule = require('../modules/videoMetadataModule');
@@ -36,6 +37,7 @@ const videoOembedEnricher = require('../modules/videoOembedEnricher');
 const playlistModule = require('../modules/playlistModule');
 const m3uGenerator = require('../modules/m3uGenerator');
 const mediaServers = require('../modules/mediaServers');
+const libraryCheck = require('../modules/mediaServers/libraryCheck');
 const channelSettingsModule = require('../modules/channelSettingsModule');
 const channelDownloadAllModule = require('../modules/channelDownloadAllModule');
 const ratingMapper = require('../modules/ratingMapper');
@@ -43,6 +45,8 @@ const subfolderModule = require('../modules/subfolderModule');
 const libraryLayouts = require('../modules/tvShows/libraryLayouts');
 const folderChoice = require('../modules/tvShows/folderChoice');
 const channelLayout = require('../modules/tvShows/channelLayout');
+const libraryFolders = require('../modules/tvShows/libraryFolders');
+const folderDetail = require('../modules/tvShows/folderDetail');
 const supportPromptModule = require('../modules/supportPromptModule');
 const playlistVideoFilters = require('../modules/playlistVideoFilters');
 const playlistDownloadModule = require('../modules/playlistDownloadModule');
@@ -199,6 +203,9 @@ function registerRoutes(app, deps) {
 
   // Subfolder registry routes
   app.use(createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts }));
+
+  // Library folder listing, detail and media server library check routes
+  app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck }));
 
   // One-time support prompt routes
   app.use(createSupportPromptRoutes({ verifyToken, supportPromptModule }));

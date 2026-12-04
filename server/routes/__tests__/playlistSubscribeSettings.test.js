@@ -13,7 +13,7 @@ const ratingMapper = require('../../modules/ratingMapper');
 const folderChoice = {
   videosFolderProblem: jest.fn(),
 };
-const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
+const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
 
 const validate = createSubscribeSettingsValidator({ channelSettingsModule, ratingMapper, folderChoice });
 
@@ -73,11 +73,11 @@ describe('createSubscribeSettingsValidator', () => {
   });
 
   test('refuses a default_sub_folder the folder rules refuse, with their message', () => {
-    folderChoice.videosFolderProblem.mockReturnValue('TV show folders are set per channel, in Channel Settings.');
+    folderChoice.videosFolderProblem.mockReturnValue('TV shows folders are set per channel, in Channel Settings.');
 
     expect(validate({ default_sub_folder: 'Shows' })).toEqual({
       ok: false,
-      error: 'TV show folders are set per channel, in Channel Settings.',
+      error: 'TV shows folders are set per channel, in Channel Settings.',
     });
     expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
   });

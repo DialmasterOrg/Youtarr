@@ -5,7 +5,17 @@ import '@testing-library/jest-dom';
 import ChannelTvSection, { ChannelTvSectionProps } from '../ChannelTvSection';
 import { ChannelTvState } from '../../../../types/tvShows';
 
-const NOTE_TITLE = 'Your step: add a TV library on your media server';
+jest.mock('../ChannelTvMediaServers', () => {
+  const { createElement } = require('react');
+  return {
+    __esModule: true,
+    default: (props: { token: string | null; folder: string; folderPath: string | null }) =>
+      createElement('div', { 'data-testid': 'tv-media-servers' }, `steps for ${props.folder} at ${props.folderPath} with ${props.token}`),
+  };
+});
+
+const YOUR_STEP = 'Your step: Youtarr does not create media server libraries.';
+const AFTER_CREATE = 'After you create the folder, the steps for each of your media servers appear here.';
 const HAS_DOWNLOADS_LINE =
   'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
 
@@ -37,6 +47,7 @@ function renderSection(overrides: Partial<ChannelTvSectionProps> = {}) {
     videosFolders: ['Gaming', 'Kids'],
     onSwitch: jest.fn().mockResolvedValue(undefined),
     createSubfolder: jest.fn().mockResolvedValue(undefined),
+    token: 'test-token',
     ...overrides,
   };
   render(<ChannelTvSection {...props} />);
@@ -114,7 +125,7 @@ describe('ChannelTvSection', () => {
       await user.click(screen.getByRole('button', { name: 'TV show' }));
       expect(props.onSwitch).not.toHaveBeenCalled();
 
-      await user.click(screen.getByLabelText('TV folder'));
+      await user.click(screen.getByLabelText('TV shows folder'));
       await user.click(await screen.findByRole('option', { name: '__Kids TV' }));
       await user.click(screen.getByRole('button', { name: 'Switch to TV show' }));
 
@@ -126,7 +137,7 @@ describe('ChannelTvSection', () => {
 
       await user.click(screen.getByRole('button', { name: 'TV show' }));
 
-      expect(screen.getByRole('button', { name: 'Create TV folder' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create TV shows folder' })).toBeInTheDocument();
       expect(props.onSwitch).not.toHaveBeenCalled();
     });
 
@@ -139,19 +150,21 @@ describe('ChannelTvSection', () => {
       });
 
       await user.click(screen.getByRole('button', { name: 'TV show' }));
-      await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+      await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
       await waitFor(() => {
         expect(calls).toEqual(['create:TV Shows:tv', 'switch:tv:TV Shows']);
       });
     });
 
-    test('shows the media server step during setup', async () => {
+    test('tells what the user does during setup, with no check to run yet', async () => {
       const { user } = renderSection({ tv: { ...videosTv, tvFolders: [] } });
 
       await user.click(screen.getByRole('button', { name: 'TV show' }));
 
-      expect(screen.getByText(NOTE_TITLE)).toBeInTheDocument();
+      expect(screen.getByText(YOUR_STEP)).toBeInTheDocument();
+      expect(screen.getByText(AFTER_CREATE)).toBeInTheDocument();
+      expect(screen.queryByTestId('tv-media-servers')).not.toBeInTheDocument();
     });
 
     describe('when the switch after creating the folder is refused', () => {
@@ -167,10 +180,11 @@ describe('ChannelTvSection', () => {
           videosFolders: ['Gaming'],
           onSwitch: jest.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(undefined),
           createSubfolder: jest.fn().mockResolvedValue(undefined),
+          token: 'test-token',
         };
         const { rerender } = render(<ChannelTvSection {...props} />);
         await user.click(screen.getByRole('button', { name: 'TV show' }));
-        await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+        await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
         expect(await screen.findByText(refusal)).toBeInTheDocument();
         return { props, rerender, user };
       };
@@ -209,6 +223,14 @@ describe('ChannelTvSection', () => {
       await user.click(screen.getByRole('button', { name: 'TV show' }));
 
       expect(await screen.findByText(refusal)).toBeInTheDocument();
+    });
+
+    test('says what failed when the error carries no text', async () => {
+      const { user } = renderSection({ onSwitch: jest.fn().mockRejectedValue(new Error('')) });
+
+      await user.click(screen.getByRole('button', { name: 'TV show' }));
+
+      expect(await screen.findByText("Couldn't switch this channel between Videos and TV show.")).toBeInTheDocument();
     });
   });
 
@@ -252,7 +274,7 @@ describe('ChannelTvSection', () => {
 
       await user.click(screen.getByRole('button', { name: 'Videos' }));
 
-      expect(await screen.findByText('No library folder uses the Videos layout yet.')).toBeInTheDocument();
+      expect(await screen.findByText('No Videos folder exists yet.')).toBeInTheDocument();
     });
 
     test("shows any other refusal's text", async () => {
@@ -266,17 +288,32 @@ describe('ChannelTvSection', () => {
     });
   });
 
-  test('shows the media server step with the folder path for a TV channel', () => {
+  test("shows the media server steps for a TV channel's folder, with its path and the token", () => {
     renderSection({ tv: tvTv });
 
-    expect(screen.getByText(NOTE_TITLE)).toBeInTheDocument();
-    expect(screen.getByText('/usr/src/app/data/__Anime')).toBeInTheDocument();
+    expect(screen.getByTestId('tv-media-servers'))
+      .toHaveTextContent('steps for Anime at /usr/src/app/data/__Anime with test-token');
   });
 
-  test('hides the media server step for a Videos channel', () => {
+  test("checks the show's own folder once it exists", () => {
+    renderSection({ tv: { ...tvTv, libraryFolder: 'Other' } });
+
+    expect(screen.getByTestId('tv-media-servers')).toHaveTextContent('steps for Anime');
+  });
+
+  test('shows no media server steps for a Videos channel', () => {
     renderSection();
 
-    expect(screen.queryByText(NOTE_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tv-media-servers')).not.toBeInTheDocument();
+    expect(screen.queryByText(YOUR_STEP)).not.toBeInTheDocument();
+  });
+
+  test('asks for the TV shows folder in the folder picker', async () => {
+    const { user } = renderSection({ tv: { ...videosTv, tvFolders: ['Anime', 'Kids TV'] } });
+
+    await user.click(screen.getByRole('button', { name: 'TV show' }));
+
+    expect(screen.getByText("Choose the TV shows folder for this channel's show.")).toBeInTheDocument();
   });
 
   test('shows a spinner while the TV state loads', () => {

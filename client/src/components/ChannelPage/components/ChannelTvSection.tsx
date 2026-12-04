@@ -12,15 +12,17 @@ import {
 } from '../../ui';
 import { ChannelTvState, LibraryLayout } from '../../../types/tvShows';
 import TvFolderSetup from './TvFolderSetup';
-import TvLibraryNote from './TvLibraryNote';
+import { YOUR_STEP_LINE } from '../../shared/LibraryCheck/LibraryCheckNotes';
+import ChannelTvMediaServers from './ChannelTvMediaServers';
 
 /** The server's refusal when it can't tell which Videos folder to switch back to. */
 export const CHOOSE_VIDEOS_FOLDER_MESSAGE = 'Choose a Videos folder.';
-const SWITCH_FAILED_MESSAGE = "Couldn't switch this channel's layout.";
+const SWITCH_FAILED_MESSAGE = "Couldn't switch this channel between Videos and TV show.";
 const HAS_DOWNLOADS_NOTE =
   'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
 const SWITCH_SAVES_NOTE = 'Switching saves right away.';
-const NO_VIDEOS_FOLDER_MESSAGE = 'No library folder uses the Videos layout yet.';
+const NO_VIDEOS_FOLDER_MESSAGE = 'No Videos folder exists yet.';
+const SETUP_AFTER_CREATE_LINE = 'After you create the folder, the steps for each of your media servers appear here.';
 
 type Step = 'idle' | 'pickTv' | 'pickVideos' | 'setupTv';
 
@@ -34,6 +36,8 @@ export interface ChannelTvSectionProps {
   /** Switches the channel's layout; rejects with the server's refusal message */
   onSwitch: (layout: LibraryLayout, folder?: string) => Promise<void>;
   createSubfolder: (name: string, layout: LibraryLayout) => Promise<void>;
+  /** Session token for the media server library check */
+  token: string | null;
   disabled?: boolean;
 }
 
@@ -92,6 +96,7 @@ function ChannelTvSection({
   videosFolders,
   onSwitch,
   createSubfolder,
+  token,
   disabled = false,
 }: ChannelTvSectionProps) {
   const headingId = useId();
@@ -225,8 +230,8 @@ function ChannelTvSection({
 
       {step === 'pickTv' && !isTv && (
         <FolderPicker
-          prompt="Choose the TV folder for this channel's show."
-          label="TV folder"
+          prompt="Choose the TV shows folder for this channel's show."
+          label="TV shows folder"
           folders={tv.tvFolders}
           value={tvChoice}
           onChange={setTvChoice}
@@ -255,7 +260,16 @@ function ChannelTvSection({
         <TvFolderSetup createSubfolder={createSubfolder} onSwitch={handleSetupSwitch} disabled={locked} />
       )}
 
-      {(isTv || settingUp) && <TvLibraryNote folderPath={tv.folderPath} />}
+      {isTv && (
+        <ChannelTvMediaServers token={token} folder={tv.show?.libraryFolder ?? tv.libraryFolder} folderPath={tv.folderPath} />
+      )}
+
+      {settingUp && (
+        <Box className="flex flex-col gap-1">
+          <Typography variant="body2" className="font-medium">{YOUR_STEP_LINE}</Typography>
+          <Typography variant="caption" color="text.secondary">{SETUP_AFTER_CREATE_LINE}</Typography>
+        </Box>
+      )}
     </Box>
   );
 }

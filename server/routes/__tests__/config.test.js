@@ -4,6 +4,7 @@ jest.mock('../../modules/filenamePreview', () => ({
   validateTemplate: jest.fn().mockResolvedValue({ ok: true }),
   isTimeoutError: jest.fn(() => false),
 }));
+jest.mock('../../models/subfolder', () => ({ findAll: jest.fn(), findOne: jest.fn(), count: jest.fn() }));
 
 const TIMEOUT_MESSAGE =
   'The filename template could not be checked: yt-dlp took longer than 20 seconds. ' +
@@ -14,6 +15,8 @@ const supertest = require('supertest');
 
 const createConfigRoutes = require('../config');
 const filenamePreview = require('../../modules/filenamePreview');
+const Subfolder = require('../../models/subfolder');
+const libraryLayouts = require('../../modules/tvShows/libraryLayouts');
 
 const LOGGING_STATUS = {
   envLevel: 'info',
@@ -263,6 +266,33 @@ describe('GET /getconfig', () => {
     expect(res.body).not.toHaveProperty('arrBridgeRadarrApiKey');
     expect(res.body).not.toHaveProperty('arrBridgeSonarrUrl');
     expect(res.body).not.toHaveProperty('arrBridgeRadarrUrl');
+  });
+
+  describe('libraryFolders', () => {
+    afterEach(() => libraryLayouts.reset());
+
+    const expectNoQuery = () => {
+      expect(Subfolder.findAll).not.toHaveBeenCalled();
+      expect(Subfolder.findOne).not.toHaveBeenCalled();
+      expect(Subfolder.count).not.toHaveBeenCalled();
+    };
+
+    test('says there is no TV shows folder from the layout cache, without a query', async () => {
+      const { app } = makeApp();
+      const res = await supertest(app).get('/getconfig');
+      expect(res.status).toBe(200);
+      expect(res.body.libraryFolders).toEqual({ hasTvFolders: false });
+      expectNoQuery();
+    });
+
+    test('says there is a TV shows folder from the layout cache, without a query', async () => {
+      libraryLayouts.noteFolder('TV Shows', 'tv');
+      const { app } = makeApp();
+      const res = await supertest(app).get('/getconfig');
+      expect(res.status).toBe(200);
+      expect(res.body.libraryFolders).toEqual({ hasTvFolders: true });
+      expectNoQuery();
+    });
   });
 });
 
@@ -646,8 +676,8 @@ describe('POST /updateconfig', () => {
   });
 
   describe('folder rules', () => {
-    const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
-    const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+    const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
+    const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 
     test('refuses defaultSubfolder "" while the main folder is unavailable and saves nothing', async () => {
       const { app, configModule, folderChoice } = makeApp();
@@ -871,6 +901,12 @@ describe('POST /updateconfig', () => {
     const { app, configModule } = makeApp();
     await supertest(app).post('/updateconfig').send({ logLevel: 'debug', logging: LOGGING_STATUS });
     expect(configModule.updateConfig.mock.calls[0][0]).not.toHaveProperty('logging');
+  });
+
+  test('does not save the read-only libraryFolders flag', async () => {
+    const { app, configModule } = makeApp();
+    await supertest(app).post('/updateconfig').send({ logLevel: 'debug', libraryFolders: { hasTvFolders: true } });
+    expect(configModule.updateConfig.mock.calls[0][0]).not.toHaveProperty('libraryFolders');
   });
 
   describe('storage size validation', () => {

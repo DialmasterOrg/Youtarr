@@ -61,7 +61,36 @@ class BaseAdapter {
    * MediaServerUnavailableError when the server is unreachable.
    */
   async fetchWatchStates(/* opts: { since } */) { throw new Error('not implemented'); }
+
+  /**
+   * The server's libraries, for the library check:
+   * Array<{ id, name, type, locations, agent?, scanner?, nfoSaver?, onlineFetchers?, inScanList? }>
+   * where type is one of LIBRARY_TYPES, locations are the server's own paths,
+   * agent/scanner are Plex's, nfoSaver/onlineFetchers are Jellyfin's and
+   * Emby's (true, false, or null when unknown), and inScanList says whether a
+   * download scans the library (null when no scan list is set). Throws on a
+   * request failure.
+   */
+  async listLibraries() { throw new Error('not implemented'); }
+
+  /**
+   * A few file paths from one library (the first items it lists), so the
+   * caller can find which server path holds which of Youtarr's folders.
+   * Resolves to [] when the library can't be read.
+   * @param {Object} library - One of listLibraries()'s entries
+   * @param {number} limit
+   */
+  async sampleItemPaths(/* library, limit */) { return []; }
 }
+
+// Library kinds, from each server's own type names.
+const LIBRARY_TYPES = Object.freeze({
+  VIDEOS: 'videos', // Plex Movies/Other Videos, Jellyfin/Emby Movies and Home Videos
+  TV: 'tv',
+  MIXED: 'mixed', // Jellyfin/Emby Mixed Movies and Shows
+  MUSIC: 'music',
+  OTHER: 'other',
+});
 
 /**
  * Cross-platform basename extraction. Node's `path.basename()` is OS-aware —
@@ -118,6 +147,19 @@ class MediaServerUnavailableError extends Error {
     this.name = 'MediaServerUnavailableError';
     this.status = info.status || null;
     this.code = info.code || null;
+  }
+}
+
+const SERVER_NAMES = Object.freeze({ plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' });
+
+// Raised by listLibraries when the server answers with a body that is not a
+// library list (a proxy's sign-in page, another web service at that address),
+// which would otherwise read as a server with no libraries.
+class UnexpectedLibraryListError extends Error {
+  constructor(serverType) {
+    const serverName = SERVER_NAMES[serverType] || serverType;
+    super(`${serverName} answered with something that is not a library list. Check the server address in Youtarr's settings.`);
+    this.name = 'UnexpectedLibraryListError';
   }
 }
 
@@ -183,6 +225,7 @@ function describeHttpError(err) {
 }
 
 module.exports = BaseAdapter;
+module.exports.LIBRARY_TYPES = LIBRARY_TYPES;
 module.exports.extractBasename = extractBasename;
 module.exports.pathSegments = pathSegments;
 module.exports.trailingSegmentMatch = trailingSegmentMatch;
@@ -192,5 +235,7 @@ module.exports.LIBRARY_SCAN_PARAMS = LIBRARY_SCAN_PARAMS;
 module.exports.REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_MS;
 module.exports.MediaServerUnavailableError = MediaServerUnavailableError;
 module.exports.WatchStateFetchError = WatchStateFetchError;
+module.exports.SERVER_NAMES = SERVER_NAMES;
+module.exports.UnexpectedLibraryListError = UnexpectedLibraryListError;
 module.exports.isServerUnavailableError = isServerUnavailableError;
 module.exports.describeHttpError = describeHttpError;

@@ -1065,6 +1065,7 @@ function ChannelSettingsDialog({
             videosFolders={videosFolders}
             onSwitch={handleLayoutSwitch}
             createSubfolder={createSubfolder}
+            token={token}
             disabled={saving}
           />
         );

@@ -42,6 +42,14 @@ describe('PlexSubfolderMappings', () => {
     });
   });
 
+  test('links to the Library folders page under the caption', () => {
+    renderWithProviders(<PlexSubfolderMappings {...DEFAULT_PROPS} />);
+    expect(screen.getByText(/checks which Plex library holds each folder/)).toHaveTextContent(
+      'The Library folders page checks which Plex library holds each folder.'
+    );
+    expect(screen.getByRole('link', { name: 'Library folders' })).toHaveAttribute('href', '/settings/library');
+  });
+
   describe('when plexConnectionStatus is not connected', () => {
     test('renders nothing when status is not_tested and no mappings exist', () => {
       renderWithProviders(

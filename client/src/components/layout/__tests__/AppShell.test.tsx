@@ -240,6 +240,14 @@ describe('AppShell', () => {
     expect(navSubItem('plex').group).toBe('Media servers');
   });
 
+  it('labels the Library folders sub-item Library', () => {
+    renderShell('playful');
+
+    expect(navSubItem('library').label).toBe('Library');
+    expect(navSubItem('library').to).toBe('/settings/library');
+    expect(navSubItem('core').label).toBe('Core');
+  });
+
   it('leaves the settings sub-items off the phone strip, and keeps the other sections on it', () => {
     renderShell('playful');
 

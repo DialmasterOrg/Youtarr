@@ -14,7 +14,7 @@ describe('Subfolder routes', () => {
     mockLibraryLayouts = { tvFolderNames: jest.fn().mockReturnValue(['TV Shows']) };
     mockSubfolderModule = {
       create: jest.fn().mockResolvedValue({ name: 'Sports', layout: 'videos', created: true }),
-      delete: jest.fn().mockResolvedValue(undefined),
+      delete: jest.fn().mockResolvedValue({ resets: { channels: [], playlists: [] }, removedPlexMapping: false }),
       getUsage: jest.fn().mockResolvedValue([]),
     };
     const createSubfolderRoutes = require('../subfolders');
@@ -139,8 +139,38 @@ describe('Subfolder routes', () => {
     test('deletes and returns 200', async () => {
       const res = await request(app).delete('/api/subfolders/Old');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ deleted: true });
+      expect(res.body).toEqual({ deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false });
       expect(mockSubfolderModule.delete).toHaveBeenCalledWith('Old');
+    });
+
+    test('returns the resets, the removed Plex mapping and the mapping list as saved', async () => {
+      const resets = {
+        channels: [{ channelId: 'UC7', name: 'Maker', retiresShow: true }],
+        playlists: [{ playlistId: 'PL9', name: 'Mix' }],
+      };
+      const plexSubfolderLibraryMappings = [{ subfolder: 'Kids', libraryId: '3' }];
+      mockSubfolderModule.delete.mockResolvedValueOnce({ resets, removedPlexMapping: true, plexSubfolderLibraryMappings });
+
+      const res = await request(app).delete('/api/subfolders/TV%20Shows');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ deleted: true, resets, removedPlexMapping: true, plexSubfolderLibraryMappings });
+    });
+
+    test('a 409 carries every blocker', async () => {
+      const blockers = [
+        { code: 'channels', count: 1, items: [{ channelId: 'UC1', name: 'Blippi' }], more: 0 },
+        { code: 'files', count: 2, items: [], untracked: ['Some Folder'], more: 0 },
+      ];
+      const err = new Error('Subfolder is in use by 1 channel(s)');
+      err.status = 409;
+      err.blockers = blockers;
+      mockSubfolderModule.delete.mockRejectedValueOnce(err);
+
+      const res = await request(app).delete('/api/subfolders/Kids');
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'Subfolder is in use by 1 channel(s)', blockers });
     });
 
     test('maps a traversal attempt to 400 before calling the module', async () => {

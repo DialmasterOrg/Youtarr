@@ -14,7 +14,7 @@ const createChannelRoutes = require('../channels');
 const { findRouteHandler } = require('../../__tests__/testUtils');
 
 const PATH = '/api/channels/:channelId/settings';
-const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 const HAS_DOWNLOADS_MESSAGE = 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
 
 const jobModule = { getInProgressJobId: jest.fn() };

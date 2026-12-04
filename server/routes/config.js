@@ -9,6 +9,7 @@ const { isValidLevelSetting } = require('../logging/logLevel');
 const { getLinkTemplateError } = require('../modules/notifications/utils');
 const { getItemLimitError, getMediaTypesError } = require('../modules/feeds/feedSettings');
 const arrBridgeConfig = require('../modules/arrBridge/arrBridgeConfig');
+const libraryLayouts = require('../modules/tvShows/libraryLayouts');
 
 // Summarize the allowlist check of a saved custom-args string for the client,
 // without the resolved args (which may carry secret values). Returns null when
@@ -170,6 +171,13 @@ module.exports = function createConfigRoutes({
    *                   type: object
    *                   nullable: true
    *                   description: Allowlist check of the saved ytdlpCustomArgs (blocked, warnings, errors; option names only, never values). Null when no custom args are saved. Read-only.
+   *                 libraryFolders:
+   *                   type: object
+   *                   description: Library folder facts, read from memory without a database query. Read-only.
+   *                   properties:
+   *                     hasTvFolders:
+   *                       type: boolean
+   *                       description: True while a TV shows folder exists
    */
   router.get('/getconfig', verifyToken, (req, res) => {
     const config = configModule.getConfig();
@@ -205,6 +213,7 @@ module.exports = function createConfigRoutes({
     safeConfig.youtubeOutputDirectory = process.env.YOUTUBE_OUTPUT_DIR || process.env.DATA_PATH || null;
     safeConfig.logging = getLoggingStatus();
     safeConfig.customArgsCheck = summarizeCustomArgs(config.ytdlpCustomArgs);
+    safeConfig.libraryFolders = { hasTvFolders: libraryLayouts.hasTvFolders() };
 
     res.json(safeConfig);
   });
@@ -214,7 +223,7 @@ module.exports = function createConfigRoutes({
    * /updateconfig:
    *   post:
    *     summary: Update application configuration
-   *     description: Update the application configuration. Sensitive fields (passwordHash, username) are protected.
+   *     description: Update the application configuration. Sensitive fields (passwordHash, username) are protected. The read-only libraryFolders block that /getconfig adds is ignored, never saved.
    *     tags: [Configuration]
    *     requestBody:
    *       required: true
@@ -260,7 +269,7 @@ module.exports = function createConfigRoutes({
    *                 enum: ['', warn, info, debug]
    *     responses:
    *       400:
-   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV show folder, or the main folder while TV show folders exist, is refused with its reason.
+   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV shows folder, or the main folder while TV shows folders exist, is refused with its reason.
    *       200:
    *         description: Configuration updated successfully
    *         content:
@@ -282,6 +291,7 @@ module.exports = function createConfigRoutes({
     const updateData = { ...req.body };
     delete updateData.deploymentEnvironment;
     delete updateData.logging;
+    delete updateData.libraryFolders;
 
     // The snackbar needs the label to say which schedule failed; the field
     // error renders under a card that already carries it, so it stands alone.

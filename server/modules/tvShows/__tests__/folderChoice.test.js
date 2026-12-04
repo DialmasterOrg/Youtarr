@@ -142,7 +142,7 @@ describe('folderChoice', () => {
   });
 
   test('exports the exact messages', () => {
-    expect(folderChoice.TV_FOLDER_PER_CHANNEL_MESSAGE).toBe('TV show folders are set per channel, in Channel Settings.');
-    expect(folderChoice.MAIN_FOLDER_UNAVAILABLE_MESSAGE).toBe('The main folder is not available while TV show folders exist.');
+    expect(folderChoice.TV_FOLDER_PER_CHANNEL_MESSAGE).toBe('TV shows folders are set per channel, in Channel Settings.');
+    expect(folderChoice.MAIN_FOLDER_UNAVAILABLE_MESSAGE).toBe('The main folder is not available while TV shows folders exist.');
   });
 });

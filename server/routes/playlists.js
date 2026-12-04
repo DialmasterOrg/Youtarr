@@ -451,7 +451,7 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *       200:
    *         description: Applied settings
    *       400:
-   *         description: Invalid default_sub_folder (including a TV show folder, or the main folder while TV show folders exist), sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
+   *         description: Invalid default_sub_folder (including a TV shows folder, or the main folder while TV shows folders exist), sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
    *       404:
    *         description: Playlist not found
    *       500:

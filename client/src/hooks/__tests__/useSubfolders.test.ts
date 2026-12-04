@@ -17,6 +17,7 @@ jest.mock('axios', () => ({
 const axios = require('axios');
 
 import { useSubfolders, SUBFOLDERS_UPDATED_EVENT } from '../useSubfolders';
+import { CONFIG_PATCHED_EVENT } from '../useConfig';
 
 describe('useSubfolders', () => {
   const mockToken = 'test-token-123';
@@ -456,6 +457,75 @@ describe('useSubfolders', () => {
       await waitFor(() => expect(result.current.loading).toBe(false));
 
       await expect(result.current.deleteSubfolder('Used')).rejects.toThrow('Subfolder is in use by 1 channel(s)');
+    });
+
+    test('deleteSubfolder rejects with the blockers the server named', async () => {
+      mockFolderGet.mockResolvedValueOnce({ data: [] });
+      const blockers = [{ code: 'channels', count: 1, items: [{ channelId: 'UC1', name: 'One' }], more: 0 }];
+      axios.delete.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Subfolder is in use by 1 channel(s)', blockers } },
+      });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await expect(result.current.deleteSubfolder('Used')).rejects.toMatchObject({
+        message: 'Subfolder is in use by 1 channel(s)',
+        blockers,
+      });
+    });
+
+    test('deleteSubfolder resolves the response body and announces the change', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      const body = { deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false };
+      axios.delete.mockResolvedValueOnce({ data: body });
+      const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let resolved;
+      await act(async () => { resolved = await result.current.deleteSubfolder('Old'); });
+
+      expect(resolved).toEqual(body);
+      expect(axios.delete).toHaveBeenCalledWith('/api/subfolders/Old', { headers: { 'x-access-token': 't' } });
+      expect(dispatchSpy.mock.calls.some(([e]) => (e as Event).type === SUBFOLDERS_UPDATED_EVENT)).toBe(true);
+    });
+
+    test('deleteSubfolder hands a removed Plex mapping list to the config before it resolves', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      const mappings = [{ subfolder: 'Kids', libraryId: '12' }];
+      axios.delete.mockResolvedValueOnce({
+        data: {
+          deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: true,
+          plexSubfolderLibraryMappings: mappings,
+        },
+      });
+      const patches: unknown[] = [];
+      const listener = (event: Event) => { patches.push((event as CustomEvent).detail); };
+      window.addEventListener(CONFIG_PATCHED_EVENT, listener);
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.deleteSubfolder('TV'); });
+
+      expect(patches).toEqual([{ plexSubfolderLibraryMappings: mappings }]);
+      window.removeEventListener(CONFIG_PATCHED_EVENT, listener);
+    });
+
+    test('deleteSubfolder sends no config patch when no mapping was removed', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.delete.mockResolvedValueOnce({
+        data: { deleted: true, resets: { channels: [], playlists: [] }, removedPlexMapping: false },
+      });
+      const listener = jest.fn();
+      window.addEventListener(CONFIG_PATCHED_EVENT, listener);
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => { await result.current.deleteSubfolder('Old'); });
+
+      expect(listener).not.toHaveBeenCalled();
+      window.removeEventListener(CONFIG_PATCHED_EVENT, listener);
     });
   });
 });

@@ -16,6 +16,10 @@
  * - routing: where one downloaded video goes, and the MP3 rule
  * - episodePlacement: the post-processor's episode show, number, files and NFOs
  * - channelLayout: guard and apply a channel's folder change; its TV state for the UI
+ * - folderVideos: the videos on record in a library folder, and counts per folder
+ * - folderUsage: what uses each library folder, and what blocks deleting it
+ * - folderDetail: one library folder in detail
+ * - libraryFolders: the folder listing
  *
  * Usage:
  *   const { libraryLayouts } = require('./tvShows');
@@ -36,6 +40,10 @@ const channelFolders = require('./channelFolders');
 const routing = require('./routing');
 const episodePlacement = require('./episodePlacement');
 const channelLayout = require('./channelLayout');
+const folderVideos = require('./folderVideos');
+const folderUsage = require('./folderUsage');
+const folderDetail = require('./folderDetail');
+const libraryFolders = require('./libraryFolders');
 
 module.exports = {
   constants,
@@ -53,4 +61,8 @@ module.exports = {
   routing,
   episodePlacement,
   channelLayout,
+  folderVideos,
+  folderUsage,
+  folderDetail,
+  libraryFolders,
 };

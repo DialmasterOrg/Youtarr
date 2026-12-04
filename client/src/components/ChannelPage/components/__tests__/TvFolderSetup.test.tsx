@@ -20,11 +20,26 @@ describe('TvFolderSetup', () => {
     expect(screen.getByText('Saved as __TV Shows in your downloads folder.')).toBeInTheDocument();
   });
 
+  test('titles the form and says what creating the folder does', () => {
+    setup();
+
+    expect(screen.getByText('Set up a TV shows folder')).toBeInTheDocument();
+    expect(screen.getByText('TV shows are saved in a folder of their own. Create one to switch this channel to it.')).toBeInTheDocument();
+  });
+
+  test('falls back to its own message when the failure has none', async () => {
+    render(<TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new Error(''))} onSwitch={jest.fn()} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+
+    expect(await screen.findByText("Couldn't set up the TV shows folder.")).toBeInTheDocument();
+  });
+
   test('refuses an empty name without calling the server', async () => {
     const { user, createSubfolder } = setup();
 
     await user.clear(screen.getByLabelText('Folder name'));
-    await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
     expect(screen.getByText('Enter a folder name.')).toBeInTheDocument();
     expect(createSubfolder).not.toHaveBeenCalled();
@@ -33,7 +48,7 @@ describe('TvFolderSetup', () => {
   test('creates the suggested folder as a TV folder, then switches the channel to it', async () => {
     const { user, calls } = setup();
 
-    await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
     await waitFor(() => {
       expect(calls).toEqual(['create:TV Shows:tv', 'switch:tv:TV Shows']);
@@ -45,7 +60,7 @@ describe('TvFolderSetup', () => {
 
     await user.clear(screen.getByLabelText('Folder name'));
     await user.type(screen.getByLabelText('Folder name'), '  Shows  ');
-    await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
     await waitFor(() => {
       expect(calls).toEqual(['create:Shows:tv', 'switch:tv:Shows']);
@@ -59,7 +74,7 @@ describe('TvFolderSetup', () => {
     const onSwitch = jest.fn();
     render(<TvFolderSetup createSubfolder={createSubfolder} onSwitch={onSwitch} />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create TV folder' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(onSwitch).not.toHaveBeenCalled();
@@ -74,7 +89,7 @@ describe('TvFolderSetup', () => {
       />
     );
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create TV folder' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
     expect(await screen.findByText(refusal)).toBeInTheDocument();
   });
@@ -83,6 +98,6 @@ describe('TvFolderSetup', () => {
     render(<TvFolderSetup createSubfolder={jest.fn()} onSwitch={jest.fn()} disabled />);
 
     expect(screen.getByLabelText('Folder name')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Create TV folder' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create TV shows folder' })).toBeDisabled();
   });
 });

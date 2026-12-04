@@ -113,7 +113,7 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - The watched strategy honors `watchStatusWatchedRule`, treats never-synced videos as unwatched, and is skipped with a warning when watch status sync is disabled.
 - `autoRemovalQueries` is read-only: candidate queries LEFT JOIN enabled channels to exclude `auto_removal_protected` ones; watched eligibility SQL comes from `watchStatusQueries.buildWatchedEligibilitySql`.
 - Every delete path (manual by id or YouTube id, and each automatic strategy) calls `playlistOutputRefresh` in the background afterwards, so no playlist keeps listing a deleted file.
-- `subfolderModule.getAll` is the union of the `subfolders` table, the config default and the Plex-mapping subfolders; `register` idempotently upserts a name; `delete` guards removal against non-empty disk paths and active references.
+- `subfolderModule.getAll` is the union of the `subfolders` table, the config default and the Plex-mapping subfolders; `register` idempotently upserts a name; `delete` refuses a folder with subscribed channels, followed playlists, the default folder, or files or videos on record.
 
 - `youtubeExistenceCheck` answers `exists`/`removed`/`unknown`; on `unknown` leave `youtube_removed_checked_at` alone, because it is an outage, not a verdict, and the check must run again later (`.claude/rules/server-runtime.md`).
 

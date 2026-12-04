@@ -239,7 +239,7 @@ describe('importJobRunner.runImport', () => {
   });
 
   test('fails a row whose folder is a TV folder, without provisioning it', async () => {
-    const message = 'TV show folders are set per channel, in Channel Settings.';
+    const message = 'TV shows folders are set per channel, in Channel Settings.';
     deps.folderChoice.videosFolderProblem.mockReturnValue(message);
     const channels = [
       {

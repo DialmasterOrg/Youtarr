@@ -130,7 +130,7 @@ describe('SubscriptionSettingsFields', () => {
       fireEvent.click(screen.getByRole('combobox'));
 
       expect(await screen.findByRole('option', { name: /__TV Shows/ })).toHaveAttribute('aria-disabled', 'true');
-      expect(screen.getByText('TV show folders are set per channel, in Channel Settings.')).toBeInTheDocument();
+      expect(screen.getByText('TV shows folders are set per channel, in Channel Settings.')).toBeInTheDocument();
     });
   });
 });

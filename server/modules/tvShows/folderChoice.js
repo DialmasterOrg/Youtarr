@@ -2,8 +2,8 @@ const libraryLayouts = require('./libraryLayouts');
 const configModule = require('../configModule');
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('../filesystem/constants');
 
-const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
-const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV show folders exist.';
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
+const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
 
 const EMPTY_MEANS_NONE = 'none';
 const EMPTY_MEANS_DEFAULT = 'default';

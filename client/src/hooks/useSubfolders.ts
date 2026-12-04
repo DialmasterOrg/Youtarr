@@ -1,9 +1,27 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { describeRequestError, serverErrorMessage } from '../utils/requestError';
-import { LibraryLayout } from '../types/tvShows';
+import { DeleteFolderResult, FolderDeletionBlocker, LibraryLayout } from '../types/tvShows';
+import { CONFIG_PATCHED_EVENT } from './useConfig';
 
 export const SUBFOLDERS_UPDATED_EVENT = 'subfolders-updated';
+
+/** A refused delete: the server's message and every reason it named. */
+export class DeleteBlockedError extends Error {
+  blockers: FolderDeletionBlocker[];
+
+  constructor(message: string, blockers: FolderDeletionBlocker[]) {
+    super(message);
+    this.name = 'DeleteBlockedError';
+    this.blockers = blockers;
+  }
+}
+
+function blockersOf(err: unknown): FolderDeletionBlocker[] | null {
+  if (!axios.isAxiosError(err)) return null;
+  const blockers = (err.response?.data as { blockers?: unknown } | undefined)?.blockers;
+  return Array.isArray(blockers) ? (blockers as FolderDeletionBlocker[]) : null;
+}
 
 interface UseSubfoldersResult {
   subfolders: string[];
@@ -12,7 +30,7 @@ interface UseSubfoldersResult {
   error: Error | null;
   refetch: () => Promise<void>;
   createSubfolder: (name: string, layout?: LibraryLayout) => Promise<void>;
-  deleteSubfolder: (name: string) => Promise<void>;
+  deleteSubfolder: (name: string) => Promise<DeleteFolderResult>;
 }
 
 // A failed layouts request must not break the folder list: the pickers then behave as before.
@@ -65,16 +83,26 @@ export function useSubfolders(token: string | null): UseSubfoldersResult {
     window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT));
   }, [token]);
 
-  const deleteSubfolder = useCallback(async (name: string) => {
-    if (!token) return;
+  const deleteSubfolder = useCallback(async (name: string): Promise<DeleteFolderResult> => {
+    if (!token) throw new Error('Not signed in');
+    let result: DeleteFolderResult;
     try {
-      await axios.delete(`/api/subfolders/${encodeURIComponent(name)}`, {
+      const response = await axios.delete<DeleteFolderResult>(`/api/subfolders/${encodeURIComponent(name)}`, {
         headers: { 'x-access-token': token },
       });
+      result = response.data;
     } catch (err) {
-      throw new Error(serverErrorMessage(err, 'Failed to delete subfolder'));
+      const message = serverErrorMessage(err, 'Failed to delete subfolder');
+      const blockers = blockersOf(err);
+      throw blockers ? new DeleteBlockedError(message, blockers) : new Error(message);
+    }
+    // A Settings form open elsewhere holds the old mapping list; a later Save would bring the removed entry back.
+    if (result.plexSubfolderLibraryMappings) {
+      const patch = { plexSubfolderLibraryMappings: result.plexSubfolderLibraryMappings };
+      window.dispatchEvent(new CustomEvent(CONFIG_PATCHED_EVENT, { detail: patch }));
     }
     window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT));
+    return result;
   }, [token]);
 
   useEffect(() => {

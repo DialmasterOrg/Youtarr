@@ -156,4 +156,10 @@ export {
   Pencil,
   Radio,
   ClipboardList,
+  ArrowLeft,
+  ArrowRight,
+  MinusCircle,
+  Film,
+  HelpCircle,
+  Library,
 } from 'lucide-react';

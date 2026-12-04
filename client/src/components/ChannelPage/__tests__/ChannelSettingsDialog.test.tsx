@@ -6,6 +6,7 @@ import ChannelSettingsDialog from '../ChannelSettingsDialog';
 import { useConfig } from '../../../hooks/useConfig';
 import { DEFAULT_CONFIG } from '../../../config/configSchema';
 import { ChannelTvState } from '../../../types/tvShows';
+import type { LibraryCheckResponse } from '../../../types/libraryCheck';
 
 // Mock the useConfig hook
 const mockRefetchConfig = jest.fn();
@@ -44,6 +45,9 @@ jest.mock('../../../hooks/useSubfolders', () => ({
 const mockAxios = require('axios');
 
 const mockUseConfig = useConfig as jest.MockedFunction<typeof useConfig>;
+
+const LIBRARY_CHECK_URL = '/api/library-folders/check';
+const noServersCheck: LibraryCheckResponse = { servers: [], folders: [] };
 
 describe('ChannelSettingsDialog', () => {
   const mockOnClose = jest.fn();
@@ -105,6 +109,7 @@ describe('ChannelSettingsDialog', () => {
       isWsl: false,
     },
     loggingStatus: null,
+    hasTvFolders: false,
     customArgsCheck: null,
     setConfig: jest.fn(),
     setInitialConfig: jest.fn(),
@@ -124,7 +129,9 @@ describe('ChannelSettingsDialog', () => {
     global.fetch = mockFetch;
     mockAxios.post.mockReset();
     mockAxios.get.mockReset();
-    mockAxios.get.mockResolvedValue({ data: videosTvState });
+    mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+      data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : videosTvState,
+    }));
     mockAxios.put.mockReset();
     mockAxios.isAxiosError.mockReturnValue(false);
     mockTvSubfolders = [];
@@ -135,7 +142,7 @@ describe('ChannelSettingsDialog', () => {
   });
 
   async function openSettingsSection(
-    sectionName: 'General' | 'Auto Download' | 'Filters' | 'Ratings' | 'Auto-Removal' | 'TV Show'
+    sectionName: 'General' | 'Auto Download' | 'Filters' | 'Ratings' | 'Tags' | 'Auto-Removal' | 'TV Show'
   ) {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: sectionName }));
@@ -396,6 +403,7 @@ describe('ChannelSettingsDialog', () => {
           isWsl: false,
         },
         loggingStatus: null,
+        hasTvFolders: false,
         customArgsCheck: null,
         setConfig: jest.fn(),
         setInitialConfig: jest.fn(),
@@ -2183,6 +2191,58 @@ describe('ChannelSettingsDialog', () => {
       });
     });
 
+    describe('library check requests', () => {
+      const checkCalls = () => (mockAxios.get.mock.calls as Array<[string, { params?: URLSearchParams }]>)
+        .filter(([url]) => url.startsWith('/api/library-folders'));
+
+      test('a Videos channel requests no library check in any section', async () => {
+        loadSettings();
+        await renderLoaded();
+
+        const sections = ['General', 'Filters', 'Ratings', 'Tags', 'Auto-Removal', 'TV Show'] as const;
+        for (const section of sections) {
+          await openSettingsSection(section);
+        }
+        await screen.findByText('Videos are saved movie-style in __Library1.');
+
+        expect(checkCalls()).toEqual([]);
+      });
+
+      test('opening TV Show for a TV channel requests the check for its folder once', async () => {
+        mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : tvTvState,
+        }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        expect(checkCalls()).toEqual([]);
+
+        await openSettingsSection('TV Show');
+
+        await waitFor(() => expect(checkCalls()).toHaveLength(1));
+        const [[url, options]] = checkCalls();
+        expect(url).toBe(LIBRARY_CHECK_URL);
+        expect(options.params?.getAll('folder')).toEqual(['TV Shows']);
+        expect(await screen.findByText(
+          "No media server is connected to Youtarr, so these steps can't be checked."
+        )).toBeInTheDocument();
+        expect(checkCalls()).toHaveLength(1);
+      });
+
+      test('leaving the TV Show section of a TV channel does not check again', async () => {
+        mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : tvTvState,
+        }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        await openSettingsSection('TV Show');
+        await waitFor(() => expect(checkCalls()).toHaveLength(1));
+
+        await openSettingsSection('General');
+
+        expect(checkCalls()).toHaveLength(1);
+      });
+    });
+
     test("opening it shows the channel's TV state from /api/channels/<id>/tv", async () => {
       loadSettings();
       await renderLoaded();
@@ -2327,7 +2387,7 @@ describe('ChannelSettingsDialog', () => {
       const user = await openSettingsSection('TV Show');
 
       await user.click(await screen.findByRole('button', { name: 'TV show' }));
-      await user.click(screen.getByRole('button', { name: 'Create TV folder' }));
+      await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
 
       expect(await screen.findByText(refusal)).toBeInTheDocument();
       expect(mockCreateSubfolder).toHaveBeenCalledWith('TV Shows', 'tv');

@@ -1,0 +1,101 @@
+import React from 'react';
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ServerCard } from '../ServerCard';
+import { folder, makePageValue, renderInPage } from '../../__tests__/renderPage';
+import { ServerStatus, serverStatuses } from '../../../../utils/libraryAttention';
+
+jest.mock('../PlexRefreshLine', () => ({ PlexRefreshLine: () => {
+  const React = require('react');
+  return React.createElement('div', null, 'plex refresh line');
+} }));
+jest.mock('../OverlapFixBlock', () => ({ OverlapFixBlock: () => {
+  const React = require('react');
+  return React.createElement('div', null, 'overlap fix');
+} }));
+
+const statusOf = (extra: Partial<ServerStatus>): ServerStatus => ({
+  serverType: 'jellyfin', name: 'Jellyfin', display: 'issues', word: '1 issue',
+  report: { serverType: 'jellyfin', status: 'warning', libraries: [{ id: '9', name: 'YouTube', type: 'videos', location: '/yt', relation: 'exact' }], issues: [] },
+  ...extra,
+});
+
+describe('ServerCard', () => {
+  test('marks a library-wide issue and gives its hint', () => {
+    const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nfoSaver', message: 'YouTube saves NFO files.', libraryId: '9' }] } });
+    renderInPage(<ServerCard folder={folder('Kids', { channels: 1 })} status={status} downloadsPath="/yt" />);
+    expect(screen.getByText('Library setting')).toBeInTheDocument();
+    expect(screen.getByText('In Jellyfin: Dashboard > Libraries, YouTube > Manage library, then turn off Nfo under Metadata savers.')).toBeInTheDocument();
+  });
+
+  test('no library: the line and a setup box for the folder', () => {
+    const status = statusOf({ display: 'noLibrary', word: 'No library', report: { serverType: 'jellyfin', status: 'missing', libraries: [], issues: [{ code: 'noLibrary', message: 'x' }] } });
+    renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />);
+    expect(screen.getByText('No Jellyfin Shows library holds __TV.')).toBeInTheDocument();
+    expect(screen.getByText('In Jellyfin: Dashboard > Libraries > Add Media Library')).toBeInTheDocument();
+    expect(screen.getByText('/yt/__TV')).toBeInTheDocument();
+  });
+
+  test('an unused TV shows folder with no library gets the setup box too', () => {
+    const tv = folder('TV', { layout: 'tv' });
+    const missing = { serverType: 'jellyfin' as const, status: 'missing' as const, libraries: [], issues: [{ code: 'noLibrary', message: 'x' }] };
+    const [status] = serverStatuses(tv, {
+      data: {
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/yt' }],
+        folders: [{ name: 'TV', layout: 'tv', hasFiles: false, channels: 0, servers: [missing] }],
+      },
+      loading: false, error: null, lastCheckedAt: 1,
+    }, ['jellyfin']);
+    renderInPage(<ServerCard folder={tv} status={status} downloadsPath="/yt" />);
+    expect(screen.getByText('No Jellyfin Shows library holds __TV.')).toBeInTheDocument();
+    expect(screen.getByText('Your step: Youtarr does not create media server libraries.')).toBeInTheDocument();
+    expect(screen.getByText('/yt/__TV')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I added it, check again' })).toBeInTheDocument();
+  });
+
+  test('no library for the main folder beside a TV shows folder: the line, but no setup box', () => {
+    const value = makePageValue({ folders: [folder('', { isDefault: true, channels: 1 }), folder('TV', { layout: 'tv', channels: 1 })] });
+    const status = statusOf({ display: 'noLibrary', word: 'No library', report: { serverType: 'jellyfin', status: 'missing', libraries: [], issues: [{ code: 'noLibrary', message: 'x' }] } });
+    renderInPage(<ServerCard folder={value.folders[0]} status={status} downloadsPath="/yt" />, { value });
+    expect(screen.getByText('No Jellyfin Movies library holds the main folder.')).toBeInTheDocument();
+    expect(screen.queryByText('Your step: Youtarr does not create media server libraries.')).not.toBeInTheDocument();
+  });
+
+  test('an overlap issue gets the fix block', () => {
+    const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nestedLibrary', message: 'nested', libraryId: '9' }] } });
+    renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />);
+    expect(screen.getByText('overlap fix')).toBeInTheDocument();
+  });
+
+  test('Refresh this library applies the suggested Plex mapping', async () => {
+    const value = makePageValue();
+    const status: ServerStatus = { serverType: 'plex', name: 'Plex', display: 'issues', word: '1 issue', report: {
+      serverType: 'plex', status: 'warning', libraries: [{ id: '41', name: 'YouTube TV', type: 'tv', location: 'Q:\\Y\\__TV', relation: 'exact' }],
+      issues: [{ code: 'plexMappingMissing', message: "New episodes in __TV don't refresh YouTube TV.", libraryId: '41' }],
+    } };
+    renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath={'Q:\\Y'} />, { value });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh this library' }));
+    expect(value.check.applyPlexMapping).toHaveBeenCalledWith('TV', '41');
+  });
+
+  test('a Plex card carries the refresh line, a compact one does not', () => {
+    const status: ServerStatus = { serverType: 'plex', name: 'Plex', display: 'issues', word: '1 issue', report: {
+      serverType: 'plex', status: 'warning', libraries: [{ id: '9', name: 'YouTube', type: 'videos', location: '/yt', relation: 'exact' }],
+      issues: [{ code: 'plexSeriesAgent', message: 'x', libraryId: '9' }],
+    } };
+    const { unmount } = renderInPage(<ServerCard folder={folder('Kids', { channels: 1 })} status={status} downloadsPath="/yt" />);
+    expect(screen.getByText('plex refresh line')).toBeInTheDocument();
+    unmount();
+    renderInPage(<ServerCard folder={folder('Kids', { channels: 1 })} status={status} downloadsPath="/yt" compact />);
+    expect(screen.queryByText('plex refresh line')).not.toBeInTheDocument();
+  });
+
+  test('leaves the section id off a compact card', () => {
+    const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nfoSaver', message: 'x', libraryId: '9' }] } });
+    const { unmount } = renderInPage(<ServerCard folder={folder('Kids', { channels: 1 })} status={status} downloadsPath="/yt" />);
+    expect(screen.getByRole('region', { name: 'Jellyfin' })).toHaveAttribute('id', 'server-card-jellyfin');
+    unmount();
+    renderInPage(<ServerCard folder={folder('Kids', { channels: 1 })} status={status} downloadsPath="/yt" compact />);
+    expect(screen.getByRole('region', { name: 'Jellyfin' })).not.toHaveAttribute('id');
+  });
+});

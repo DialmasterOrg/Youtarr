@@ -79,7 +79,7 @@ jest.mock('../tvShows/channelFolders', () => ({
   channelTvFolder: jest.fn(),
 }));
 
-const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 const MP3_MESSAGE = 'TV shows are video-only. Change this channel\'s download type to Video Only first.';
 const NO_TV_CHANGE = { oldTvFolder: null, newTvFolder: null, involvesTv: false, folderChanged: false };
 

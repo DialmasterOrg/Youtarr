@@ -709,7 +709,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *       200:
    *         description: Settings updated successfully
    *       400:
-   *         description: The main folder while TV show folders exist, or an MP3 download type for a channel in a TV shows folder
+   *         description: The main folder while TV shows folders exist, or an MP3 download type for a channel in a TV shows folder
    *       409:
    *         description: Downloads for the channel are in progress, or the change switches the channel between Videos and TV show while it has downloaded videos or a download runs
    *       500:

@@ -21,7 +21,7 @@ const folderChoice = {
   videosFolderProblem: jest.fn(),
   channelFolderProblem: jest.fn(),
 };
-const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV show folders are set per channel, in Channel Settings.';
+const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 
 describe('POST /api/videos/download subfolder registration', () => {
   let app;

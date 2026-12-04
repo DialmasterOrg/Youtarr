@@ -137,6 +137,7 @@ class PlexModule {
         (directory) => ({
           id: directory.key,
           title: directory.title,
+          type: directory.type,
           locations: directory.Location.map((location) => ({
             // map the Location array
             id: location.id,

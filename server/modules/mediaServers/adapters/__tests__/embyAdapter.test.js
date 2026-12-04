@@ -545,4 +545,63 @@ describe('EmbyAdapter', () => {
       await expect(adapter.fetchWatchStates()).rejects.toBeInstanceOf(MediaServerUnavailableError);
     });
   });
+
+  describe('library check', () => {
+    test('lists libraries from /Library/VirtualFolders/Query', async () => {
+      axios.get.mockResolvedValueOnce({
+        data: {
+          Items: [{
+            Name: 'TV', ItemId: '8112', CollectionType: 'tvshows', Locations: ['Q:\\Media\\__TV'],
+            LibraryOptions: { SaveLocalMetadata: true, MetadataSavers: ['Nfo'], TypeOptions: [{ Type: 'Episode', MetadataFetchers: ['TheTVDB'] }] },
+          }],
+        },
+      });
+
+      const libraries = await new EmbyAdapter(cfg).listLibraries();
+
+      expect(axios.get).toHaveBeenCalledWith('http://emby:8096/Library/VirtualFolders/Query', expect.any(Object));
+      expect(libraries).toEqual([{
+        id: '8112', name: 'TV', type: 'tv', locations: ['Q:\\Media\\__TV'], nfoSaver: true, onlineFetchers: true, inScanList: null,
+      }]);
+    });
+
+    test('rejects listing libraries when the server answers 401', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { isAxiosError: true, response: { status: 401 } }));
+
+      await expect(new EmbyAdapter(cfg).listLibraries()).rejects.toThrow('unauthorized');
+    });
+
+    test('reports inScanList against embyVideoLibraryIds', async () => {
+      axios.get.mockResolvedValueOnce({
+        data: { Items: [{ Name: 'A', ItemId: '1', CollectionType: 'movies' }, { Name: 'B', ItemId: '2', CollectionType: 'movies' }] },
+      });
+
+      const libraries = await new EmbyAdapter({ ...cfg, embyVideoLibraryIds: ['2'] }).listLibraries();
+
+      expect(libraries.map((l) => l.inScanList)).toEqual([false, true]);
+    });
+
+    test.each([
+      ['an HTML page', '<html><body>Sign in</body></html>'],
+      ['a JSON error object', { error: 'Unauthorized' }],
+    ])('rejects listing libraries when the server answers %s', async (_label, data) => {
+      axios.get.mockResolvedValueOnce({ data });
+
+      await expect(new EmbyAdapter(cfg).listLibraries()).rejects.toThrow(
+        'Emby answered with something that is not a library list. Check the server address in Youtarr\'s settings.'
+      );
+    });
+
+    test('lists no libraries when the server has none', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [], TotalRecordCount: 0 } });
+
+      expect(await new EmbyAdapter(cfg).listLibraries()).toEqual([]);
+    });
+
+    test('returns no samples when a library cannot be read', async () => {
+      axios.get.mockRejectedValueOnce(new Error('boom'));
+
+      expect(await new EmbyAdapter(cfg).sampleItemPaths({ id: '8112', type: 'tv' }, 10)).toEqual([]);
+    });
+  });
 });
