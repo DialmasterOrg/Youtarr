@@ -6,6 +6,7 @@ import { COPY_FAILED_MESSAGE } from '../../../utils/copyText';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { SETUP_SERVER_NAMES, ServerPath, SetupServer } from '../../shared/LibraryCheck/libraryTypes';
 import { SetupRows } from '../../shared/LibraryCheck/SetupRows';
+import { scanHintLine } from '../../shared/LibraryCheck/scanText';
 import { notOnDiskYet } from './serverCardRules';
 
 export const YOUR_STEP = 'Your step: Youtarr does not create media server libraries.';
@@ -26,7 +27,7 @@ export interface SetupBoxProps {
 
 /** The user's step on one server: the new library's settings (UI 5.7.2.4). */
 export function SetupBox({ server, folder, path, showCheckAgain = true, grouped = false }: SetupBoxProps) {
-  const { phone, check, notify } = useLibraryPage();
+  const { phone, check, checkFromStep, notify } = useLibraryPage();
   const name = SETUP_SERVER_NAMES[server];
   const notOnDisk = notOnDiskYet(folder);
   const onCopied = (ok: boolean) => {
@@ -42,9 +43,10 @@ export function SetupBox({ server, folder, path, showCheckAgain = true, grouped 
         <p className="text-[12.5px]">Until this library exists, episodes download but do not appear in {name}.</p>
       )}
       {notOnDisk && !grouped && <p className="text-[12.5px] text-muted-foreground">{NOT_ON_DISK}</p>}
+      {server !== 'kodi' && <p className="text-[12.5px] text-muted-foreground">{scanHintLine(server)}</p>}
       {showCheckAgain && !notOnDisk && (
         <div className="pt-0.5">
-          <Button variant="outlined" size="sm" disabled={check.loading} onClick={() => { void check.refetch(); }}
+          <Button variant="outlined" size="sm" disabled={check.loading} onClick={() => { void checkFromStep(); }}
             startIcon={check.loading ? <CircularProgress size={14} /> : <RefreshCw size={14} />}
             className={phone ? 'min-h-[44px] w-full' : 'h-[30px]'}>
             I added it, check again

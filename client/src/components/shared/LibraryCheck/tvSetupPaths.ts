@@ -151,8 +151,8 @@ export function tvFolderSteps(setup: DetectedSetup): TvFolderSteps {
     if (server.kind === 'whole' && server.whole) {
       const paths = setup.videoFolders.map((videoFolder) => folderServerPath(videoFolder.name, server.downloadsPath, server.name));
       const editWhole: ServerStep = paths.length > 0
-        ? { text: `Edit ${server.whole.name}: remove ${server.whole.location} and add your Videos folders:`, paths, after: 'It keeps its type.' }
-        : { text: `Edit ${server.whole.name}: remove ${server.whole.location} and add your Videos folders instead. It keeps its type.` };
+        ? { text: `Edit ${server.whole.name}: add your Videos folders, then remove ${server.whole.location}:`, paths, after: 'It keeps its type.' }
+        : { text: `Edit ${server.whole.name}: add your Videos folders, then remove ${server.whole.location}. It keeps its type.` };
       return { serverType: server.serverType, name: server.name, steps: [editWhole, addTv] };
     }
     const steps = [addTv];

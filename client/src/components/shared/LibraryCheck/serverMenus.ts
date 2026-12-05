@@ -24,8 +24,24 @@ export const SCAN_STEPS: Record<MediaServerType, string> = {
   emby: 'right-click the library card and choose Scan Library Files',
 };
 
-/** The overlap fix's first step: where the library's folders are edited on this server, and which folder goes. */
+const editMenu = (serverType: MediaServerType, libraryName: string): string =>
+  `In ${SERVER_NAMES[serverType]}: ${LIBRARY_LIST_MENUS[serverType]}, ${libraryName} > ${LIBRARY_EDIT_CONTROLS[serverType]}.`;
+
+/** The overlap fix's step when no Videos folder is to be added: where the library's folders are edited on this server, and which folder goes. */
 export function overlapEditStep(serverType: MediaServerType, libraryName: string, location: string): string {
-  const menu = `In ${SERVER_NAMES[serverType]}: ${LIBRARY_LIST_MENUS[serverType]}, ${libraryName} > ${LIBRARY_EDIT_CONTROLS[serverType]}.`;
+  const menu = editMenu(serverType, libraryName);
   return serverType === 'plex' ? `${menu} Remove ${location}.` : `${menu} Under Folders, remove ${location}.`;
+}
+
+/**
+ * The overlap fix's first step when there are Videos folders to add; the folders follow it. They are added before
+ * the old folder is removed (overlapRemoveStep): a scan in between would find no folder holding the videos.
+ */
+export function overlapAddStep(serverType: MediaServerType, libraryName: string): string {
+  const menu = editMenu(serverType, libraryName);
+  return serverType === 'plex' ? `${menu} Add your Videos folders:` : `${menu} Under Folders, add your Videos folders:`;
+}
+
+export function overlapRemoveStep(location: string): string {
+  return `Then remove ${location} in the same place.`;
 }

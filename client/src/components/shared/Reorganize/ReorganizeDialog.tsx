@@ -5,6 +5,7 @@ import { serverErrorMessage } from '../../../utils/requestError';
 import { useReorganizePreview } from './hooks/useReorganizePreview';
 import { useStartReorganize } from './hooks/useStartReorganize';
 import { useReorganizeRun } from './hooks/useReorganizeRun';
+import { useScanAfterRunCheck } from '../../../hooks/useScanAfterCheck';
 import ReorganizePreviewBody from './ReorganizePreviewBody';
 import ReorganizeRunBody from './ReorganizeRunBody';
 import { MAIN_FOLDER_TITLE, applyLabel, dialogTitle, runTitle } from './reorganizeText';
@@ -27,6 +28,8 @@ export interface ReorganizeDialogProps {
   /** A run the dialog shows reached a final status; once per run */
   onFinished?: (run: ReorganizeRun) => void;
   onClose: () => void;
+  /** Once the dialog has closed: where focus goes (left to Radix when not given) */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 // The text of a failed beforeApply or start: a request error's server text, else its own message.
@@ -37,7 +40,7 @@ function applyFailure(err: unknown): string {
 
 /** Review a change that moves downloaded files, start it, and follow it to its result. */
 function ReorganizeDialog({
-  open, token, change, initialRunId = null, beforeApply, onStarted, onFinished, onClose,
+  open, token, change, initialRunId = null, beforeApply, onStarted, onFinished, onClose, onCloseAutoFocus,
 }: ReorganizeDialogProps) {
   const [runId, setRunId] = useState<number | null>(open ? initialRunId : null);
   const [applying, setApplying] = useState(false);
@@ -62,6 +65,7 @@ function ReorganizeDialog({
   const { start, starting } = useStartReorganize(token);
   const runState = useReorganizeRun(token, open ? runId : null);
   const { run } = runState;
+  const { checkAgain, scanForEdit } = useScanAfterRunCheck(token, run, runState.refetch);
 
   useEffect(() => {
     if (!run || run.status === 'running' || reported.current.has(run.id)) return;
@@ -110,7 +114,7 @@ function ReorganizeDialog({
   };
 
   return (
-    <Dialog open={open} onClose={closeUnlessStarting} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={closeUnlessStarting} maxWidth="md" fullWidth onCloseAutoFocus={onCloseAutoFocus}>
       <DialogTitle onClose={closeUnlessStarting}>{reviewing ? reviewTitle : runTitle(run)}</DialogTitle>
       <DialogContent>
         {reviewing ? (
@@ -132,7 +136,8 @@ function ReorganizeDialog({
                 token={token}
                 onRetry={() => { void retry(); }}
                 retrying={runState.retrying}
-                onCheckAgain={() => { void runState.refetch(); }}
+                onCheckAgain={() => { void checkAgain(); }}
+                scanForEdit={scanForEdit}
               />
             )}
           </div>

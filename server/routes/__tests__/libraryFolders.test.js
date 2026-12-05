@@ -10,6 +10,7 @@ describe('library folder routes', () => {
   let libraryFolders;
   let folderDetail;
   let libraryCheck;
+  let libraryScanRequest;
   let verifyToken;
 
   beforeEach(() => {
@@ -21,9 +22,12 @@ describe('library folder routes', () => {
       check: jest.fn().mockResolvedValue({ servers: [], folders: [] }),
       applyPlexMapping: jest.fn().mockResolvedValue({ mappedLibraryId: '41', choice: 'library', plexSubfolderLibraryMappings: [] }),
     };
+    libraryScanRequest = {
+      requestServerScan: jest.fn().mockResolvedValue({ serverType: 'jellyfin', ok: true, error: null }),
+    };
     app = express();
     app.use(express.json());
-    app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck }));
+    app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck, libraryScanRequest }));
   });
 
   describe('GET /api/library-folders', () => {
@@ -211,6 +215,97 @@ describe('library folder routes', () => {
 
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ error: 'Failed to save the Plex library mapping' });
+      expect(logger.error).toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/library-folders/scan', () => {
+    const scan = (body) => request(app).post('/api/library-folders/scan').send(body);
+
+    test('asks the server to scan the folders and answers whether the request went through', async () => {
+      const res = await scan({ serverType: 'jellyfin', folders: ['Videos', ''] });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ serverType: 'jellyfin', ok: true, error: null });
+      expect(libraryScanRequest.requestServerScan).toHaveBeenCalledWith('jellyfin', ['Videos', ''], {});
+      expect(verifyToken).toHaveBeenCalled();
+    });
+
+    test('passes the libraries to refresh when the client names them', async () => {
+      libraryScanRequest.requestServerScan.mockResolvedValue({ serverType: 'plex', ok: true, error: null });
+
+      const res = await scan({ serverType: 'plex', folders: ['TV'], libraryIds: ['41', '7'] });
+
+      expect(res.status).toBe(200);
+      expect(libraryScanRequest.requestServerScan).toHaveBeenCalledWith('plex', ['TV'], { libraryIds: ['41', '7'] });
+    });
+
+    test.each([
+      ['not a list', '41'],
+      ['an empty list', []],
+      ['more than 20 ids', Array.from({ length: 21 }, (_, n) => String(n))],
+      ['an id with letters', ['41a']],
+      ['an id that is a number', [41]],
+      ['an empty id', ['']],
+    ])('400s libraryIds that are %s', async (_label, libraryIds) => {
+      const res = await scan({ serverType: 'plex', folders: ['TV'], libraryIds });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'libraryIds must be 1 to 20 library ids (digits)' });
+      expect(libraryScanRequest.requestServerScan).not.toHaveBeenCalled();
+    });
+
+    test('answers a request that did not go through with its plain-word reason', async () => {
+      libraryScanRequest.requestServerScan.mockResolvedValue({ serverType: 'plex', ok: false, error: 'not reachable' });
+
+      const res = await scan({ serverType: 'plex', folders: ['TV'] });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ serverType: 'plex', ok: false, error: 'not reachable' });
+    });
+
+    test('answers 409 when that server is not connected', async () => {
+      libraryScanRequest.requestServerScan.mockResolvedValue(null);
+
+      const res = await scan({ serverType: 'emby', folders: ['TV'] });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'That media server is not connected to Youtarr' });
+    });
+
+    test.each([
+      ['an unknown server type', { serverType: 'kodi', folders: ['TV'] }],
+      ['a missing server type', { folders: ['TV'] }],
+    ])('400s %s', async (_label, body) => {
+      const res = await scan(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'serverType must be plex, jellyfin or emby' });
+      expect(libraryScanRequest.requestServerScan).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['missing folders', { serverType: 'plex' }],
+      ['folders that are not a list', { serverType: 'plex', folders: 'TV' }],
+      ['an empty list', { serverType: 'plex', folders: [] }],
+      ['more than 100 folders', { serverType: 'plex', folders: Array.from({ length: 101 }, (_, n) => `F${n}`) }],
+      ['a folder that is not a string', { serverType: 'plex', folders: ['TV', 7] }],
+      ['a folder over 100 characters', { serverType: 'plex', folders: ['a'.repeat(101)] }],
+    ])('400s %s', async (_label, body) => {
+      const res = await scan(body);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'folders must be 1 to 100 folder names ("" for the main folder)' });
+      expect(libraryScanRequest.requestServerScan).not.toHaveBeenCalled();
+    });
+
+    test('answers 500 and logs for a plain error', async () => {
+      libraryScanRequest.requestServerScan.mockRejectedValue(new Error('boom'));
+
+      const res = await scan({ serverType: 'plex', folders: ['TV'] });
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ error: 'Failed to ask the media server to scan' });
       expect(logger.error).toHaveBeenCalled();
     });
   });

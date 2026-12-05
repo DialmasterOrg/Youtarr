@@ -25,6 +25,7 @@ paths:
   - "client/src/components/Settings/LibraryAttentionBadge.tsx"
   - "client/src/hooks/useLibraryFolders.ts"
   - "client/src/hooks/useLibraryCheck.ts"
+  - "client/src/hooks/useScanAfterCheck.ts"
   - "client/src/utils/libraryLayouts.ts"
   - "client/src/utils/libraryAttention.ts"
   - "client/src/types/libraryCheck.ts"
@@ -71,6 +72,9 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 ## Library folders page and library check
 
 - The library check only reads media servers, and writes config only through the add-only Plex mapping suggestion (`applyPlexMapping`).
+- The scan after a step's check is the client's own `POST /api/library-folders/scan` (`useScanAfterCheck`), sent once per server and transition, so the check stays read-only and automatic checks never scan.
+- A step's Plex scan names the libraries the check found holding the folder (`libraryIds`): a new TV shows folder is mapped only after that check, so the folder alone would refresh the default library.
+- Every library edit step adds the new folders before removing the old one: a scan in between would find no folder holding the videos, and Jellyfin and Emby can lose their watch state.
 - Each server's part of a check is limited to 30 seconds, after which that server reads unreachable and the others are still reported.
 - `libraryMatcher` (pure) finds a folder by a location ending in `__<name>` and by sampled downloads paired with Youtarr's paths by `[id]`; a stale copy in another subfolder is ignored.
 - `libraryMatcher` keeps the server's own root and separator in paths, but drops the Windows extended-length prefix (`\\?\`, `\\?\UNC\`).

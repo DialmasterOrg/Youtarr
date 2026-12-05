@@ -175,12 +175,18 @@ function isUnderway(run) {
 
 function endDetail(job, result) {
   if (job.kind !== KIND_MAIN_FOLDER) return {};
-  return {
+  const detail = {
     tvFolderCreated: Boolean(result.tvFolderCreated),
     tvFolderError: result.tvFolderError || null,
     stays: result.stays || [],
     videos: result.videos || 0,
   };
+  // Where this run's part went; the result compares it with the run's totals.
+  if (Array.isArray(result.destinations)) {
+    detail.destinations = result.destinations;
+    detail.looseVideos = result.looseVideos || 0;
+  }
+  return detail;
 }
 
 class ReorganizeRunner {
@@ -426,9 +432,7 @@ class ReorganizeRunner {
     // Also for videos whose files moved but did not finish, those moved before
     // a stop, and those a resumed run's part before the restart moved.
     if (result.youtubeIds.length > 0 || base > 0) {
-      await this._finishServers(run, base > 0 ? await this._withPartBeforeRestart(run, job, result) : result);
-      // A watching client fetches the run on the final message: once more, now with the scans stored.
-      progress.emit();
+      await this._finishServers(run, progress, base > 0 ? await this._withPartBeforeRestart(run, job, result) : result);
     }
   }
 
@@ -526,16 +530,31 @@ class ReorganizeRunner {
     }
   }
 
-  async _finishServers(run, { youtubeIds, libraryFolders }) {
+  // The scans are stored and the final message sent again as soon as the
+  // scans were requested, not after the playlist refresh that follows them.
+  async _finishServers(run, progress, { youtubeIds, libraryFolders }) {
+    let emitted = false;
+    const storeScans = async (scans) => {
+      try {
+        await runStore.mergeDetail(run, { scans });
+      } catch (err) {
+        logger.warn({ err, runId: run.id }, 'Could not record the scan requests of a move');
+      }
+      emitted = true;
+      // A watching client fetches the run on the final message: once more, now with the scans stored.
+      progress.emit();
+    };
     try {
-      const scans = await finishServers({
+      await finishServers({
         youtubeIds,
         libraryFolders,
+        onScans: storeScans,
         scheduleRestores: () => watchStatusPushBack.scheduleFollowUps(),
       });
-      await runStore.mergeDetail(run, { scans });
     } catch (err) {
-      logger.warn({ err, runId: run.id }, 'Could not ask the media servers to scan after a move');
+      logger.warn({ err, runId: run.id }, 'Could not finish the media server work after a move');
+    } finally {
+      if (!emitted) progress.emit();
     }
   }
 

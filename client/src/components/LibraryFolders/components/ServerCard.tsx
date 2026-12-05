@@ -5,6 +5,7 @@ import type { LibraryFolder } from '../../../types/tvShows';
 import { ServerStatus, listedIssues } from '../../../utils/libraryAttention';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { folderServerPath } from '../../shared/LibraryCheck/libraryTypes';
+import { scanAnswerLine } from '../../shared/LibraryCheck/scanText';
 import { holdersText, libraryTypeLabel, noLibraryLine } from '../mediaServerText';
 import { PlexRefreshLine } from './PlexRefreshLine';
 import { ServerIssue } from './ServerIssue';
@@ -34,8 +35,9 @@ export function ServerCard({ folder, status, downloadsPath, compact = false }: S
   const showPlex = !compact && status.serverType === 'plex' && showsPlexControl(folder);
   const firstHolder = report.libraries.find((library) => library.relation !== 'inside');
   const issues = listedIssues(report);
+  const scan = page.scanFor(folder.name, status.serverType);
   const hasBody = Boolean(holders && page.phone && !compact) || (compact && status.display === 'ok' && Boolean(firstHolder))
-    || issues.length > 0 || status.display === 'noLibrary' || showPlex;
+    || issues.length > 0 || status.display === 'noLibrary' || showPlex || Boolean(scan);
 
   return (
     <section id={compact ? undefined : `server-card-${status.serverType}`} aria-label={`${status.name}`}
@@ -54,6 +56,7 @@ export function ServerCard({ folder, status, downloadsPath, compact = false }: S
             {firstHolder.relation === 'covers' ? ' through the whole downloads folder' : ''}
           </p>
         )}
+        {scan && <p className="text-[12.5px] text-muted-foreground">{scanAnswerLine(scan)}</p>}
         {issues.map((issue) => (
           <ServerIssue key={`${issue.code}:${issue.libraryId ?? ''}`} folder={folder} issue={issue} status={status} downloadsPath={downloadsPath} />
         ))}

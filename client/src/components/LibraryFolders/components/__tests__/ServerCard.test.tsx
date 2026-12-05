@@ -28,6 +28,22 @@ describe('ServerCard', () => {
     expect(screen.getByText('In Jellyfin: Dashboard > Libraries, YouTube > Manage library, then turn off Nfo under Metadata savers.')).toBeInTheDocument();
   });
 
+  test('says Youtarr asked the server to scan after a step\'s check found the folder held', () => {
+    const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nfoSaver', message: 'YouTube saves NFO files.', libraryId: '9' }] } });
+    const value = makePageValue({ scanFor: () => ({ serverType: 'jellyfin' as const, ok: true, error: null }) });
+    renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />, { value });
+    expect(screen.getByText('Youtarr asked Jellyfin to scan. If videos do not show up: open the library card menu and choose Scan library.'))
+      .toBeInTheDocument();
+  });
+
+  test('the compact card in Add folder says so too', () => {
+    const status = statusOf({ display: 'ok', word: 'YouTube', report: { ...statusOf({}).report!, status: 'ok' } });
+    const value = makePageValue({ scanFor: () => ({ serverType: 'jellyfin' as const, ok: false, error: 'HTTP 503' }) });
+    renderInPage(<ServerCard folder={folder('TV', { layout: 'tv' })} status={status} downloadsPath="/yt" compact />, { value });
+    expect(screen.getByText('Youtarr could not ask Jellyfin to scan (HTTP 503). Your step: open the library card menu and choose Scan library.'))
+      .toBeInTheDocument();
+  });
+
   test('no library: the line and a setup box for the folder', () => {
     const status = statusOf({ display: 'noLibrary', word: 'No library', report: { serverType: 'jellyfin', status: 'missing', libraries: [], issues: [{ code: 'noLibrary', message: 'x' }] } });
     renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />);

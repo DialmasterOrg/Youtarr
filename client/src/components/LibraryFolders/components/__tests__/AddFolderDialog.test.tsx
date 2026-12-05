@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn(), isAxiosError: jest.fn() }));
@@ -8,6 +8,8 @@ import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
 import { AddFolderDialog } from '../dialogs/AddFolderDialog';
 import { folderNameError } from '../dialogs/AddFolderNameStep';
 import { folder, inPage, makePageValue, renderInPage } from '../../__tests__/renderPage';
+import { LibraryPageProvider, LibraryPageValue, ReviewMoveOptions, useLibraryPage } from '../../LibraryFoldersContext';
+import { Dialog } from '../../../ui';
 import type { LibraryLayout } from '../../../../types/tvShows';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 
@@ -146,6 +148,61 @@ describe('AddFolderDialog', () => {
       expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
     });
+
+    describe('focus once the move dialog over it closes', () => {
+      // The page's move dialog: a modal dialog opened over Add folder with the review's options, as index.tsx does.
+      function UnderMoveDialog({ run }: { run: ReorganizeRun }) {
+        const outer = useLibraryPage();
+        const [move, setMove] = useState<ReviewMoveOptions | null>(null);
+        const value: LibraryPageValue = { ...outer, reviewMove: (_change, options = {}) => setMove(options) };
+        return (
+          <LibraryPageProvider value={value}>
+            <AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />
+            {move && (
+              <Dialog open onClose={() => setMove(null)} aria-label="Move" onCloseAutoFocus={move.onCloseAutoFocus}>
+                <button type="button" onClick={() => move.onFinished?.(run)}>Finish move</button>
+                <button type="button" onClick={() => setMove(null)}>Close move</button>
+              </Dialog>
+            )}
+          </LibraryPageProvider>
+        );
+      }
+
+      const moveThenClose = async (run: ReorganizeRun, servers: LibraryPageValue['servers'], { finish = true } = {}) => {
+        refuseMainFolderInUse();
+        renderInPage(<UnderMoveDialog run={run} />, { value: makePageValue({
+          folders: [folder('', { isDefault: true })], servers, configuredServers: servers.map((server) => server.serverType),
+        }) });
+        await createFolder('Science');
+        await userEvent.click(await screen.findByRole('button', { name: 'Review the move' }));
+        if (finish) await userEvent.click(await screen.findByRole('button', { name: 'Finish move' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Close move' }));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Close move' })).not.toBeInTheDocument());
+      };
+
+      test('on step 2 it goes to the first server section, as when step 2 opens', async () => {
+        await moveThenClose(mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }), [{ serverType: 'plex', name: 'Plex' }]);
+        await waitFor(() => expect(screen.getByTestId('add-folder-server-plex')).toHaveFocus());
+      });
+
+      test('on step 2 with no server connected it goes to the heading', async () => {
+        await moveThenClose(mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }), []);
+        await waitFor(() => expect(screen.getByRole('heading', { name: 'Set up your media servers' })).toHaveFocus());
+      });
+
+      test('on step 1 with Review the move still shown, as after a cancelled review, it goes back to that button', async () => {
+        await moveThenClose(mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }), [{ serverType: 'plex', name: 'Plex' }],
+          { finish: false });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Review the move' })).toHaveFocus());
+      });
+
+      test('on step 1 once Review the move is gone it goes to the folder name', async () => {
+        await moveThenClose({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 },
+          [{ serverType: 'plex', name: 'Plex' }]);
+        expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.getByLabelText('Folder name')).toHaveFocus());
+      });
+    });
   });
 
   test('a server error on step 1 marks the field invalid', async () => {
@@ -262,6 +319,26 @@ describe('AddFolderDialog', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Finish later' }));
       expect(value.check.refetch).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    test('Check now that finds the folder held asks that server to scan, once', async () => {
+      const heldData = {
+        ...missingData,
+        folders: [{ ...missingData.folders[0], servers: [{
+          serverType: 'plex', status: 'ok', issues: [], plexMapping: { mappedLibraryId: null, suggestedLibraryId: '7', choice: 'none' },
+          libraries: [{ id: '7', name: 'Science Shows', type: 'tv', location: '/yt/__Science', relation: 'exact' }],
+        }] }],
+      };
+      const { dialogCheck } = await openStepTwo();
+      dialogCheck.refetch.mockResolvedValue(heldData);
+      const scans = () => axios.post.mock.calls.filter(([url]: [string]) => url === '/api/library-folders/scan');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Check now' }));
+
+      await waitFor(() => expect(scans()).toHaveLength(1));
+      expect(scans()[0]).toEqual([
+        '/api/library-folders/scan', { serverType: 'plex', folders: ['Science'], libraryIds: ['7'] }, { headers: { 'x-access-token': 'token' } },
+      ]);
     });
 
     test('sends nothing when the dialog check was not run again, then Done', async () => {

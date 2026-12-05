@@ -1,13 +1,14 @@
 import type { LibraryLayout } from '../../../types/tvShows';
 import type { MediaServerType } from '../../../types/libraryCheck';
 import type {
-  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeFailure, ReorganizeKind, ReorganizeLibraryEdit,
-  ReorganizePreview, ReorganizeProblem, ReorganizeProblemKind, ReorganizeProgressMessage, ReorganizeRun, ReorganizeScan,
-  WatchRestoreProgress,
+  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeDestination, ReorganizeFailure, ReorganizeKind,
+  ReorganizeLibraryEdit, ReorganizePreview, ReorganizeProblem, ReorganizeProblemKind, ReorganizeProgressMessage, ReorganizeRun,
+  ReorganizeScan, WatchRestoreProgress,
 } from '../../../types/reorganize';
 import { SERVER_NAMES, joinNames } from '../../../utils/libraryAttention';
 import { folderKey } from '../../../utils/libraryLayouts';
-import { LIBRARY_EDIT_CONTROLS, LIBRARY_LIST_MENUS, SCAN_STEPS } from '../LibraryCheck/serverMenus';
+import { LIBRARY_EDIT_CONTROLS, LIBRARY_LIST_MENUS } from '../LibraryCheck/serverMenus';
+import { scanFailedLine } from '../LibraryCheck/scanText';
 
 /** The words of a move: the review, its progress and result, and the banner. */
 
@@ -231,20 +232,52 @@ export function nothingMovedLine(layout: LibraryLayout, folder: string): string 
     : `This channel is set to Videos, but its existing videos are still in ${folderLabel(folder)}. Retry, or switch it back to TV show.`;
 }
 
-function mainFolderResult(run: ReorganizeRun): string[] {
-  const target = folderLabel(run.detail.target ?? '');
-  const tvFolder = folderLabel(run.detail.tvFolder ?? '');
-  // An older run has no video count.
+const total = (destinations: ReorganizeDestination[], count: 'folders' | 'videos'): number =>
+  destinations.reduce((sum, destination) => sum + destination[count], 0);
+
+// A destination that received videos but no complete folder (one failed part way) names no folders.
+function destinationLine({ folder, folders, videos }: ReorganizeDestination): string {
+  const moved = folders > 0 ? `${countOf(folders, 'folder')} (${countOf(videos, 'video')})` : countOf(videos, 'video');
+  return `Youtarr moved ${moved} into ${folderLabel(folder)}.`;
+}
+
+/**
+ * One line per place the run put things: the target, the other Videos
+ * folders by name, then the videos saved directly in the downloads folder.
+ * Null when the run has no breakdown, or one that does not add up to its
+ * totals (a resumed run's counts include the part before the restart).
+ */
+function destinationLines(run: ReorganizeRun): string[] | null {
+  const { destinations, looseVideos, videos, target = '' } = run.detail;
+  if (!Array.isArray(destinations) || !Number.isInteger(looseVideos) || !Number.isInteger(videos)) return null;
+  const loose = looseVideos ?? 0;
+  if (total(destinations, 'folders') + loose !== run.moved || total(destinations, 'videos') + loose !== videos) return null;
+  const isTarget = (destination: ReorganizeDestination) => folderKey(destination.folder) === folderKey(target);
+  const lines = destinations
+    .filter((destination) => destination.folders > 0 || destination.videos > 0)
+    .sort((a, b) => Number(isTarget(b)) - Number(isTarget(a)) || a.folder.localeCompare(b.folder))
+    .map(destinationLine);
+  if (loose > 0) lines.push(`Youtarr moved ${countOf(loose, 'video')} saved directly in the downloads folder into ${folderLabel(target)}.`);
+  return lines;
+}
+
+// Without a breakdown to trust: the run's own totals, the video count left out on an older run without one.
+function movedOutLine(run: ReorganizeRun): string[] {
+  if (run.moved === 0) return [];
   const videos = Number.isInteger(run.detail.videos) ? ` (${countOf(run.detail.videos ?? 0, 'video')})` : '';
-  const moved = `Youtarr moved ${countOf(run.moved, 'folder')}${videos} into ${target}`;
-  if (run.detail.tvFolderCreated === false || (run.status !== 'completed' && run.detail.tvFolderCreated === undefined)) {
-    if (run.failed > 0) {
-      return [`${countOf(run.failed, 'folder')} not moved yet, so ${tvFolder} was not created. Retry finishes the move.`];
-    }
-    return [`${moved}.`];
+  return [`Youtarr moved ${countOf(run.moved, 'folder')}${videos} out of the main folder.`];
+}
+
+function mainFolderResult(run: ReorganizeRun): string[] {
+  const tvFolder = folderLabel(run.detail.tvFolder ?? '');
+  const created = !(run.detail.tvFolderCreated === false || (run.status !== 'completed' && run.detail.tvFolderCreated === undefined));
+  if (!created && run.failed > 0) {
+    return [`${countOf(run.failed, 'folder')} not moved yet, so ${tvFolder} was not created. Retry finishes the move.`];
   }
-  const done = `${moved} and created ${tvFolder}.`;
-  return run.failed > 0 ? [done, 'Not moved yet:'] : [done];
+  const lines = destinationLines(run) ?? movedOutLine(run);
+  if (!created) return lines;
+  lines.push(`Youtarr created the TV shows folder ${tvFolder}.`);
+  return run.failed > 0 ? [...lines, 'Not moved yet:'] : lines;
 }
 
 /** The result above the list of what did not move; the last line heads that list when there is one. */
@@ -266,9 +299,8 @@ export function failureLine(failure: ReorganizeFailure): string {
 }
 
 export function scanLine(scan: ReorganizeScan): string {
-  const server = serverName(scan.serverType);
-  if (scan.ok) return `Youtarr asked ${server} to scan.`;
-  return `Youtarr could not ask ${server} to scan (${scan.error ?? 'request failed'}). Your step: ${SCAN_STEPS[scan.serverType]}.`;
+  if (scan.ok) return `Youtarr asked ${serverName(scan.serverType)} to scan.`;
+  return scanFailedLine(scan.serverType, scan.error);
 }
 
 export function watchRestoreLine(progress: WatchRestoreProgress): string {
@@ -319,6 +351,8 @@ export function genericEditLine(ownBase: string, folderCount: number): { lead: s
 }
 
 export const OWN_PATH_CAVEAT = 'This is the path Youtarr was set up with. The path on your media server may be different.';
+/** After the generic edit: Youtarr knows no server to ask to scan. */
+export const GENERIC_SCAN_STEP = 'Then scan that library on your media server, so it finds the videos at their new place.';
 
 /* --- Banner --- */
 

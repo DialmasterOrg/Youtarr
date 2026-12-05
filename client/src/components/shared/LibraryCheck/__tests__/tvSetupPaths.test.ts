@@ -66,7 +66,7 @@ describe('tvSetupPaths', () => {
       check(true, 'Q:\\Youtube_test', 'Q:\\Youtube_test'), servers);
     const [edit, add] = tvFolderSteps(setup).servers[0].steps;
     expect(edit).toMatchObject({
-      text: 'Edit YouTube: remove Q:\\Youtube_test and add your Videos folders:',
+      text: 'Edit YouTube: add your Videos folders, then remove Q:\\Youtube_test:',
       paths: [{ text: 'Q:\\Youtube_test\\__Kids', copyable: true }, { text: 'Q:\\Youtube_test\\__Videos', copyable: true }],
       after: 'It keeps its type.',
     });
@@ -76,7 +76,7 @@ describe('tvSetupPaths', () => {
 
   test('a whole-folder library with no Videos folder in use says so in one sentence', () => {
     const [edit] = tvFolderSteps(detectSetup([f('')], check(true), servers)).servers[0].steps;
-    expect(edit.text).toBe('Edit YouTube: remove /yt and add your Videos folders instead. It keeps its type.');
+    expect(edit.text).toBe('Edit YouTube: add your Videos folders, then remove /yt. It keeps its type.');
   });
 
   test('a server with no library found also needs one for the Videos folders', () => {

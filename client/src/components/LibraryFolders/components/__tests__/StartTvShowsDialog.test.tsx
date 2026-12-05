@@ -74,7 +74,7 @@ describe('StartTvShowsDialog', () => {
       check: { ...makePageValue().check, data: jellyfinWhole },
     }));
     expect(screen.getByRole('heading', { name: 'On Jellyfin' })).toBeInTheDocument();
-    expect(screen.getByText('Edit YouTube: remove Q:\\Youtube_test and add your Videos folders:')).toBeInTheDocument();
+    expect(screen.getByText('Edit YouTube: add your Videos folders, then remove Q:\\Youtube_test:')).toBeInTheDocument();
     expect(screen.getByText('Q:\\Youtube_test\\__Kids')).toBeInTheDocument();
     expect(screen.getByText('Q:\\Youtube_test\\__Videos')).toBeInTheDocument();
     expect(screen.getByText('Add a Shows library for the new TV shows folder only:')).toBeInTheDocument();

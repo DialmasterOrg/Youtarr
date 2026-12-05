@@ -344,26 +344,107 @@ describe('reorganizeText', () => {
       expect(resultLines(run({ status: 'failed', moved: 0, failed: 12, detail }))).toEqual(['12 videos not moved yet']);
     });
 
-    test('a main folder move counts its folders and videos', () => {
-      const detail = { target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true, videos: 40 };
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', total: 3, moved: 3, detail })))
-        .toEqual(['Youtarr moved 3 folders (40 videos) into __Videos and created __TV Shows.']);
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', total: 1, moved: 1, detail: { ...detail, videos: 1 } })))
-        .toEqual(['Youtarr moved 1 folder (1 video) into __Videos and created __TV Shows.']);
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', status: 'partial', total: 3, moved: 1, failed: 2, detail: { ...detail, tvFolderCreated: false } })))
-        .toEqual(['2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.']);
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', status: 'partial', total: 3, moved: 2, failed: 1, detail })))
-        .toEqual(['Youtarr moved 2 folders (40 videos) into __Videos and created __TV Shows.', 'Not moved yet:']);
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', status: 'partial', total: 3, moved: 3, detail: { ...detail, tvFolderCreated: false } })))
-        .toEqual(['Youtarr moved 3 folders (40 videos) into __Videos.']);
-    });
+    describe('a main folder move', () => {
+      const base = { target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true };
+      const mainRun = (overrides: Partial<ReorganizeRun>) => run({ kind: 'mainFolder', scope: '', ...overrides });
+      // Chan A into __Videos, Chan K into __Issue1100, 3 videos saved directly in the downloads folder.
+      const detail = {
+        ...base,
+        videos: 8,
+        destinations: [{ folder: 'Issue1100', folders: 1, videos: 2 }, { folder: 'Videos', folders: 1, videos: 3 }],
+        looseVideos: 3,
+      };
 
-    test('an older main folder run without a video count leaves the bracket out', () => {
-      const detail = { target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true };
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', total: 3, moved: 3, detail })))
-        .toEqual(['Youtarr moved 3 folders into __Videos and created __TV Shows.']);
-      expect(resultLines(run({ kind: 'mainFolder', scope: '', status: 'partial', total: 3, moved: 3, detail: { ...detail, tvFolderCreated: false } })))
-        .toEqual(['Youtarr moved 3 folders into __Videos.']);
+      test('names each place things went, the target first, then the videos saved directly in the downloads folder', () => {
+        expect(resultLines(mainRun({ total: 5, moved: 5, detail }))).toEqual([
+          'Youtarr moved 1 folder (3 videos) into __Videos.',
+          'Youtarr moved 1 folder (2 videos) into __Issue1100.',
+          'Youtarr moved 3 videos saved directly in the downloads folder into __Videos.',
+          'Youtarr created the TV shows folder __TV Shows.',
+        ]);
+      });
+
+      test('sorts the other Videos folders by name and counts in the plural', () => {
+        const destinations = [
+          { folder: 'Kids', folders: 2, videos: 7 }, { folder: 'Videos', folders: 12, videos: 340 }, { folder: 'Archive', folders: 1, videos: 1 },
+        ];
+        expect(resultLines(mainRun({ total: 15, moved: 15, detail: { ...base, videos: 348, destinations, looseVideos: 0 } }))).toEqual([
+          'Youtarr moved 12 folders (340 videos) into __Videos.',
+          'Youtarr moved 1 folder (1 video) into __Archive.',
+          'Youtarr moved 2 folders (7 videos) into __Kids.',
+          'Youtarr created the TV shows folder __TV Shows.',
+        ]);
+      });
+
+      test('names the videos a folder that failed part way left in a Videos folder without counting it as a folder', () => {
+        const destinations = [{ folder: 'Videos', folders: 0, videos: 2 }];
+        expect(resultLines(mainRun({
+          status: 'partial', total: 1, moved: 0, failed: 1, detail: { ...base, videos: 2, destinations, looseVideos: 0 },
+        }))).toEqual([
+          'Youtarr moved 2 videos into __Videos.',
+          'Youtarr created the TV shows folder __TV Shows.',
+          'Not moved yet:',
+        ]);
+      });
+
+      test('says only that the TV shows folder was created when nothing moved', () => {
+        expect(resultLines(mainRun({ total: 0, moved: 0, detail: { ...base, videos: 0, destinations: [], looseVideos: 0 } })))
+          .toEqual(['Youtarr created the TV shows folder __TV Shows.']);
+        expect(resultLines(mainRun({ total: 0, moved: 0, detail: { ...base, videos: 0 } })))
+          .toEqual(['Youtarr created the TV shows folder __TV Shows.']);
+      });
+
+      test('names what did not move once the TV shows folder was created', () => {
+        expect(resultLines(mainRun({
+          status: 'partial', total: 6, moved: 5, failed: 1, detail,
+        }))).toEqual([
+          'Youtarr moved 1 folder (3 videos) into __Videos.',
+          'Youtarr moved 1 folder (2 videos) into __Issue1100.',
+          'Youtarr moved 3 videos saved directly in the downloads folder into __Videos.',
+          'Youtarr created the TV shows folder __TV Shows.',
+          'Not moved yet:',
+        ]);
+      });
+
+      test('says why the TV shows folder was not created while something did not move', () => {
+        expect(resultLines(mainRun({ status: 'partial', total: 7, moved: 5, failed: 2, detail: { ...detail, tvFolderCreated: false } })))
+          .toEqual(['2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.']);
+      });
+
+      test('names where things went without the TV shows folder line when it was not created', () => {
+        expect(resultLines(mainRun({ status: 'partial', total: 5, moved: 5, detail: { ...detail, tvFolderCreated: false } }))).toEqual([
+          'Youtarr moved 1 folder (3 videos) into __Videos.',
+          'Youtarr moved 1 folder (2 videos) into __Issue1100.',
+          'Youtarr moved 3 videos saved directly in the downloads folder into __Videos.',
+        ]);
+      });
+
+      test('counts out of the main folder when the breakdown does not add up to the run, as after a restart', () => {
+        expect(resultLines(mainRun({ total: 7, moved: 7, detail: { ...detail, videos: 12 } }))).toEqual([
+          'Youtarr moved 7 folders (12 videos) out of the main folder.',
+          'Youtarr created the TV shows folder __TV Shows.',
+        ]);
+        expect(resultLines(mainRun({ total: 7, moved: 7, detail }))).toEqual([
+          'Youtarr moved 7 folders (8 videos) out of the main folder.',
+          'Youtarr created the TV shows folder __TV Shows.',
+        ]);
+      });
+
+      test('counts out of the main folder for an older run without a breakdown', () => {
+        expect(resultLines(mainRun({ total: 2, moved: 2, detail: { ...base, videos: 5 } }))).toEqual([
+          'Youtarr moved 2 folders (5 videos) out of the main folder.',
+          'Youtarr created the TV shows folder __TV Shows.',
+        ]);
+        expect(resultLines(mainRun({ total: 1, moved: 1, detail: { ...base, videos: 1 } })))
+          .toEqual(['Youtarr moved 1 folder (1 video) out of the main folder.', 'Youtarr created the TV shows folder __TV Shows.']);
+      });
+
+      test('leaves the video count out for an older run without one', () => {
+        expect(resultLines(mainRun({ total: 3, moved: 3, detail: base })))
+          .toEqual(['Youtarr moved 3 folders out of the main folder.', 'Youtarr created the TV shows folder __TV Shows.']);
+        expect(resultLines(mainRun({ status: 'partial', total: 3, moved: 3, detail: { ...base, tvFolderCreated: false } })))
+          .toEqual(['Youtarr moved 3 folders out of the main folder.']);
+      });
     });
 
     test('a failure names its video or folder', () => {

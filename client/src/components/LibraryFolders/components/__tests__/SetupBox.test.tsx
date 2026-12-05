@@ -20,7 +20,18 @@ describe('SetupBox', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Q:\\Y\\__TV');
     expect(value.notify).toHaveBeenCalledWith('Copied');
     await userEvent.click(screen.getByRole('button', { name: 'I added it, check again' }));
-    expect(value.check.refetch).toHaveBeenCalled();
+    expect(value.checkFromStep).toHaveBeenCalled();
+    expect(value.check.refetch).not.toHaveBeenCalled();
+  });
+
+  test('ends the step with the server\'s scan menu', () => {
+    renderInPage(<SetupBox server="emby" folder={tvShows} path={folderServerPath('TV Shows', null, 'Emby')} />);
+    expect(screen.getByText('If videos do not show up in Emby afterwards: right-click the library card and choose Scan Library Files.')).toBeInTheDocument();
+  });
+
+  test('a grouped box ends with the scan menu too', () => {
+    renderInPage(<SetupBox server="jellyfin" folder={tvShows} showCheckAgain={false} grouped path={folderServerPath('TV Shows', null, 'Jellyfin')} />);
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
   });
 
   test('a failed copy is reported as an error', async () => {
@@ -93,6 +104,7 @@ describe('SetupBox', () => {
     renderInPage(<SetupBox server="kodi" folder={tvShows} showCheckAgain={false} path={folderServerPath('TV Shows', null, 'Kodi')} />);
     expect(screen.getByText('In Kodi: add a video source')).toBeInTheDocument();
     expect(screen.queryByText(/episodes download but do not appear/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/If videos do not show up/)).not.toBeInTheDocument();
   });
 
   test('without the check-again button, a box only lists the steps', () => {

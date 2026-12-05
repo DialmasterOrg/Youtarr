@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { Box, Button, Typography } from '../../ui';
 import { CheckCircle, Info, Warning, XCircle } from '../../../lib/icons';
 import {
-  LibraryCheckFolder, LibraryCheckServer, LibraryCheckServerReport, MediaServerType,
+  LibraryCheckFolder, LibraryCheckServer, LibraryCheckServerReport, LibraryScanAnswer, MediaServerType,
 } from '../../../types/libraryCheck';
 import { SERVER_NAMES } from '../../../utils/libraryAttention';
 import { issueHint } from './issueHints';
+import { scanAnswerLine, scanHintLine } from './scanText';
 import { SetupRows } from './SetupRows';
 import { folderServerPath } from './libraryTypes';
 
@@ -38,10 +39,14 @@ export interface LibraryCheckNotesProps {
   servers: LibraryCheckServer[];
   /** Offer to map a TV folder to the Plex library that holds it, so new episodes refresh it */
   onApplyPlexMapping?: (folder: string, libraryId: string) => Promise<void>;
+  /** End each library setup with the server's scan menu */
+  scanHint?: boolean;
+  /** Youtarr's scan request for the folder on a server after a step's check, shown under that server */
+  scanFor?: (folder: string, serverType: MediaServerType) => LibraryScanAnswer | null;
 }
 
 /** What each media server's libraries do with one library folder, and what to set up where a TV shows folder has no library. */
-export function LibraryCheckNotes({ folder, servers, onApplyPlexMapping }: LibraryCheckNotesProps) {
+export function LibraryCheckNotes({ folder, servers, onApplyPlexMapping, scanHint = false, scanFor }: LibraryCheckNotesProps) {
   const [mapping, setMapping] = useState(false);
   const [mappingError, setMappingError] = useState<string | null>(null);
   const serverOf = (serverType: MediaServerType) => servers.find((server) => server.serverType === serverType);
@@ -71,6 +76,7 @@ export function LibraryCheckNotes({ folder, servers, onApplyPlexMapping }: Libra
       <Box component="ul" aria-label={`Media server libraries for ${folderLabel(folder.name)}`} className="m-0 flex list-none flex-col gap-1.5 p-0">
         {reports.map((report) => {
           const serverName = nameOf(report.serverType);
+          const scan = scanFor?.(folder.name, report.serverType) ?? null;
           return (
             <li key={report.serverType} className="flex gap-2">
               <StatusIcon status={report.status} />
@@ -107,8 +113,12 @@ export function LibraryCheckNotes({ folder, servers, onApplyPlexMapping }: Libra
                       layout="tv"
                       path={folderServerPath(folder.name, serverOf(report.serverType)?.downloadsPath, serverName)}
                     />
+                    {scanHint && !scan && (
+                      <Typography variant="caption" color="text.secondary" className="block">{scanHintLine(report.serverType)}</Typography>
+                    )}
                   </Box>
                 )}
+                {scan && <Typography variant="caption" color="text.secondary" className="block">{scanAnswerLine(scan)}</Typography>}
                 {report.serverType === 'plex' && mappingError && (
                   <Typography variant="caption" color="error" className="block">{mappingError}</Typography>
                 )}

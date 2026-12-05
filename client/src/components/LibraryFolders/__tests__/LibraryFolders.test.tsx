@@ -21,6 +21,7 @@ const axios = require('axios');
 const SUMMARY_URL = '/api/tv/reorganize/summary';
 const mockMoveFinished = jest.fn();
 const mockClosedWhileRunning = jest.fn();
+const mockCloseAutoFocus = jest.fn();
 const mockFinishedRun = {
   id: 3, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 1, moved: 1, failed: 0, error: null,
   startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: { target: 'Videos', tvFolder: 'Shows', tvFolderCreated: true },
@@ -28,13 +29,15 @@ const mockFinishedRun = {
 
 jest.mock('../../shared/Reorganize', () => ({
   ...jest.requireActual('../../shared/Reorganize'),
-  ReorganizeDialog: ({ change, initialRunId, onStarted, onFinished, onClose }: {
+  ReorganizeDialog: ({ change, initialRunId, onStarted, onFinished, onClose, onCloseAutoFocus }: {
     change: { tvFolder?: string } | null; initialRunId?: number | null; onStarted?: (runId: number, started: unknown) => void;
-    onFinished?: (run: unknown) => void; onClose: () => void;
+    onFinished?: (run: unknown) => void; onClose: () => void; onCloseAutoFocus?: (event: Event) => void;
   }) => {
     const React = require('react');
     return React.createElement('div', null,
       React.createElement('p', null, change ? `move review ${change.tvFolder}` : `move run ${initialRunId}`),
+      React.createElement('p', null, `close focus ${onCloseAutoFocus ? 'given' : 'left to Radix'}`),
+      React.createElement('button', { type: 'button', onClick: () => onCloseAutoFocus?.(new Event('close')) }, 'Run close focus'),
       React.createElement('button', { type: 'button', onClick: () => onStarted?.(3, change) }, 'Start move'),
       React.createElement('button', { type: 'button', onClick: () => onFinished?.(mockFinishedRun) }, 'Finish move'),
       React.createElement('button', { type: 'button', onClick: onClose }, 'Close move'));
@@ -59,7 +62,7 @@ jest.mock('../components/FolderInspector', () => ({ FolderInspector: ({ folder: 
     React.createElement('button', {
       type: 'button',
       onClick: () => page.reviewMove({ kind: 'mainFolder', tvFolder: 'Shows' }, {
-        onFinished: mockMoveFinished, onClosedWhileRunning: mockClosedWhileRunning,
+        onFinished: mockMoveFinished, onClosedWhileRunning: mockClosedWhileRunning, onCloseAutoFocus: mockCloseAutoFocus,
       }),
     }, 'Review a move'));
 } }));
@@ -133,6 +136,7 @@ describe('LibraryFolders page', () => {
     axios.get.mockReturnValue(new Promise(() => undefined));
     mockMoveFinished.mockReset();
     mockClosedWhileRunning.mockReset();
+    mockCloseAutoFocus.mockReset();
     socket = createMockWebSocketContext();
   });
 
@@ -151,6 +155,18 @@ describe('LibraryFolders page', () => {
     expect(screen.getByText('move run 5')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close move' }));
     expect(screen.queryByText('move run 5')).not.toBeInTheDocument();
+  });
+
+  test('the move dialog takes where focus goes after it from the review that opened it, and leaves it to Radix otherwise', async () => {
+    renderAt('/settings/library', 1100);
+    await userEvent.click(await screen.findByRole('button', { name: 'Review a move' }));
+    expect(screen.getByText('close focus given')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Run close focus' }));
+    expect(mockCloseAutoFocus).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Close move' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open last move' }));
+    expect(screen.getByText('close focus left to Radix')).toBeInTheDocument();
   });
 
   const listen = () => {

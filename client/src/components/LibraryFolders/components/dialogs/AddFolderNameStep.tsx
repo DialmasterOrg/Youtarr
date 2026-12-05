@@ -62,10 +62,14 @@ export interface AddFolderNameStepProps {
   onReviewMove?: () => void;
   onNameChange: (name: string) => void;
   onLayoutChange: (layout: LibraryLayout) => void;
+  /** The name field, which the step focuses when it opens */
+  inputRef?: React.Ref<HTMLInputElement>;
+  /** The Review the move button, while it is shown */
+  reviewMoveRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function AddFolderNameStep({
-  name, layout, error, mainFolder = null, onReviewMove, onNameChange, onLayoutChange,
+  name, layout, error, mainFolder = null, onReviewMove, onNameChange, onLayoutChange, inputRef, reviewMoveRef,
 }: AddFolderNameStepProps) {
   const page = useLibraryPage();
   const inputId = useId();
@@ -86,7 +90,7 @@ export function AddFolderNameStep({
         <label htmlFor={inputId} className="text-[13px] font-semibold">Folder name</label>
         <div className={cn('mt-1 flex items-center rounded-ui border', error ? 'border-destructive' : 'border-border', page.phone ? 'h-11' : 'h-[38px]')}>
           <span aria-hidden="true" className="pl-2.5 font-mono text-muted-foreground">__</span>
-          <input id={inputId} autoFocus value={name} onChange={(event) => onNameChange(event.target.value)}
+          <input ref={inputRef} id={inputId} autoFocus value={name} onChange={(event) => onNameChange(event.target.value)}
             placeholder={layout === 'tv' ? 'Science Shows' : 'Cooking'} aria-invalid={error ? 'true' : undefined} aria-describedby={helpId}
             className={cn('h-full min-w-0 flex-1 bg-transparent px-1 outline-none', page.phone && 'text-base')} />
         </div>
@@ -99,7 +103,7 @@ export function AddFolderNameStep({
           ) : <p>{help}</p>}
         </div>
         {error && mainFolder && onReviewMove && (
-          <Button variant="outlined" size="sm" onClick={onReviewMove} className={cn('mt-1.5', page.phone && 'min-h-[44px] w-full')}>
+          <Button ref={reviewMoveRef} variant="outlined" size="sm" onClick={onReviewMove} className={cn('mt-1.5', page.phone && 'min-h-[44px] w-full')}>
             Review the move
           </Button>
         )}

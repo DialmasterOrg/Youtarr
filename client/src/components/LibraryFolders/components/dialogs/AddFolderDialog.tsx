@@ -5,6 +5,7 @@ import { cn } from '../../../../lib/cn';
 import type { LibraryLayout } from '../../../../types/tvShows';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
+import { useScanAfterCheck } from '../../../../hooks/useScanAfterCheck';
 import { checkStatus } from '../../../../utils/libraryAttention';
 import { useNow } from '../../../Configuration/hooks/useNow';
 import { useLibraryPage } from '../../LibraryFoldersContext';
@@ -43,6 +44,11 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
       return scopedCheck.refetch();
     },
   };
+  // The step's own scan requests, kept while the dialog is open.
+  const stepCheck = useScanAfterCheck(page.token, check);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const reviewMoveRef = useRef<HTMLButtonElement>(null);
+  const serversStepFocus = useRef<(() => void) | null>(null);
 
   // Reset on close, so reopening never paints the previous step; a typed name survives an initialLayout change while open.
   useEffect(() => {
@@ -81,6 +87,15 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
     }
   };
 
+  // The move dialog has no trigger to give focus back to: focus goes back to Review the move while it is shown,
+  // else where entering the current step puts it (a finished move removes the button).
+  const focusCurrentStep = (event: Event) => {
+    event.preventDefault();
+    if (serversStepFocus.current) serversStepFocus.current();
+    else if (reviewMoveRef.current) reviewMoveRef.current.focus();
+    else nameInputRef.current?.focus();
+  };
+
   // The main folder move ends by creating the TV shows folder; once it has, go on as after a create, whatever the status.
   // Left running in the background, it brings the new folders into the page when it ends; step 1 would only be refused.
   const reviewMove = () => {
@@ -95,6 +110,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
         setCreated({ name: createdName, layout: 'tv', created: true });
       },
       onClosedWhileRunning: close,
+      onCloseAutoFocus: focusCurrentStep,
     });
   };
 
@@ -117,10 +133,11 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
         <li aria-current={created ? 'step' : undefined} className={stepClass(Boolean(created))}>{circle(2, false, Boolean(created))}Media servers</li>
       </ol>
       {created ? (
-        <AddFolderServersStep name={created.name} layout={created.layout} check={check} onClose={close} />
+        <AddFolderServersStep name={created.name} layout={created.layout} check={check} stepCheck={stepCheck}
+          entryFocusRef={serversStepFocus} onClose={close} />
       ) : (
         <AddFolderNameStep name={name} layout={layout} error={nameError} mainFolder={serverError ? mainFolder : null}
-          onReviewMove={reviewMove}
+          onReviewMove={reviewMove} inputRef={nameInputRef} reviewMoveRef={reviewMoveRef}
           onNameChange={(next) => { setName(next); clearRefusal(); }}
           onLayoutChange={(next) => { setLayoutChoice(next); clearRefusal(); }} />
       )}
@@ -129,7 +146,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
           <>
             {page.servers.length > 0 && (
               <>
-                <Button variant="outlined" disabled={check.loading} onClick={() => { void check.refetch(); }} className={full}
+                <Button variant="outlined" disabled={check.loading} onClick={() => { void stepCheck.checkFromStep(); }} className={full}
                   startIcon={check.loading ? <CircularProgress size={14} /> : <RefreshCw size={14} />}>
                   {check.loading ? 'Checking...' : 'Check now'}
                 </Button>

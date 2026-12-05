@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import WebSocketContext from '../../../../contexts/WebSocketContext';
@@ -350,6 +350,66 @@ describe('ReorganizeDialog', () => {
     axios.get.mockResolvedValue({ data: done });
     act(() => deliverSocketMessage(socket, finalMessage(9, { kind: 'mainFolder', scope: '', total: 0, moved: 0 })));
     await waitFor(() => expect(onFinished).toHaveBeenCalledWith(done));
+  });
+
+  describe('Check again in a main folder move result', () => {
+    const EDIT = {
+      serverType: 'jellyfin' as const, serverName: 'Jellyfin', downloadsPath: 'Q:\\Y', libraryId: '1', libraryName: 'Youtarr',
+      location: 'Q:\\Y', state: 'todo' as const, videosFolders: ['Videos', 'Kids'],
+    };
+    const resultWith = (state: 'todo' | 'done') => ({
+      ...RUN, id: 9, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 1, moved: 1,
+      detail: {
+        target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true, videos: 3,
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', downloadsPath: 'Q:\\Y', rootLibraries: [] }],
+      },
+      libraryEdits: [{ ...EDIT, state }],
+    });
+    const HINT = 'If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.';
+
+    test('asks the server of an edit that turned Done to scan, once, and says so under the edit', async () => {
+      axios.get.mockResolvedValue({ data: resultWith('todo') });
+      axios.post.mockResolvedValue({ data: { serverType: 'jellyfin', ok: true, error: null } });
+      renderDialog({ change: null, initialRunId: 9 });
+      expect(await screen.findByText(HINT)).toBeInTheDocument();
+
+      axios.get.mockResolvedValue({ data: resultWith('done') });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Check again' }));
+
+      const edits = screen.getByRole('list', { name: 'Library edits' });
+      expect(await within(edits).findByText('Youtarr asked Jellyfin to scan. If videos do not show up: '
+        + 'open the library card menu and choose Scan library.')).toBeInTheDocument();
+      expect(within(edits).queryByText(HINT)).not.toBeInTheDocument();
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post).toHaveBeenCalledWith('/api/library-folders/scan', { serverType: 'jellyfin', folders: ['Videos', 'Kids'] },
+        { headers: { 'x-access-token': 'token' } });
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Check again' }));
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+
+    test('asks nothing for an edit that was Done already', async () => {
+      axios.get.mockResolvedValue({ data: resultWith('done') });
+      renderDialog({ change: null, initialRunId: 9 });
+      await screen.findByText('Done');
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Check again' }));
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(screen.getByText(HINT)).toBeInTheDocument();
+    });
+  });
+
+  test('hands where focus goes once it has closed to the dialog', async () => {
+    const onCloseAutoFocus = jest.fn();
+    const { rerender } = renderDialog({ change: null, initialRunId: 7, onCloseAutoFocus });
+    await screen.findByText('Moving 0 of 2 videos...');
+
+    rerender({ open: false, change: null, initialRunId: 7, onCloseAutoFocus });
+
+    await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledTimes(1));
   });
 
   test('a channel change with nothing to move saves the switch and closes', async () => {

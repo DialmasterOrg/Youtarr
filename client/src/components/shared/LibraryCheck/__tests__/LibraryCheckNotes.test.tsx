@@ -37,6 +37,31 @@ function itemFor(serverName: string): HTMLElement {
 }
 
 describe('LibraryCheckNotes', () => {
+  describe('the scan after a library step', () => {
+    const HINT = 'If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.';
+
+    test('is not named by default, as in the move review', () => {
+      render(<LibraryCheckNotes folder={tvFolder([missingJellyfin])} servers={SERVERS} />);
+
+      expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    });
+
+    test('ends a server\'s library setup with its scan menu when asked', () => {
+      render(<LibraryCheckNotes folder={tvFolder([missingJellyfin])} servers={SERVERS} scanHint />);
+
+      expect(within(itemFor('Jellyfin')).getByText(HINT)).toBeInTheDocument();
+    });
+
+    test('says under a server what came of Youtarr\'s scan request', () => {
+      const scanFor = jest.fn(() => ({ serverType: 'plex' as const, ok: true, error: null }));
+      render(<LibraryCheckNotes folder={tvFolder([report({})])} servers={SERVERS} scanHint scanFor={scanFor} />);
+
+      expect(within(itemFor('Plex')).getByText('Youtarr asked Plex to scan. If videos do not show up: '
+        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+      expect(scanFor).toHaveBeenCalledWith('TV', 'plex');
+    });
+  });
+
   test('names the library that holds the folder on each server', () => {
     render(<LibraryCheckNotes folder={tvFolder([report({})])} servers={SERVERS} />);
 

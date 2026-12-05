@@ -15,7 +15,8 @@ export interface UseReorganizeRunResult {
   run: ReorganizeRun | null;
   loading: boolean;
   error: string | null;
-  refetch: () => Promise<void>;
+  /** Resolves with the run read, or null when the read failed or a newer one overtook it */
+  refetch: () => Promise<ReorganizeRun | null>;
   /** Runs the move again for what did not move; resolves the new run's id, rejects with the server's text */
   retry: () => Promise<number>;
   retrying: boolean;
@@ -34,19 +35,20 @@ export function useReorganizeRun(token: string | null, runId: number | null): Us
   const requestSeq = useRef(0);
   const lastFetchAt = useRef(0);
 
-  const fetchRun = useCallback(async () => {
-    if (!token || runId === null) return;
+  const fetchRun = useCallback(async (): Promise<ReorganizeRun | null> => {
+    if (!token || runId === null) return null;
     const seq = ++requestSeq.current;
     lastFetchAt.current = Date.now();
     setLoading(true);
     try {
       const response = await axios.get<ReorganizeRun>(`/api/tv/reorganize/runs/${runId}`, { headers: { 'x-access-token': token } });
-      if (seq === requestSeq.current) {
-        setRun(response.data);
-        setError(null);
-      }
+      if (seq !== requestSeq.current) return null;
+      setRun(response.data);
+      setError(null);
+      return response.data;
     } catch (err: unknown) {
       if (seq === requestSeq.current) setError(serverErrorMessage(err, LOAD_FAILED_MESSAGE));
+      return null;
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }

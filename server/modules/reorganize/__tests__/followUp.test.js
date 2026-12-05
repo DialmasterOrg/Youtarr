@@ -158,18 +158,61 @@ describe('reorganize followUp', () => {
     let plexModule;
     let serverRegistry;
 
+    // Lets pending promise callbacks run until the predicate holds (at most 1000 turns).
+    const settle = async (predicate) => {
+      for (let turn = 0; turn < 1000 && !predicate(); turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+
+    // finishServers, answering with the scans it handed over.
+    const finish = async (params) => {
+      let scans;
+      await followUp.finishServers({
+        onScans: (handed) => {
+          scans = handed;
+        },
+        ...params,
+      });
+      return scans;
+    };
+
     beforeEach(() => {
       playlistOutputRefresh = require('../../playlistOutputRefresh');
       plexModule = require('../../plexModule');
       serverRegistry = require('../../mediaServers/serverRegistry');
     });
 
-    it('re-syncs playlists with moved videos, refreshes both libraries, scans, then schedules the restores', async () => {
+    it('asks the servers to scan, hands over the scans and schedules the restores before the playlist refresh starts', async () => {
+      const jellyfin = { serverType: 'jellyfin', triggerLibraryScan: jest.fn().mockResolvedValue(undefined) };
+      serverRegistry.getEnabledAdapters.mockReturnValue([jellyfin]);
+      let finishPlaylists;
+      playlistOutputRefresh.refreshForVideos.mockImplementation(() => new Promise((resolve) => {
+        finishPlaylists = resolve;
+      }));
+      const onScans = jest.fn();
+      const scheduleRestores = jest.fn();
+
+      const finishing = followUp.finishServers({
+        youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], onScans, scheduleRestores,
+      });
+      await settle(() => playlistOutputRefresh.refreshForVideos.mock.calls.length === 1);
+
+      expect(jellyfin.triggerLibraryScan).toHaveBeenCalledTimes(1);
+      expect(jellyfin.triggerLibraryScan.mock.invocationCallOrder[0])
+        .toBeLessThan(playlistOutputRefresh.refreshForVideos.mock.invocationCallOrder[0]);
+      expect(onScans).toHaveBeenCalledWith([{ serverType: 'jellyfin', ok: true, error: null }]);
+      expect(scheduleRestores).toHaveBeenCalledTimes(1);
+      finishPlaylists();
+      await finishing;
+    });
+
+    it('refreshes both libraries, scans, schedules the restores, then re-syncs playlists with moved videos', async () => {
       const jellyfin = { serverType: 'jellyfin', triggerLibraryScan: jest.fn().mockResolvedValue(undefined) };
       serverRegistry.getEnabledAdapters.mockReturnValue([{ serverType: 'plex' }, jellyfin]);
       const scheduleRestores = jest.fn();
 
-      const scans = await followUp.finishServers({
+      const scans = await finish({
         youtubeIds: ['abcdefghijk'], libraryFolders: ['Kids', 'TV'], scheduleRestores,
       });
 
@@ -188,7 +231,7 @@ describe('reorganize followUp', () => {
     it('refreshes the Plex library of the main folder', async () => {
       serverRegistry.getEnabledAdapters.mockReturnValue([{ serverType: 'plex' }]);
 
-      await followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['', 'Videos'], scheduleRestores: jest.fn() });
+      await finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['', 'Videos'], scheduleRestores: jest.fn() });
 
       expect(plexModule.refreshLibrariesForSubfolders).toHaveBeenCalledWith([null, 'Videos'], { strict: true });
     });
@@ -208,7 +251,7 @@ describe('reorganize followUp', () => {
       serverRegistry.getEnabledAdapters.mockReturnValue([jellyfin, emby]);
       const scheduleRestores = jest.fn();
 
-      const scans = await followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores });
+      const scans = await finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores });
 
       expect(scans).toEqual([
         { serverType: 'jellyfin', ok: false, error: 'HTTP 401' },
@@ -226,36 +269,10 @@ describe('reorganize followUp', () => {
       );
       const scheduleRestores = jest.fn();
 
-      const scans = await followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores });
+      const scans = await finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores });
 
       expect(scans).toEqual([{ serverType: 'plex', ok: false, error: 'not reachable' }]);
       expect(scheduleRestores).toHaveBeenCalledTimes(1);
-    });
-
-    it('names a failure without an HTTP status in plain words, never with an address', async () => {
-      const failing = (serverType, error) => ({ serverType, triggerLibraryScan: jest.fn().mockRejectedValue(error) });
-      serverRegistry.getEnabledAdapters.mockReturnValue([
-        failing('jellyfin', Object.assign(new Error('getaddrinfo ENOTFOUND jellyfin.lan'), { code: 'ENOTFOUND' })),
-        failing('emby', Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' })),
-        failing('jellyfin', Object.assign(new Error('write EPROTO 10.0.0.5:8920'), { code: 'EPROTO' })),
-        failing('emby', new Error('bad request to http://emby:8096/?api_key=secret')),
-      ]);
-
-      const scans = await followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores: jest.fn() });
-
-      expect(scans.map((scan) => scan.error)).toEqual(['not reachable', 'timed out', 'request failed', 'request failed']);
-    });
-
-    it('keeps the reason Plex gave for not refreshing', async () => {
-      serverRegistry.getEnabledAdapters.mockReturnValue([{ serverType: 'plex' }]);
-      plexModule.refreshLibrariesForSubfolders.mockRejectedValue(
-        Object.assign(new Error('no Plex library is selected'), { code: plexModule.REFRESH_SKIPPED_CODE })
-      );
-
-      const scans = await followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores: jest.fn() });
-
-      expect(plexModule.REFRESH_SKIPPED_CODE).toEqual(expect.any(String));
-      expect(scans).toEqual([{ serverType: 'plex', ok: false, error: 'no Plex library is selected' }]);
     });
 
     it('schedules the restores even when the playlist refresh and the server listing fail', async () => {
@@ -265,9 +282,41 @@ describe('reorganize followUp', () => {
       });
       const scheduleRestores = jest.fn();
 
-      await expect(followUp.finishServers({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores }))
+      await expect(finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores }))
         .resolves.toEqual([]);
       expect(scheduleRestores).toHaveBeenCalledTimes(1);
+    });
+
+    it('still refreshes the playlists when the servers cannot be listed', async () => {
+      serverRegistry.getEnabledAdapters.mockImplementation(() => {
+        throw new Error('bad config');
+      });
+
+      await finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores: jest.fn() });
+
+      expect(playlistOutputRefresh.refreshForVideos).toHaveBeenCalledWith(['abcdefghijk']);
+    });
+
+    it('keeps the scans when the playlist refresh fails', async () => {
+      serverRegistry.getEnabledAdapters.mockReturnValue([{ serverType: 'plex' }]);
+      playlistOutputRefresh.refreshForVideos.mockRejectedValue(new Error('db down'));
+
+      await expect(finish({ youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores: jest.fn() }))
+        .resolves.toEqual([{ serverType: 'plex', ok: true, error: null }]);
+    });
+
+    it('still schedules the restores and refreshes the playlists when the scans cannot be handed over', async () => {
+      const scheduleRestores = jest.fn();
+
+      await followUp.finishServers({
+        youtubeIds: ['abcdefghijk'],
+        libraryFolders: ['TV'],
+        onScans: jest.fn().mockRejectedValue(new Error('database gone')),
+        scheduleRestores,
+      });
+
+      expect(scheduleRestores).toHaveBeenCalledTimes(1);
+      expect(playlistOutputRefresh.refreshForVideos).toHaveBeenCalledWith(['abcdefghijk']);
     });
 
     it('asks no server to scan when nothing moved, but still schedules the restores', async () => {
@@ -275,7 +324,7 @@ describe('reorganize followUp', () => {
       serverRegistry.getEnabledAdapters.mockReturnValue([jellyfin]);
       const scheduleRestores = jest.fn();
 
-      const scans = await followUp.finishServers({ youtubeIds: [], libraryFolders: [], scheduleRestores });
+      const scans = await finish({ youtubeIds: [], libraryFolders: [], scheduleRestores });
 
       expect([scans, jellyfin.triggerLibraryScan.mock.calls.length, scheduleRestores.mock.calls.length]).toEqual([[], 0, 1]);
     });
@@ -287,7 +336,7 @@ describe('reorganize followUp', () => {
         return { unref: jest.fn() };
       });
 
-      await followUp.finishServers({
+      await finish({
         youtubeIds: ['abcdefghijk'], libraryFolders: ['TV'], scheduleRestores: jest.fn(), resync: { schedule },
       });
       expect(scheduled.map((entry) => entry.ms)).toEqual(followUp.PLAYLIST_RESYNC_DELAYS_MS);

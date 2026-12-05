@@ -34,6 +34,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - On every end `total` equals `moved` plus `failed`. A run that stops before its plan counted anything records what is left (at least 1), so it reads as unmoved and Retry stays reachable.
 - A main folder run with failures ends failed when nothing moved and partial otherwise, even when it created the TV shows folder; callers branch on `detail.tvFolderCreated`, not the status or failure count, to know whether it exists.
 - Progress is broadcast as `reorganizeProgress` (at most once a second, every 5 s, at the end, and again once the scans are stored) and never replayed on connect, so a client reads the run itself.
+- `finishServers` requests the scans, hands them over (stored, final message again) and schedules the restores before refreshing playlists: a playlist sync polls servers for moved files they list only once asked to scan.
 
 ## Moving files
 
@@ -61,6 +62,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - The TV shows folder is created only once nothing uses the main folder. `subfolderModule.create` skips its lock check only for this create (`reorganizing: true`), because the run holds the lock then.
 - The library edits use `detail.servers`, recorded before files first move and carried to a Retry: a check made afterwards can read a stale item, sampled before a server rescans, as a folder mounted at the downloads folder.
 - Each library edit lists every Videos folder, the target first: narrowing a library on the whole downloads folder to the target alone would drop the other Videos folders from it.
+- `detail.destinations` and `looseVideos` cover only the run's own part, read from the rows' paths afterwards; the result uses them only when they add up to `moved` and `videos`, which a resumed run's earlier part breaks.
 
 ## The lock
 
@@ -99,4 +101,5 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - The banner only listens to `reorganizeProgress`, so a page opened after a partial move ended shows none; it requests nothing until View, except one `/getconfig` read per final message of a main folder move.
 - That read hands every open `useConfig` copy the new default folder and `hasTvFolders` (`CONFIG_PATCHED_EVENT`): the Settings page posts the whole config, and its old default would undo the move's switch.
 - A run's final message comes twice (again once the scans are stored): the dialog reports `onFinished` once per run id, and the banner keeps a closed run closed.
+- A library edit that turns done on Check again makes the client itself ask that server to scan, through the library check steps' hook (`useScanAfterCheck`) and route; reading the run never scans.
 - Media server menu names in a move's steps come only from `shared/LibraryCheck/serverMenus.ts` and `libraryTypes.ts`, never from memory; the media server docs quote them, so the app and the docs give the same steps.

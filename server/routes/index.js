@@ -39,6 +39,7 @@ const playlistModule = require('../modules/playlistModule');
 const m3uGenerator = require('../modules/m3uGenerator');
 const mediaServers = require('../modules/mediaServers');
 const libraryCheck = require('../modules/mediaServers/libraryCheck');
+const libraryScanRequest = require('../modules/mediaServers/libraryScanRequest');
 const channelSettingsModule = require('../modules/channelSettingsModule');
 const channelDownloadAllModule = require('../modules/channelDownloadAllModule');
 const ratingMapper = require('../modules/ratingMapper');
@@ -210,8 +211,8 @@ function registerRoutes(app, deps) {
   // Subfolder registry routes
   app.use(createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts }));
 
-  // Library folder listing, detail and media server library check routes
-  app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck }));
+  // Library folder listing, detail, media server library check and scan request routes
+  app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck, libraryScanRequest }));
 
   // One-time support prompt routes
   app.use(createSupportPromptRoutes({ verifyToken, supportPromptModule }));

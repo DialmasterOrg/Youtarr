@@ -164,7 +164,7 @@ describe('reorganize runner', () => {
     videoMover.moveVideo.mockResolvedValue(undefined);
     relocate.rebaseRows.mockResolvedValue({ rows: 1 });
     followUp.finishFiles.mockResolvedValue(undefined);
-    followUp.finishServers.mockResolvedValue([{ serverType: 'jellyfin', ok: true, error: null }]);
+    followUp.finishServers.mockImplementation(({ onScans }) => onScans([{ serverType: 'jellyfin', ok: true, error: null }]));
     mainFolderMove.chooseTarget.mockResolvedValue({ name: 'Videos', exists: false });
 
     deps = {
@@ -795,6 +795,23 @@ describe('reorganize runner', () => {
         expect(finals()[0][4]).toEqual(expect.objectContaining({ runId, status: 'completed' }));
       });
 
+      test('is sent with the scans stored while the playlist refresh is still pending', async () => {
+        const scans = [{ serverType: 'emby', ok: false, error: 'timed out' }];
+        let finishPlaylists;
+        followUp.finishServers.mockImplementation(() => new Promise((resolve) => { finishPlaylists = resolve; }));
+
+        const { runId } = await runner.start(tvChange);
+        await waitFor(() => followUp.finishServers.mock.calls.length === 1);
+        // As finishServers does once the scans were requested, before it refreshes the playlists.
+        await followUp.finishServers.mock.calls[0][0].onScans(scans);
+
+        expect(runStore.detailOf(rowOf(runId)).scans).toEqual(scans);
+        expect(finals()).toHaveLength(2);
+        finishPlaylists();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(finals()).toHaveLength(2);
+      });
+
       test('is not sent again when nothing moved', async () => {
         channelPlan.planChannel.mockResolvedValue(plan([]));
 
@@ -1100,6 +1117,114 @@ describe('reorganize runner', () => {
       await finished(runId);
 
       expect(runStore.detailOf(rowOf(runId)).videos).toBe(2);
+    });
+
+    describe('where what left the main folder went', () => {
+      // At the start: Chan A (one removed video) and Chan K, a video saved
+      // directly in the downloads folder, Broken (stays) and Part (failed
+      // after one video arrived).
+      const atStart = [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, youtubeId: id(n), removed: n === 2 }));
+      const placeNow = () => ({
+        1: path.join(root, '__Videos', 'Chan A', 'v1.mp4'),
+        2: path.join(root, '__Videos', 'Chan A', 'v2.mp4'),
+        3: path.join(root, '__Kids', 'Chan K', 'v3.mp4'),
+        4: path.join(root, '__Videos', 'v4.mp4'),
+        6: path.join(root, '__Videos', 'Part', 'v6.mp4'),
+      });
+      const failures = [{ name: 'Broken', reason: 'Retry in a minute.' }, { name: 'Part', reason: 'Retry in a minute.' }];
+
+      beforeEach(() => {
+        let mainFolderReads = 0;
+        Video.findAll.mockReset().mockImplementation(async ({ where }) => {
+          if (where.id) return where.id.map((videoId) => ({ id: videoId, filePath: placeNow()[videoId] || null, audioFilePath: null }));
+          mainFolderReads += 1;
+          return mainFolderReads === 1 ? atStart : [atStart[4]];
+        });
+      });
+
+      test('stores per Videos folder the folders and present videos that arrived, and the loose videos apart', async () => {
+        mainFolderMove.runMainFolderMove.mockResolvedValue({ ...moved, total: 5, moved: 3, failed: 2, failures });
+
+        const { runId } = await runner.start(mainChange);
+        await finished(runId);
+
+        expect(runStore.detailOf(rowOf(runId))).toEqual(expect.objectContaining({
+          videos: 4,
+          destinations: [{ folder: 'Videos', folders: 1, videos: 2 }, { folder: 'Kids', folders: 1, videos: 1 }],
+          looseVideos: 1,
+        }));
+      });
+
+      test('stores what a move that stops reached', async () => {
+        mainFolderMove.runMainFolderMove.mockImplementation(async ({ onProgress }) => {
+          await onProgress({ done: 5, total: 6, failures });
+          throw new Error('ENOSPC');
+        });
+
+        const { runId } = await runner.start(mainChange);
+        await finished(runId);
+
+        expect(rowOf(runId).status).toBe('failed');
+        expect(runStore.detailOf(rowOf(runId))).toEqual(expect.objectContaining({
+          destinations: [{ folder: 'Videos', folders: 1, videos: 2 }, { folder: 'Kids', folders: 1, videos: 1 }],
+          looseVideos: 1,
+        }));
+      });
+
+      test('counts a target folder spelled otherwise on disk as the target, in the target\'s spelling', async () => {
+        const reads = Video.findAll.getMockImplementation();
+        const spelled = {
+          ...placeNow(),
+          1: path.join(root, '__videos', 'Chan A', 'v1.mp4'),
+          2: path.join(root, '__videos', 'Chan A', 'v2.mp4'),
+          4: path.join(root, '__videos', 'v4.mp4'),
+        };
+        Video.findAll.mockImplementation(async (query) => (query.where.id
+          ? query.where.id.map((videoId) => ({ id: videoId, filePath: spelled[videoId] || null, audioFilePath: null }))
+          : reads(query)));
+        mainFolderMove.runMainFolderMove.mockResolvedValue({ ...moved, total: 5, moved: 3, failed: 2, failures });
+
+        const { runId } = await runner.start(mainChange);
+        await finished(runId);
+
+        expect(runStore.detailOf(rowOf(runId))).toEqual(expect.objectContaining({
+          destinations: [{ folder: 'Videos', folders: 1, videos: 2 }, { folder: 'Kids', folders: 1, videos: 1 }],
+          looseVideos: 1,
+        }));
+      });
+
+      test('leaves the breakdown out when the rows cannot be read again', async () => {
+        const reads = Video.findAll.getMockImplementation();
+        Video.findAll.mockImplementation(async (query) => {
+          if (query.where.id) throw new Error('database gone');
+          return reads(query);
+        });
+        mainFolderMove.runMainFolderMove.mockResolvedValue({ ...moved, total: 5, moved: 3, failed: 2, failures });
+
+        const { runId } = await runner.start(mainChange);
+        await finished(runId);
+
+        const detail = runStore.detailOf(rowOf(runId));
+        expect(detail.videos).toBe(4);
+        expect(detail).not.toHaveProperty('destinations');
+        expect(detail).not.toHaveProperty('looseVideos');
+      });
+    });
+
+    test('a retry starts its breakdown at 0', async () => {
+      Video.findAll.mockReset().mockResolvedValue([]);
+      mainFolderMove.runMainFolderMove.mockResolvedValueOnce({
+        ...moved, moved: 0, failed: 1, failures: [{ name: 'Chan', reason: 'Retry in a minute.' }], tvFolderCreated: false,
+      });
+      const first = await runner.start(mainChange);
+      await finished(first.runId);
+      await runStore.mergeDetail(rowOf(first.runId), { destinations: [{ folder: 'Videos', folders: 3, videos: 9 }], looseVideos: 2 });
+      mainFolderMove.runMainFolderMove.mockResolvedValue({ ...moved, total: 0, moved: 0 });
+
+      const second = await runner.retry(first.runId);
+      await finished(second.runId);
+
+      expect(runStore.detailOf(rowOf(second.runId))).toEqual(expect.objectContaining({ destinations: [], looseVideos: 0 }));
     });
 
     test('a resumed main folder move counts the videos moved before the restart too', async () => {

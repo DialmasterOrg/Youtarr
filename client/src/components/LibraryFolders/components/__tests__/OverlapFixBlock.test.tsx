@@ -9,21 +9,43 @@ const report = { serverType: 'jellyfin' as const, status: 'missing' as const, is
 const issue = { code: 'nestedLibrary', message: 'YouTube (at Q:\\Y) includes __TV...', libraryId: '1' };
 
 describe('OverlapFixBlock', () => {
-  test('lists the library edit with the Videos folders as the server sees them', () => {
-    const value = makePageValue({ folders: [folder(''), folder('Kids', { channels: 2 }), folder('TV', { layout: 'tv', channels: 1 })] });
-    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={'Q:\\Y'} />, { value });
+  const withVideosFolder = () => makePageValue({ folders: [folder(''), folder('Kids', { channels: 2 }), folder('TV', { layout: 'tv', channels: 1 })] });
+
+  test('adds the Videos folders as the server sees them first, then removes the old folder', () => {
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={'Q:\\Y'} />,
+      { value: withVideosFolder() });
     expect(screen.getByText('Your step: fix it in Jellyfin')).toBeInTheDocument();
-    expect(screen.getByText('In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Under Folders, remove Q:\\Y.')).toBeInTheDocument();
-    expect(screen.getByText(/^In the same place, add your Videos folders instead:/)).toBeInTheDocument();
+    // The add step, its folder, the remove step, then Check again.
+    const [add, path, remove] = screen.getAllByRole('listitem');
+    expect(add).toHaveTextContent(/^In Jellyfin: Dashboard > Libraries, YouTube > Manage library\. Under Folders, add your Videos folders:Q:\\Y\\__Kids/);
+    expect(path).toHaveTextContent('Q:\\Y\\__Kids');
+    expect(remove).toHaveTextContent(/^Then remove Q:\\Y in the same place\.$/);
+    expect(screen.queryByText(/Under Folders, remove/)).not.toBeInTheDocument();
     expect(screen.getByText('Q:\\Y\\__Kids')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy path' })).toBeInTheDocument();
   });
 
   test('without the server\'s path, names the Videos folders as the server sees them', () => {
-    const value = makePageValue({ folders: [folder(''), folder('Kids', { channels: 2 }), folder('TV', { layout: 'tv', channels: 1 })] });
-    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />, { value });
-    expect(screen.getByText(/__Kids inside your downloads folder, as Jellyfin sees it/)).toBeInTheDocument();
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />,
+      { value: withVideosFolder() });
+    expect(screen.getByText(/^In Jellyfin: Dashboard > Libraries, YouTube > Manage library\. Under Folders, add your Videos folders: __Kids inside your downloads folder, as Jellyfin sees it$/))
+      .toBeInTheDocument();
+    expect(screen.getByText('Then remove Q:\\Y in the same place.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy path' })).not.toBeInTheDocument();
+  });
+
+  test('names the Plex screen when adding the Videos folders on Plex', () => {
+    const plexReport = { ...report, serverType: 'plex' as const };
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'plex', name: 'Plex' }} report={plexReport} downloadsPath={null} />,
+      { value: withVideosFolder() });
+    expect(screen.getByText(/^In Plex: Settings > Manage > Libraries, YouTube > Edit Library > Add folders\. Add your Videos folders: __Kids/))
+      .toBeInTheDocument();
+    expect(screen.getByText('Then remove Q:\\Y in the same place.')).toBeInTheDocument();
+  });
+
+  test('ends with the server\'s scan menu', () => {
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />);
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
   });
 
   test('a main folder holding files says the library would stop showing them, with no move', () => {
@@ -63,12 +85,26 @@ describe('OverlapFixBlock', () => {
     expect(screen.queryByRole('button', { name: /^Move/ })).not.toBeInTheDocument();
   });
 
-  test('ends with checking again, and says the library keeps its type', async () => {
+  test('ends with checking again from the step', async () => {
     const value = makePageValue();
     renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />, { value });
-    expect(screen.getByText('YouTube keeps its type, so editing its folders is enough. Their watch state stays.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(value.check.refetch).toHaveBeenCalled();
+    expect(value.checkFromStep).toHaveBeenCalled();
+    expect(value.check.refetch).not.toHaveBeenCalled();
+  });
+
+  test('with only a folder to remove, says the library keeps its type and its watch state', () => {
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />);
+    expect(screen.getByText('YouTube keeps its type, so editing its folders is enough. Their watch state stays.')).toBeInTheDocument();
+    expect(screen.queryByText(/Add first, then remove/)).not.toBeInTheDocument();
+  });
+
+  test('with Videos folders to add, says the library keeps its type and why to add first', () => {
+    renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />,
+      { value: withVideosFolder() });
+    expect(screen.getByText('YouTube keeps its type, so editing its folders is enough. '
+      + 'Add first, then remove: in that order the videos stay in Jellyfin with their watch state.')).toBeInTheDocument();
+    expect(screen.queryByText(/Their watch state stays\./)).not.toBeInTheDocument();
   });
 
   test('opens the panel', async () => {

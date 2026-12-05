@@ -162,7 +162,21 @@ describe('ReorganizeRunBody', () => {
     test('says how many folders and videos moved, and what Youtarr created', () => {
       renderBody({ run: mainRun() });
 
-      expect(screen.getByText('Youtarr moved 3 folders (40 videos) into __Videos and created __TV Shows.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr moved 3 folders (40 videos) out of the main folder.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr created the TV shows folder __TV Shows.')).toBeInTheDocument();
+    });
+
+    test('names each Videos folder things went into', () => {
+      renderBody({ run: mainRun({
+        moved: 2,
+        detail: {
+          target: 'Videos', tvFolder: 'TV Shows', servers: [JELLYFIN], videos: 5,
+          destinations: [{ folder: 'Videos', folders: 1, videos: 3 }, { folder: 'Issue1100', folders: 1, videos: 2 }], looseVideos: 0,
+        },
+      }) });
+
+      expect(screen.getByText('Youtarr moved 1 folder (3 videos) into __Videos.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr moved 1 folder (2 videos) into __Issue1100.')).toBeInTheDocument();
     });
 
     test('names each library edit with its edit control, the new path to copy, its state, and Check again', async () => {
@@ -191,6 +205,25 @@ describe('ReorganizeRunBody', () => {
       expect(within(paths).getAllByRole('button', { name: 'Copy path' })).toHaveLength(2);
     });
 
+    test('ends each library edit with its server\'s scan menu', () => {
+      renderBody({ run: mainRun() });
+
+      const edit = within(screen.getByRole('list', { name: 'Library edits' })).getByRole('listitem');
+      expect(within(edit).getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.'))
+        .toBeInTheDocument();
+    });
+
+    test('says under an edit that Check again found done whether Youtarr could ask its server to scan', () => {
+      const scanForEdit = jest.fn(() => ({ serverType: 'jellyfin' as const, ok: false, error: 'not reachable' }));
+      renderBody({ run: mainRun({ libraryEdits: [{ ...EDIT, state: 'done' }] }), scanForEdit });
+
+      const edit = within(screen.getByRole('list', { name: 'Library edits' })).getByRole('listitem');
+      expect(within(edit).getByText('Youtarr could not ask Jellyfin to scan (not reachable). Your step: '
+        + 'open the library card menu and choose Scan library.')).toBeInTheDocument();
+      expect(within(edit).queryByText(/afterwards:/)).not.toBeInTheDocument();
+      expect(scanForEdit).toHaveBeenCalledWith({ ...EDIT, state: 'done' });
+    });
+
     test('a done edit reads Done, and one that could not be checked says so', () => {
       renderBody({ run: mainRun({ libraryEdits: [{ ...EDIT, state: 'done' }, { ...EDIT, serverType: 'emby', serverName: 'Emby', state: 'unknown' }] }) });
 
@@ -215,6 +248,8 @@ describe('ReorganizeRunBody', () => {
       expect(screen.getAllByText('/data/youtube/__TV Shows').length).toBeGreaterThan(0);
       expect(screen.getByText('This is the path Youtarr was set up with. The path on your media server may be different.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+      expect(screen.getByText('Then scan that library on your media server, so it finds the videos at their new place.')).toBeInTheDocument();
+      expect(screen.queryByText(/If videos do not show up/)).not.toBeInTheDocument();
     });
 
     test('the generic steps list every Videos folder, the target first', () => {
@@ -255,7 +290,8 @@ describe('ReorganizeRunBody', () => {
         failures: [{ name: 'Old Chan', title: null, reason: 'Busy.' }],
       }) });
 
-      expect(screen.getByText('Youtarr moved 2 folders into __Videos and created __TV Shows.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr moved 2 folders out of the main folder.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr created the TV shows folder __TV Shows.')).toBeInTheDocument();
       expect(screen.getByText('Not moved yet:')).toBeInTheDocument();
       expect(screen.getByText('Old Chan: Busy.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
@@ -277,7 +313,7 @@ describe('ReorganizeRunBody', () => {
         detail: { target: 'Videos', tvFolder: 'TV Shows', servers: [JELLYFIN], tvFolderCreated: false, tvFolderError: 'Youtarr could not create the TV shows folder. See Youtarr\'s log.' },
       }) });
 
-      expect(screen.getByText('Youtarr moved 3 folders into __Videos.')).toBeInTheDocument();
+      expect(screen.getByText('Youtarr moved 3 folders out of the main folder.')).toBeInTheDocument();
       expect(screen.getByText("Youtarr could not create the TV shows folder. See Youtarr's log.")).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     });

@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Info, Warning } from '../../../../lib/icons';
 import { CircularProgress } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import type { LibraryFolder, LibraryLayout } from '../../../../types/tvShows';
 import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
+import type { UseScanAfterCheckResult } from '../../../../hooks/useScanAfterCheck';
 import {
   SERVER_NAMES, SERVER_ORDER, ServerRef, ServerStatus, isOverlapIssue, joinNames, plexMappingChoice, reportFor, serverStatuses,
 } from '../../../../utils/libraryAttention';
@@ -25,12 +26,16 @@ export interface AddFolderServersStepProps {
   layout: LibraryLayout;
   /** The step's own check, so the footer can show its state */
   check: ReturnType<typeof useLibraryCheck>;
+  /** The step's own check again from a library step, and its scan requests */
+  stepCheck: UseScanAfterCheckResult;
+  /** Set to what focuses the step's entry (as when the step opens) while it is shown */
+  entryFocusRef?: React.MutableRefObject<(() => void) | null>;
   /** Close the dialog (Open Subscriptions navigates away) */
   onClose: () => void;
 }
 
 /** Step 2: what each server needs for the new folder. */
-export function AddFolderServersStep({ name, layout, check, onClose }: AddFolderServersStepProps) {
+export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocusRef, onClose }: AddFolderServersStepProps) {
   const page = useLibraryPage();
   const label = folderLabel(name, true);
   const [mappedTo, setMappedTo] = useState<string | null>(null);
@@ -53,11 +58,21 @@ export function AddFolderServersStep({ name, layout, check, onClose }: AddFolder
   const focused = useRef(false);
 
   // Entering step 2: focus the first server section, or the heading when no server is connected.
+  const focusEntry = useCallback(() => {
+    (page.servers.length > 0 ? firstServerRef.current : headingRef.current)?.focus();
+  }, [page.servers.length]);
   useEffect(() => {
     if (focused.current) return;
     focused.current = true;
-    (page.servers.length > 0 ? firstServerRef.current : headingRef.current)?.focus();
-  }, [page.servers.length]);
+    focusEntry();
+  }, [focusEntry]);
+  useEffect(() => {
+    if (!entryFocusRef) return undefined;
+    entryFocusRef.current = focusEntry;
+    return () => {
+      entryFocusRef.current = null;
+    };
+  }, [entryFocusRef, focusEntry]);
 
   useEffect(() => {
     if (layout !== 'tv' || !suggestion || plexMappingChoice(plex?.plexMapping) !== 'none') return;
@@ -84,7 +99,7 @@ export function AddFolderServersStep({ name, layout, check, onClose }: AddFolder
 
   // The cards' own check buttons and lines read this step's check, not the page's.
   return (
-    <LibraryPageProvider value={{ ...page, check }}>
+    <LibraryPageProvider value={{ ...page, check, checkFromStep: stepCheck.checkFromStep, scanFor: stepCheck.scanFor }}>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-[18px]">
         <h3 ref={headingRef} tabIndex={-1} className="font-display text-base font-semibold focus:outline-none">Set up your media servers</h3>
         {layout === 'videos' && !boxStatesOnDisk && <p className="text-[13px]">{NOT_ON_DISK}</p>}

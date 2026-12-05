@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Button, CircularProgress, Typography } from '../../ui';
 import { useLibraryCheck } from '../../../hooks/useLibraryCheck';
+import { useScanAfterCheck } from '../../../hooks/useScanAfterCheck';
 import { plexMappingChoice, reportFor, timeAgo } from '../../../utils/libraryAttention';
 import { folderKey } from '../../../utils/libraryLayouts';
 import { describeRequestError } from '../../../utils/requestError';
 import { LibraryCheckNotes, YOUR_STEP_LINE } from '../../shared/LibraryCheck/LibraryCheckNotes';
 import { SetupRows } from '../../shared/LibraryCheck/SetupRows';
 import { SETUP_SERVER_NAMES, SetupServer, folderServerPath } from '../../shared/LibraryCheck/libraryTypes';
+import { scanHintLine } from '../../shared/LibraryCheck/scanText';
 
 const GENERIC_SERVERS: SetupServer[] = ['plex', 'jellyfin', 'emby', 'kodi'];
 const NO_SERVER_LINE = "No media server is connected to Youtarr, so these steps can't be checked.";
@@ -25,12 +27,14 @@ export function GenericLibrarySteps({ folder, folderPath }: { folder: string; fo
     <Box className="flex flex-col gap-3">
       <Typography variant="body2" className="font-medium">{YOUR_STEP_LINE}</Typography>
       {GENERIC_SERVERS.map((server) => (
-        <SetupRows
-          key={server}
-          server={server}
-          layout="tv"
-          path={folderPath ? { text: folderPath, copyable: true } : folderServerPath(folder, null, SETUP_SERVER_NAMES[server])}
-        />
+        <React.Fragment key={server}>
+          <SetupRows
+            server={server}
+            layout="tv"
+            path={folderPath ? { text: folderPath, copyable: true } : folderServerPath(folder, null, SETUP_SERVER_NAMES[server])}
+          />
+          {server !== 'kodi' && <Typography variant="caption" color="text.secondary">{scanHintLine(server)}</Typography>}
+        </React.Fragment>
       ))}
       {folderPath && <Typography variant="caption" color="text.secondary">{PATH_INSIDE_YOUTARR_NOTE}</Typography>}
     </Box>
@@ -51,7 +55,9 @@ export interface ChannelTvMediaServersProps {
  * is added right away.
  */
 function ChannelTvMediaServers({ token, folder, folderPath }: ChannelTvMediaServersProps) {
-  const { data, loading, error, lastCheckedAt, refetch, applyPlexMapping } = useLibraryCheck(token, { folders: [folder] });
+  const check = useLibraryCheck(token, { folders: [folder] });
+  const { data, loading, error, lastCheckedAt, refetch, applyPlexMapping } = check;
+  const { checkFromStep, scanFor } = useScanAfterCheck(token, check);
   // Keyed by folder, so a channel moved to another folder never shows the old library name
   const [mapped, setMapped] = useState<{ folder: string; name: string | null } | null>(null);
   const mappedName = mapped && folderKey(mapped.folder) === folderKey(folder) ? mapped.name : null;
@@ -125,12 +131,12 @@ function ChannelTvMediaServers({ token, folder, folderPath }: ChannelTvMediaServ
               {`Checked ${timeAgo(lastCheckedAt, Date.now(), null)}`}
             </Typography>
           )}
-          <Button size="small" variant="text" loading={loading} onClick={() => { void refetch(); }}>
+          <Button size="small" variant="text" loading={loading} onClick={() => { void checkFromStep(); }}>
             Check again
           </Button>
         </Box>
       </Box>
-      <LibraryCheckNotes folder={report} servers={data.servers} onApplyPlexMapping={applyPlexMapping} />
+      <LibraryCheckNotes folder={report} servers={data.servers} onApplyPlexMapping={applyPlexMapping} scanHint scanFor={scanFor} />
       {mappedName && (
         <Typography variant="caption" color="text.secondary">
           {`Youtarr set new episodes in ${folderLabel(report.name)} to refresh the Plex library ${mappedName}.`}

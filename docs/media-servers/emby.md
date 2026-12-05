@@ -106,7 +106,7 @@ If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Em
 
 Emby shows a folder in one library only. A TV shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.
 
-To fix that, edit the other library: remove the downloads folder and add your Videos folders one by one instead. Then scan the TV library.
+To fix that, edit the other library: add your Videos folders one by one, then remove the downloads folder. Add first: that way the videos never drop out of Emby, and their watch state stays. Then scan the TV library.
 
 ### Checking your setup
 
@@ -119,7 +119,7 @@ If videos were saved directly in your downloads folder, adding a TV shows folder
 1. In Emby: Settings > Library, your library > Edit. Add every Videos folder, `__Videos` first (for example `Q:\Youtube\__Videos` and `Q:\Youtube\__kids`), then remove the downloads folder itself (`Q:\Youtube`).
 2. Create the TV shows library for the new TV shows folder, as in the TV Shows library setup above.
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Emby again.
+The result marks the library edit **To do** or **Done**; **Check again** asks Emby again. When an edit turns Done, Youtarr asks Emby to scan. If videos do not show up, right-click the library card and choose **Scan Library Files**.
 
 ### Watch state after a move
 
@@ -335,7 +335,7 @@ Configure in Advanced settings:
 
 **Cause**: Another library includes the TV shows folder, usually a library on the whole downloads folder. Emby shows a folder in one library only.
 
-**Solution**: Edit the other library: remove the downloads folder, add your Videos folders one by one, then scan. See [One library per folder](#one-library-per-folder).
+**Solution**: Edit the other library: add your Videos folders one by one, then remove the downloads folder, then scan. See [One library per folder](#one-library-per-folder).
 
 ### Duplicate Entries
 

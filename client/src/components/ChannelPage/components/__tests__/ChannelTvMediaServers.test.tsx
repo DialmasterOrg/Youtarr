@@ -15,6 +15,9 @@ jest.mock('../../../../hooks/useLibraryCheck', () => ({
     return mockCheck;
   },
 }));
+jest.mock('axios', () => ({ post: jest.fn() }));
+
+const axios = require('axios');
 
 const PATH_NOTE = 'This is the path inside Youtarr. The path on your media server may be different.';
 
@@ -209,5 +212,59 @@ describe('ChannelTvMediaServers', () => {
     await user.click(screen.getByRole('button', { name: 'Check again' }));
 
     expect(mockCheck.refetch).toHaveBeenCalled();
+  });
+
+  test('ends each generic setup with its server\'s scan menu, except Kodi\'s', () => {
+    setCheck({ data: { servers: [], folders: [] } });
+    renderServers();
+
+    expect(screen.getByText('If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.'))
+      .toBeInTheDocument();
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
+    expect(screen.getByText('If videos do not show up in Emby afterwards: right-click the library card and choose Scan Library Files.')).toBeInTheDocument();
+    expect(screen.getAllByText(/^If videos do not show up in/)).toHaveLength(3);
+  });
+
+  describe('a server with no library for the folder', () => {
+    const missing = (): LibraryCheckResponse => {
+      const data = checkWith({ mappedLibraryId: null, suggestedLibraryId: null, choice: 'none' });
+      data.folders[0].servers[0] = {
+        ...data.folders[0].servers[0], status: 'missing', libraries: [],
+        issues: [{ code: 'noLibrary', message: 'No Plex TV Shows library holds __TV Shows.' }],
+      };
+      return data;
+    };
+    const HINT = 'If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.';
+
+    beforeEach(() => {
+      axios.post.mockReset().mockResolvedValue({ data: { serverType: 'plex', ok: true, error: null } });
+    });
+
+    test('ends its setup with the scan menu', () => {
+      setCheck({ data: missing() });
+      renderServers();
+
+      expect(screen.getByText(HINT)).toBeInTheDocument();
+    });
+
+    test('Check again that finds the library asks Plex to scan the folder and says so under Plex', async () => {
+      const user = userEvent.setup();
+      const held = checkWith({ mappedLibraryId: '41', suggestedLibraryId: '41' });
+      setCheck({ data: missing() });
+      mockCheck.refetch = jest.fn(async () => {
+        setCheck({ data: held });
+        return held;
+      });
+      renderServers();
+
+      await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+      expect(await screen.findByText('Youtarr asked Plex to scan. If videos do not show up: '
+        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post).toHaveBeenCalledWith('/api/library-folders/scan', { serverType: 'plex', folders: ['TV Shows'], libraryIds: ['41'] },
+        { headers: { 'x-access-token': 'token' } });
+      expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    });
   });
 });

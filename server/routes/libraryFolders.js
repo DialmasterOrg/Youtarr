@@ -2,19 +2,25 @@ const express = require('express');
 const logger = require('../logger');
 
 const MAX_FOLDER_KEY_LENGTH = 100;
+const MAX_SCAN_FOLDERS = 100;
+const MAX_SCAN_LIBRARY_IDS = 20;
+const LIBRARY_ID_PATTERN = /^\d+$/;
+const SCAN_SERVER_TYPES = new Set(['plex', 'jellyfin', 'emby']);
 const INCLUDE_OPTIONS = new Set(['usage', 'files']);
 
 /**
  * Library folder routes: the folder listing, one folder in detail, the
- * media server library check and its Plex mapping suggestion.
+ * media server library check, its Plex mapping suggestion, and the scan
+ * request the client sends once a check finds a library edit done.
  * @param {Object} deps
  * @param {Function} deps.verifyToken
  * @param {Object} deps.libraryFolders - tvShows/libraryFolders
  * @param {Object} deps.folderDetail - tvShows/folderDetail
  * @param {Object} deps.libraryCheck - mediaServers/libraryCheck
+ * @param {Object} deps.libraryScanRequest - mediaServers/libraryScanRequest
  * @returns {express.Router}
  */
-function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck }) {
+function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck, libraryScanRequest }) {
   const router = express.Router();
 
   // Refusals carry .status; anything else is unexpected.
@@ -218,6 +224,77 @@ function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, 
       return res.json(await libraryCheck.applyPlexMapping(folder.trim(), libraryId));
     } catch (error) {
       return sendError(res, error, 'Failed to save the Plex library mapping', { folder, libraryId });
+    }
+  });
+
+  /**
+   * @swagger
+   * /api/library-folders/scan:
+   *   post:
+   *     summary: Ask one media server to scan
+   *     description: Sent by the client when a library check started from one of the user's library steps finds the folders now held by that server. Plex refreshes the libraries named in libraryIds, else those mapped to the folders; Jellyfin and Emby scan every library and ignore libraryIds. Answers whether the request went through, like one entry of a move's detail.scans. The library check itself stays read-only.
+   *     tags: [Library folders]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [serverType, folders]
+   *             properties:
+   *               serverType: { type: string, enum: [plex, jellyfin, emby] }
+   *               folders:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 100
+   *                 items: { type: string, maxLength: 100 }
+   *                 description: Folder names without __ ("" for the main folder)
+   *               libraryIds:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 20
+   *                 items: { type: string, pattern: '^\d+$' }
+   *                 description: Plex only, optional. The libraries the check found holding the folders, refreshed instead of the folders' mapped libraries (a new TV shows folder is mapped only after that check)
+   *     responses:
+   *       200:
+   *         description: Whether the scan request went through
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 serverType: { type: string, enum: [plex, jellyfin, emby] }
+   *                 ok: { type: boolean }
+   *                 error: { type: string, nullable: true, description: 'Why the request did not go through, in plain words (not reachable, timed out, request failed, HTTP <status>, or why Plex skipped the refresh)' }
+   *       400: { description: Invalid server type, folders or library ids }
+   *       409: { description: That media server is not connected to Youtarr }
+   *       500: { description: Failed to ask the media server to scan }
+   */
+  router.post('/api/library-folders/scan', verifyToken, async (req, res) => {
+    const { serverType, folders, libraryIds } = req.body || {};
+    if (typeof serverType !== 'string' || !SCAN_SERVER_TYPES.has(serverType)) {
+      return res.status(400).json({ error: 'serverType must be plex, jellyfin or emby' });
+    }
+    const validFolders = Array.isArray(folders)
+      && folders.length > 0
+      && folders.length <= MAX_SCAN_FOLDERS
+      && folders.every((name) => typeof name === 'string' && name.length <= MAX_FOLDER_KEY_LENGTH);
+    if (!validFolders) {
+      return res.status(400).json({ error: 'folders must be 1 to 100 folder names ("" for the main folder)' });
+    }
+    const validLibraryIds = libraryIds === undefined || (Array.isArray(libraryIds)
+      && libraryIds.length > 0
+      && libraryIds.length <= MAX_SCAN_LIBRARY_IDS
+      && libraryIds.every((id) => typeof id === 'string' && LIBRARY_ID_PATTERN.test(id)));
+    if (!validLibraryIds) {
+      return res.status(400).json({ error: 'libraryIds must be 1 to 20 library ids (digits)' });
+    }
+    try {
+      const scan = await libraryScanRequest.requestServerScan(serverType, folders, { libraryIds });
+      if (!scan) return res.status(409).json({ error: 'That media server is not connected to Youtarr' });
+      return res.json(scan);
+    } catch (error) {
+      return sendError(res, error, 'Failed to ask the media server to scan', { serverType });
     }
   });
 

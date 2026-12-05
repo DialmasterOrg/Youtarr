@@ -183,6 +183,16 @@ export interface ReorganizeRecordedServer {
   rootLibraries: Array<{ id: string; name: string; type: string; location: string }>;
 }
 
+/** A Videos folder a main folder move put things in. */
+export interface ReorganizeDestination {
+  /** Name without __ */
+  folder: string;
+  /** Top-level folders of the main folder that arrived there complete */
+  folders: number;
+  /** Present videos inside top-level folders that arrived there, a failed folder's included */
+  videos: number;
+}
+
 export interface ReorganizeRunDetail {
   label?: string;
   /** Main folder move: the Videos folder everything moves into, and the TV shows folder it creates */
@@ -191,6 +201,13 @@ export interface ReorganizeRunDetail {
   /** Main folder move: present videos in the main folder when it started, and how many left it (set at the end) */
   videosAtStart?: number;
   videos?: number;
+  /**
+   * Main folder move, set at the end: where this run's own part went (the target first), and the present
+   * videos saved directly in the downloads folder it moved into the target. Missing on older runs and when
+   * the rows could not be read; a resumed run's part before the restart is in neither.
+   */
+  destinations?: ReorganizeDestination[];
+  looseVideos?: number;
   /** Channel move: where the channel saved before the switch and where it saves now (missing on older rows) */
   from?: ReorganizeFolder;
   to?: ReorganizeFolder;

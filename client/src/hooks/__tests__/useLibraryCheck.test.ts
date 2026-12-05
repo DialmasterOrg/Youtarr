@@ -45,6 +45,19 @@ describe('useLibraryCheck', () => {
     });
   });
 
+  test('refetch resolves with its answer, and with null when it fails', async () => {
+    const { result } = renderHook(() => useLibraryCheck('token'));
+    await waitFor(() => expect(result.current.data).toEqual(RESPONSE));
+
+    let answer: unknown;
+    await act(async () => { answer = await result.current.refetch(); });
+    expect(answer).toEqual(RESPONSE);
+
+    axios.get.mockRejectedValueOnce(new Error('down'));
+    await act(async () => { answer = await result.current.refetch(); });
+    expect(answer).toBeNull();
+  });
+
   test('asks only for the given folders', async () => {
     const { result } = renderHook(() => useLibraryCheck('token', { folders: ['TV', ''] }));
 

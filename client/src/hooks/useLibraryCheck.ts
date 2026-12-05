@@ -23,7 +23,8 @@ export interface UseLibraryCheckResult {
   error: string | null;
   /** Client time of the last successful check; kept when a refresh fails */
   lastCheckedAt: number | null;
-  refetch: () => Promise<void>;
+  /** Resolves with this check's answer; null when it failed, was skipped or a newer check overtook it */
+  refetch: () => Promise<LibraryCheckResponse | null>;
   /** Map a TV subfolder to the Plex library that holds it, then check again; throws with the server's message */
   applyPlexMapping: (folder: string, libraryId: string) => Promise<void>;
 }
@@ -50,7 +51,7 @@ export function useLibraryCheck(
   // A report is about the folders it was asked for: a new set starts from nothing.
   const reportedKey = useRef(foldersKey);
 
-  const fetchCheck = useCallback(async () => {
+  const fetchCheck = useCallback(async (): Promise<LibraryCheckResponse | null> => {
     if (reportedKey.current !== foldersKey) {
       reportedKey.current = foldersKey;
       setData(null);
@@ -58,7 +59,7 @@ export function useLibraryCheck(
     }
     if (!token || !enabled) {
       setLoading(false);
-      return;
+      return null;
     }
     const seq = ++requestSeq.current;
     setLoading(true);
@@ -70,12 +71,13 @@ export function useLibraryCheck(
         headers: { 'x-access-token': token },
         params,
       });
-      if (seq === requestSeq.current) {
-        setData(response.data);
-        setLastCheckedAt(Date.now());
-      }
+      if (seq !== requestSeq.current) return null;
+      setData(response.data);
+      setLastCheckedAt(Date.now());
+      return response.data;
     } catch (err: unknown) {
       if (seq === requestSeq.current) setError(serverErrorMessage(err, CHECK_FAILED_MESSAGE));
+      return null;
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }

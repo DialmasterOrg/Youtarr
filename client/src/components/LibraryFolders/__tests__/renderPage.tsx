@@ -27,6 +27,8 @@ export function makePageValue(overrides: Partial<LibraryPageValue> = {}): Librar
     guideDefaultOpen: true,
     mainDetail: null,
     check: { data: emptyCheck, loading: false, error: null, lastCheckedAt: Date.now(), refetch: jest.fn().mockResolvedValue(undefined), applyPlexMapping: jest.fn().mockResolvedValue(undefined) },
+    checkFromStep: jest.fn().mockResolvedValue(undefined),
+    scanFor: jest.fn(() => null),
     configuredServers: [],
     serversKnown: true,
     servers: [],

@@ -113,6 +113,67 @@ function unitOf(root, storedPath, videoId) {
   return rest.length > 0 ? `folder:${first}` : `video:${videoId}`;
 }
 
+// Where a stored path sits in a `__` folder: the folder (name without `__`)
+// and the top-level entry it is in there, null when directly in the folder;
+// null outside the `__` folders.
+function placeOf(root, storedPath) {
+  const prefix = `${root}${path.sep}`;
+  if (typeof storedPath !== 'string' || !storedPath.startsWith(prefix)) return null;
+  const [first, ...rest] = storedPath.slice(prefix.length).split(path.sep);
+  if (!first.startsWith(SUBFOLDER_PREFIX) || rest.length === 0) return null;
+  return { folder: first.slice(SUBFOLDER_PREFIX.length), entry: rest.length > 1 ? rest[0] : null };
+}
+
+/**
+ * Where what left the main folder during a run went, read from the rows'
+ * stored paths now: per Videos folder, the top-level folders that arrived
+ * (no failure names them) and the present videos inside top-level folders
+ * there, a failed folder's included; apart, the present videos saved
+ * directly in the downloads folder that moved into the target. The target
+ * first, then by name; null when the rows cannot be read.
+ * @returns {Promise<{destinations: Array<{folder: string, folders: number, videos: number}>,
+ *   looseVideos: number}|null>}
+ */
+async function arrivalsOf({ held, leftIds, failures, target }) {
+  const gone = held.filter((row) => !leftIds.has(row.id));
+  let rows = [];
+  try {
+    if (gone.length > 0) {
+      rows = await Video.findAll({ where: { id: gone.map((row) => row.id) }, attributes: ['id', 'filePath', 'audioFilePath'], raw: true });
+    }
+  } catch (err) {
+    logger.warn({ err }, 'Could not read where the videos of the main folder move went');
+    return null;
+  }
+  const root = downloadsRoot();
+  const present = new Set(gone.filter((row) => !row.removed).map((row) => row.id));
+  const failed = new Set(failures.map((failure) => failure.name));
+  const byKey = new Map();
+  let looseVideos = 0;
+  for (const row of rows) {
+    const place = placeOf(root, row.filePath || row.audioFilePath);
+    if (!place) continue;
+    const key = folderKey(place.folder);
+    if (place.entry === null) {
+      if (key === folderKey(target) && present.has(row.id)) looseVideos += 1;
+      continue;
+    }
+    if (!byKey.has(key)) byKey.set(key, { folder: key === folderKey(target) ? target : place.folder, entries: new Set(), videos: 0 });
+    const destination = byKey.get(key);
+    if (!failed.has(place.entry)) destination.entries.add(place.entry);
+    if (present.has(row.id)) destination.videos += 1;
+  }
+  const destinations = [...byKey.values()]
+    .map(({ folder, entries, videos }) => ({ folder, folders: entries.size, videos }))
+    .filter((destination) => destination.folders > 0 || destination.videos > 0)
+    .sort((a, b) => {
+      const aTarget = folderKey(a.folder) === folderKey(target);
+      if (aTarget !== (folderKey(b.folder) === folderKey(target))) return aTarget ? -1 : 1;
+      return a.folder < b.folder ? -1 : 1;
+    });
+  return { destinations, looseVideos };
+}
+
 // End the holds of rows still in the main folder; those rows (every held
 // row when they cannot be read again).
 async function releaseRowsLeft(runId, held) {
@@ -275,9 +336,10 @@ const countsOf = ({ total, done, failures }) => ({ total, moved: done - failures
  * @param {function(number[]): Promise<void>} params.holdWatchState - Holds the watch state of
  *   videos about to move; called before any file moves
  * @returns {Promise<Object>} runMainFolderMove's result plus the moved videos' `youtubeIds`, the
- *   `libraryFolders` to scan ('' = the main folder) and `videos`, how many present videos left the
- *   main folder during the run. A thrown error carries `runProgress` (counts, failures, `planned`
- *   once the move reported its total, and those three) as far as the move came
+ *   `libraryFolders` to scan ('' = the main folder), `videos`, how many present videos left the
+ *   main folder during the run, and where they went (`destinations` and `looseVideos`, see
+ *   arrivalsOf; left out when the rows cannot be read). A thrown error carries `runProgress`
+ *   (counts, failures, `planned` once the move reported its total, and those) as far as the move came
  */
 async function runMainFolder({ run, target, tvFolder, onProgress, holdWatchState }) {
   const held = await mainFolderRows();
@@ -313,6 +375,8 @@ async function runMainFolder({ run, target, tvFolder, onProgress, holdWatchState
     libraryFolders: distinctFolders(['', target, ...joined]),
     videos: Number.isInteger(videosAtStart) ? Math.max(0, videosAtStart - left.filter((row) => !row.removed).length) : 0,
   };
+  const arrivals = await arrivalsOf({ held, leftIds, failures: stopped ? reached.failures : result.failures, target });
+  if (arrivals) Object.assign(moved, arrivals);
   if (stopped) {
     stopped.runProgress = {
       ...countsOf(reached), failures: withTitles(reached.failures), planned: reached.total > 0, ...moved,

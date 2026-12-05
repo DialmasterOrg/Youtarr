@@ -105,7 +105,7 @@ If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Je
 
 Jellyfin shows a folder in one library only. A library whose folder sits inside another library's folder is skipped (the Jellyfin log says `Found duplicate path`). A Shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.
 
-To fix that, edit the other library: remove the downloads folder and add your Videos folders one by one instead. Then scan the TV library.
+To fix that, edit the other library: add your Videos folders one by one, then remove the downloads folder. Add first: that way the videos never drop out of Jellyfin, and their watch state stays. Then scan the TV library.
 
 ### Checking your setup
 
@@ -118,7 +118,7 @@ If videos were saved directly in your downloads folder, adding a TV shows folder
 1. In Jellyfin: Dashboard > Libraries, your library > Manage library. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the Shows library for the new TV shows folder, as in the TV Shows library setup above.
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again.
+The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again. When an edit turns Done, Youtarr asks Jellyfin to scan. If videos do not show up, open the library card menu and choose **Scan library**.
 
 ### Watch state after a move
 
@@ -262,7 +262,7 @@ Organize content by type:
 
 **Cause**: Another library includes the TV shows folder, usually a library on the whole downloads folder. Jellyfin shows a folder in one library only.
 
-**Solution**: Edit the other library: remove the downloads folder, add your Videos folders one by one, then scan. See [One library per folder](#one-library-per-folder).
+**Solution**: Edit the other library: add your Videos folders one by one, then remove the downloads folder, then scan. See [One library per folder](#one-library-per-folder).
 
 ### Poster Issues
 

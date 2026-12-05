@@ -10,22 +10,26 @@
  *   folder, and removed when it now saves to a TV shows folder.
  *
  * After the lock is released (servers and playlists, slow and network-bound),
- * finishServers:
+ * finishServers, in this order:
+ * - Plex refreshes the old and new folders' libraries; Jellyfin and Emby scan;
+ *   the results go to onScans, so the move's result shows them at once;
+ * - the watch state restores are scheduled;
  * - the __playlists__ .m3u files and media server playlists that hold a moved
  *   video are regenerated and synced again, and again 5 and 15 minutes later,
- *   once the servers have indexed the moved files;
- * - Plex refreshes the old and new folders' libraries; Jellyfin and Emby scan;
- * - the watch state restores are scheduled.
+ *   once the servers have indexed the moved files.
+ * The scans go first: a playlist sync polls the servers for the moved files,
+ * which they do not list before they are asked to scan, and the results and
+ * restores need nothing from the playlists.
  */
 
 const path = require('path');
 const configModule = require('../configModule');
-const plexModule = require('../plexModule');
 const m3uGenerator = require('../m3uGenerator');
 const playlistOutputRefresh = require('../playlistOutputRefresh');
 const logger = require('../../logger');
 const sidecarWriter = require('../sidecarWriter');
 const serverRegistry = require('../mediaServers/serverRegistry');
+const libraryScanRequest = require('../mediaServers/libraryScanRequest');
 const { cleanupEmptyChannelDirectory } = require('../filesystem/directoryManager');
 const { cleanupOrphanShowFolder, resolveLibraryFolder } = require('../filesystem/showFolderCleanup');
 const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
@@ -34,16 +38,7 @@ const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
 // moved files: a move that keeps file names (between two TV folders) first
 // resolves to the stale item at the old path, which the server then drops.
 const PLAYLIST_RESYNC_DELAYS_MS = [5 * 60 * 1000, 15 * 60 * 1000];
-
-const PLEX_SERVER_TYPE = 'plex';
-const UNREACHABLE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH']);
-// axios reports its own timeout as ECONNABORTED (ETIMEDOUT with clarifyTimeoutError).
-const TIMEOUT_CODES = new Set(['ETIMEDOUT', 'ECONNABORTED']);
-const SCAN_FAILURE = Object.freeze({
-  unreachable: 'not reachable',
-  timedOut: 'timed out',
-  failed: 'request failed',
-});
+const SCAN_REQUESTED_BY = 'move';
 
 // The channel or show folder a path sits in: the first folder inside its
 // library folder.
@@ -132,35 +127,6 @@ function schedulePlaylistResyncs(youtubeIds, { delaysMs = PLAYLIST_RESYNC_DELAYS
   }
 }
 
-// The reason shown beside a scan request that did not go through, in plain
-// words: an error's own message names the server's address as the container
-// sees it, or its URL with the token.
-function scanFailureReason(err) {
-  const status = err && err.response && err.response.status;
-  if (status) return `HTTP ${status}`;
-  const code = err && err.code;
-  if (code && code === plexModule.REFRESH_SKIPPED_CODE) return err.message;
-  if (UNREACHABLE_CODES.has(code)) return SCAN_FAILURE.unreachable;
-  if (TIMEOUT_CODES.has(code)) return SCAN_FAILURE.timedOut;
-  return SCAN_FAILURE.failed;
-}
-
-async function requestScan(adapter, libraryFolders) {
-  try {
-    if (adapter.serverType === PLEX_SERVER_TYPE) {
-      await plexModule.refreshLibrariesForSubfolders(libraryFolders.map((folder) => folder || null), { strict: true });
-    } else {
-      await adapter.triggerLibraryScan(null, { strict: true });
-    }
-    return { serverType: adapter.serverType, ok: true, error: null };
-  } catch (err) {
-    const reason = scanFailureReason(err);
-    // Not the error itself: an HTTP error carries the request, token included.
-    logger.warn({ serverType: adapter.serverType, reason }, 'Could not ask a media server to scan after a move');
-    return { serverType: adapter.serverType, ok: false, error: reason };
-  }
-}
-
 async function scanLibraries(libraryFolders) {
   if (libraryFolders.length === 0) return [];
   let adapters;
@@ -172,7 +138,7 @@ async function scanLibraries(libraryFolders) {
   }
   const scans = [];
   for (const adapter of adapters) {
-    scans.push(await requestScan(adapter, libraryFolders));
+    scans.push(await libraryScanRequest.requestScan(adapter, libraryFolders, { requestedBy: SCAN_REQUESTED_BY }));
   }
   return scans;
 }
@@ -181,23 +147,24 @@ async function scanLibraries(libraryFolders) {
  * @param {Object} params
  * @param {string[]} params.youtubeIds - The moved videos
  * @param {Iterable<string>} params.libraryFolders - The old and new library folders ('' = the main folder)
+ * @param {(scans: Array<{serverType: string, ok: boolean, error: string|null}>) => (void|Promise<void>)} params.onScans
+ *   - Gets one entry per connected server (whether its scan request went through; [] when the
+ *   servers cannot be listed), once, before the playlists are refreshed
  * @param {() => (void|Promise<void>)} params.scheduleRestores - Schedules the watch state restores;
- *   called last, whatever failed before
+ *   called whatever failed before, before the playlists are refreshed
  * @param {Object} [params.resync] - schedulePlaylistResyncs options (tests)
- * @returns {Promise<Array<{serverType: string, ok: boolean, error: string|null}>>} One entry per
- *   connected server: whether its scan request went through
+ * @returns {Promise<void>} Never rejects
  */
-async function finishServers({ youtubeIds, libraryFolders, scheduleRestores, resync }) {
+async function finishServers({ youtubeIds, libraryFolders, onScans, scheduleRestores, resync }) {
   let scans = [];
-  try {
-    await refreshPlaylists(youtubeIds);
-    schedulePlaylistResyncs(youtubeIds, resync);
+  await safely('Could not ask the media servers to scan after a move', {}, async () => {
     scans = await scanLibraries([...new Set(libraryFolders)]);
-  } finally {
-    // Pushes whatever restores are pending, this move's or an earlier one's.
-    await safely('Could not schedule the watch state restores after a move', {}, () => scheduleRestores());
-  }
-  return scans;
+  });
+  await safely('Could not hand over the scan requests of a move', {}, () => onScans(scans));
+  // Pushes whatever restores are pending, this move's or an earlier one's.
+  await safely('Could not schedule the watch state restores after a move', {}, () => scheduleRestores());
+  await refreshPlaylists(youtubeIds);
+  schedulePlaylistResyncs(youtubeIds, resync);
 }
 
 module.exports = {

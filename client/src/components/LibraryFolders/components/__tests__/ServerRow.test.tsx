@@ -61,6 +61,22 @@ describe('ServerRow', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  test('says Youtarr asked the server to scan after a step\'s check found the folder held', () => {
+    const value = makePageValue({ scanFor: jest.fn(() => ({ serverType: 'jellyfin' as const, ok: true, error: null })) });
+    renderInPage(<ServerRow folder={active} status={okStatus('jellyfin', 'Jellyfin')} />, { value });
+    expect(screen.getByRole('region', { name: 'Jellyfin' })).toHaveTextContent(
+      'Youtarr asked Jellyfin to scan. If videos do not show up: open the library card menu and choose Scan library.'
+    );
+    expect(value.scanFor).toHaveBeenCalledWith('Kids', 'jellyfin');
+  });
+
+  test('says when the scan request failed, with the step to do by hand', () => {
+    const value = makePageValue({ scanFor: () => ({ serverType: 'plex' as const, ok: false, error: 'not reachable' }) });
+    renderInPage(<ServerRow folder={active} status={okStatus('plex', 'Plex')} />, { value });
+    expect(screen.getByText('Youtarr could not ask Plex to scan (not reachable). Your step: '
+      + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+  });
+
   test('an unused folder is fine without a library', () => {
     renderInPage(<ServerRow folder={folder('Empty')} status={{ serverType: 'emby', name: 'Emby', display: 'fine', word: 'No library', report: null }} />);
     expect(screen.getByText('Not in a library. Fine while nothing downloads here.')).toBeInTheDocument();

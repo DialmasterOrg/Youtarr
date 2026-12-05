@@ -9,6 +9,7 @@ import type { ConfigState, DeploymentEnvironment, PlatformManagedState, Snackbar
 import { LIBRARY_FOLDERS_UPDATED_EVENT, useLibraryFolders } from '../../hooks/useLibraryFolders';
 import { SUBFOLDERS_UPDATED_EVENT } from '../../hooks/useSubfolders';
 import { useLibraryCheck } from '../../hooks/useLibraryCheck';
+import { useScanAfterCheck } from '../../hooks/useScanAfterCheck';
 import { useMediaServerStatus } from '../../hooks/useMediaServerStatus';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -103,6 +104,7 @@ export default function LibraryFolders({
     data: checkData, loading: checkLoading, error: checkError, lastCheckedAt, refetch: refetchCheck, applyPlexMapping,
   }), [checkData, checkLoading, checkError, lastCheckedAt, refetchCheck, applyPlexMapping]);
   const servers = useMemo(() => serversOf(check, configuredServers), [check, configuredServers]);
+  const { checkFromStep, scanFor } = useScanAfterCheck(token, check);
 
   const { select } = selection;
   const jumpTo = useCallback((folder: string, serverType?: MediaServerType) => {
@@ -147,7 +149,7 @@ export default function LibraryFolders({
 
   const value: LibraryPageValue = {
     token, config, isPlatformManaged, timeZone: deploymentEnvironment.timezone ?? null, phone, twoColumn: twoColumn === true,
-    folders: library.folders, guideDefaultOpen, mainDetail, check, configuredServers,
+    folders: library.folders, guideDefaultOpen, mainDetail, check, checkFromStep, scanFor, configuredServers,
     serversKnown: !serverStatusLoading || checkData !== null, servers, plexLibraries,
     selectFolder: select,
     openAddFolder: setAddLayout,
@@ -271,7 +273,7 @@ export default function LibraryFolders({
       {deleteFolder && <DeleteFolderDialog folder={deleteFolder} onClose={() => setDeleteFolder(null)} onDeleted={onDeleted} />}
       {moveView && (
         <ReorganizeDialog open token={token} change={moveView.change} initialRunId={moveView.runId}
-          onStarted={moveStarted} onFinished={moveFinished} onClose={closeMove} />
+          onStarted={moveStarted} onFinished={moveFinished} onClose={closeMove} onCloseAutoFocus={moveView.onCloseAutoFocus} />
       )}
     </LibraryPageProvider>
   );

@@ -115,7 +115,7 @@ If videos were saved directly in your downloads folder, adding a TV shows folder
 1. In Plex: Settings > Manage > Libraries, your library > Edit Library > Add folders. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the TV Shows library for the new TV shows folder, as in [Step 2](#step-2-create-the-library-in-plex).
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Plex again.
+The result marks the library edit **To do** or **Done**; **Check again** asks Plex again. When an edit turns Done, Youtarr asks Plex to scan. If videos do not show up, hover over the library, open More Actions and choose **Scan Library Files**.
 
 ### Watch state after a move
 

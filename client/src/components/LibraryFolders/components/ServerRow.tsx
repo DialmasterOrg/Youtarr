@@ -5,6 +5,7 @@ import type { LibraryFolder } from '../../../types/tvShows';
 import type { ServerStatus } from '../../../utils/libraryAttention';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { holdersText, serverLineText } from '../mediaServerText';
+import { scanAnswerLine } from '../../shared/LibraryCheck/scanText';
 import { PlexRefreshLine } from './PlexRefreshLine';
 import { showsPlexControl } from './serverCardRules';
 import { STATUS_TONE } from './StatusCell';
@@ -17,6 +18,7 @@ export function ServerRow({ folder, status }: { folder: LibraryFolder; status: S
     ? { text: holdersText(status.serverType, status.report), action: null }
     : serverLineText(status, folder, Boolean(page.check.error));
   const plexLine = status.serverType === 'plex' && showsPlexControl(folder);
+  const scan = page.scanFor(folder.name, status.serverType);
   return (
     <section id={`server-card-${status.serverType}`} aria-label={status.name} className="px-3 py-2 text-[13px]">
       {/* Phones put the library text on its own line; beside the name it would wrap a word at a time. */}
@@ -36,6 +38,7 @@ export function ServerRow({ folder, status }: { folder: LibraryFolder; status: S
           </button>
         )}
       </div>
+      {scan && <p className={cn('mt-1 text-[12.5px] text-muted-foreground', !page.phone && 'pl-[92px]')}>{scanAnswerLine(scan)}</p>}
       {plexLine && (
         <div className={cn('mt-1.5', !page.phone && 'pl-[92px]')}>
           <PlexRefreshLine folder={folder} />

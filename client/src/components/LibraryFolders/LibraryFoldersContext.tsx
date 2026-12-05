@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { LibraryFolder, LibraryFolderDetail, LibraryLayout } from '../../types/tvShows';
-import type { MediaServerType } from '../../types/libraryCheck';
+import type { LibraryCheckResponse, LibraryScanAnswer, MediaServerType } from '../../types/libraryCheck';
 import type { ReorganizeChange, ReorganizeRun } from '../../types/reorganize';
 import type { PlexLibrary } from '../../utils/plexLibraries';
 import type { LibraryCheckState, ServerRef } from '../../utils/libraryAttention';
@@ -12,6 +12,8 @@ export interface ReviewMoveOptions {
   onFinished?: (run: ReorganizeRun) => void;
   /** The dialog was closed while the move it started still runs; the move goes on */
   onClosedWhileRunning?: () => void;
+  /** Where focus goes once the move dialog has closed, for a dialog under it whose own focus target is gone */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** What every section of the Library folders page reads, so props don't drill through the inspector. */
@@ -29,9 +31,13 @@ export interface LibraryPageValue {
   /** The main folder's detail, loaded once for every section that lists its channels */
   mainDetail: LibraryFolderDetail | null;
   check: LibraryCheckState & {
-    refetch: () => Promise<void>;
+    refetch: () => Promise<LibraryCheckResponse | null>;
     applyPlexMapping: (folder: string, libraryId: string) => Promise<void>;
   };
+  /** The check again of a library step: a folder it turns OK on a server has that server asked to scan */
+  checkFromStep: () => Promise<void>;
+  /** Youtarr's scan request for a folder on a server after a step's check, while the folder stays held there */
+  scanFor: (folder: string, serverType: MediaServerType) => LibraryScanAnswer | null;
   configuredServers: MediaServerType[];
   /** The media server status or the check has answered; until then nothing says no server is connected */
   serversKnown: boolean;

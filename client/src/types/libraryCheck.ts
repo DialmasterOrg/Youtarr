@@ -62,3 +62,11 @@ export interface LibraryCheckResponse {
   servers: LibraryCheckServer[];
   folders: LibraryCheckFolder[];
 }
+
+/** POST /api/library-folders/scan: whether Youtarr's request to scan went through */
+export interface LibraryScanAnswer {
+  serverType: MediaServerType;
+  ok: boolean;
+  /** Why the request did not go through, in plain words */
+  error: string | null;
+}

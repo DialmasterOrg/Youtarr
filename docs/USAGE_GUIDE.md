@@ -604,7 +604,7 @@ The button reads **Move and add __TV Shows**, with the name you chose. When the 
 
 While it moves, the dialog and the banner count folders ("Moving folder 3 of 12..."). The result:
 
-- All moved: "Youtarr moved 12 folders (340 videos) into __Videos and created __TV Shows."
+- All moved: "Youtarr moved 12 folders (340 videos) into __Videos." and "Youtarr created the TV shows folder __TV Shows." A channel saved in another Videos folder gets its own line naming that folder, for example "Youtarr moved 1 folder (2 videos) into __Kids."
 - Some folders did not move: "2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.", with the reason for each. A video whose files are already in `__Videos` under the same name stays where it is ("1 video already has files in __Videos under the same name and was left in place.").
 - When the TV shows folder was created but something did not move, it is listed under "Not moved yet:" with **Retry**.
 
@@ -615,6 +615,8 @@ The main folder's page on **Settings -> Library folders** keeps a **View the las
 A library that shows your whole downloads folder has to show your Videos folders instead: Plex would show the new TV shows folder's episodes a second time, and Jellyfin and Emby would leave the new TV library empty. Under **Your steps**, the result lists one edit per such library, with the paths as that server sees them and copy buttons, each marked **To do**, **Done** or **Could not check** (**Check again** asks the servers again). For example:
 
 "In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Add these folders, then remove /data/youtube:" followed by every Videos folder, `__Videos` first.
+
+When **Check again** finds an edit done, Youtarr asks that server to scan. Each edit also names that server's menu for scanning by hand, in case the videos do not show up.
 
 Below the edits, the result shows the settings of the TV library to add for the new TV shows folder. The steps for each server are on its page: [Plex](media-servers/plex.md#after-a-main-folder-move), [Jellyfin](media-servers/jellyfin.md#after-a-main-folder-move) and [Emby](media-servers/emby.md#after-a-main-folder-move). Without a connected media server, the result gives the same edit on Youtarr's own paths: "If a library on your media server shows your whole downloads folder, edit it: add the folder ..., then remove ...".
 
