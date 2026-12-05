@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import ChannelSettingsDialog from '../ChannelSettingsDialog';
@@ -7,6 +7,9 @@ import { useConfig } from '../../../hooks/useConfig';
 import { DEFAULT_CONFIG } from '../../../config/configSchema';
 import { ChannelTvState } from '../../../types/tvShows';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
+import type { ChannelReorganizePreview, ReorganizeRun } from '../../../types/reorganize';
+import WebSocketContext from '../../../contexts/WebSocketContext';
+import { createMockWebSocketContext, deliverSocketMessage } from '../../../test-utils';
 
 // Mock the useConfig hook
 const mockRefetchConfig = jest.fn();
@@ -1119,8 +1122,7 @@ describe('ChannelSettingsDialog', () => {
 
     test("shows the server's message for a 409 conflict", async () => {
       const user = userEvent.setup();
-      const refusal =
-        'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
+      const refusal = "This channel's downloads are being moved. Try again when that finishes.";
 
       mockFetch
         .mockResolvedValueOnce({
@@ -1130,7 +1132,7 @@ describe('ChannelSettingsDialog', () => {
         .mockResolvedValueOnce({
           ok: false,
           status: 409,
-          json: jest.fn().mockResolvedValueOnce({ error: refusal }),
+          json: jest.fn().mockResolvedValueOnce({ error: refusal, code: 'REORGANIZE_RUNNING' }),
         });
 
       render(<ChannelSettingsDialog {...defaultProps} />);
@@ -2445,6 +2447,446 @@ describe('ChannelSettingsDialog', () => {
       await user.click(screen.getByLabelText('Download Type'));
 
       expect(await screen.findByRole('option', { name: 'MP3 Only' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('a Videos channel visiting every section but TV Show requests nothing under /api/tv', async () => {
+      loadSettings();
+      await renderLoaded();
+
+      for (const section of ['General', 'Filters', 'Ratings', 'Tags', 'Auto-Removal'] as const) {
+        await openSettingsSection(section);
+      }
+
+      const axiosUrls = [...mockAxios.get.mock.calls, ...mockAxios.post.mock.calls, ...mockAxios.put.mock.calls]
+        .map(([url]) => String(url));
+      expect(axiosUrls.filter((url) => url.startsWith('/api/tv') || url.endsWith('/tv'))).toEqual([]);
+      expect((mockFetch.mock.calls as FetchCall[]).map(([url]) => url)).toEqual(['/api/channels/channel123/settings']);
+    });
+
+    test('after a switch the footer reads Close; Save and the footer wait while the switch is pending', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      let resolvePut: (value: unknown) => void = () => {};
+      mockAxios.put.mockImplementationOnce(() => new Promise((resolve) => { resolvePut = resolve; }));
+      loadSettings();
+      await renderLoaded();
+      const user = userEvent.setup();
+      await user.click(screen.getByLabelText('Channel Video Quality Override'));
+      await user.click(screen.getByText('720p (HD)'));
+      await openSettingsSection('TV Show');
+
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      await act(async () => {
+        resolvePut({ data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState } });
+      });
+      expect(await screen.findByRole('button', { name: 'Close' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+      expect(screen.getByText('Saved.')).toBeInTheDocument();
+    });
+
+    test('the footer reads Cancel again when the dialog is opened anew', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      mockAxios.put.mockResolvedValueOnce({
+        data: { settings: { ...mockChannelSettings, sub_folder: 'TV Shows' }, tv: tvTvState },
+      });
+      loadSettings();
+      const { rerender } = render(<ChannelSettingsDialog {...defaultProps} />);
+      await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+      const user = await openSettingsSection('TV Show');
+      await user.click(await screen.findByRole('button', { name: 'TV show' }));
+      await screen.findByRole('button', { name: 'Close' });
+
+      rerender(<ChannelSettingsDialog {...defaultProps} open={false} />);
+      loadSettings({ sub_folder: 'TV Shows' });
+      rerender(<ChannelSettingsDialog {...defaultProps} open />);
+
+      expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    });
+
+    describe('moves', () => {
+      const RESOLVED_CHANGE = { kind: 'channel' as const, channelId: 'channel123', subFolder: 'TV Shows' };
+      const REQUIRED_TEXT = 'This channel has downloaded videos. Review the move to switch it.';
+      const MOVE_PREVIEW: ChannelReorganizePreview = {
+        kind: 'channel',
+        label: 'Test Channel',
+        needed: true,
+        change: RESOLVED_CHANGE,
+        channel: {
+          channelId: 'channel123',
+          name: 'Test Channel',
+          from: { layout: 'videos', libraryFolder: 'Library1' },
+          to: { layout: 'tv', libraryFolder: 'TV Shows' },
+          show: { action: 'create', id: null, name: 'Test Channel', libraryFolder: 'TV Shows', folderName: 'Test Channel', from: null },
+          showFolderMove: null,
+        },
+        totals: {
+          videos: 2, toTv: 2, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, moving: 2, unchanged: 0, problems: 0,
+        },
+        items: [],
+        itemsMore: 0,
+        problems: [],
+        problemsMore: 0,
+        watchState: [],
+        blocked: null,
+      };
+      const MOVE_RUN: ReorganizeRun = {
+        id: 9, kind: 'channel', scope: 'channel123', label: 'Test Channel', status: 'running', total: 2, moved: 0, failed: 0,
+        error: null, startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: {}, watchState: [],
+      };
+      const REVIEW_TITLE = 'Move Test Channel to TV show?';
+
+      const mockMoveRoutes = (tvState: ChannelTvState, run: ReorganizeRun = MOVE_RUN) => {
+        mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.startsWith('/api/tv/reorganize/runs/') ? run : tvState,
+        }));
+        mockAxios.post.mockImplementation((url: string) => {
+          if (url === '/api/tv/reorganize/preview') return Promise.resolve({ data: MOVE_PREVIEW });
+          if (url === '/api/tv/reorganize') return Promise.resolve({ data: { runId: 9 } });
+          return Promise.reject(new Error(`unexpected POST ${url}`));
+        });
+      };
+
+      const settingsPuts = () => (mockFetch.mock.calls as FetchCall[])
+        .filter(([url, init]) => url === '/api/channels/channel123/settings' && init?.method === 'PUT')
+        .map(([, init]) => JSON.parse(String(init?.body)));
+
+      const startCalls = () => (mockAxios.post.mock.calls as Array<[string, unknown]>)
+        .filter(([url]) => url === '/api/tv/reorganize');
+
+      const closeRunDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+        const runDialog = await screen.findByRole('dialog', { name: 'Move of Test Channel' });
+        await user.click(within(runDialog).getAllByRole('button', { name: 'Close' })[0]);
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move of Test Channel' })).not.toBeInTheDocument());
+      };
+
+      describe('a save that needs a move', () => {
+        const saveWithNewFolder = async () => {
+          mockTvSubfolders = ['__TV Shows'];
+          mockMoveRoutes(videosTvState);
+          loadSettings();
+          mockFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 409,
+            json: jest.fn().mockResolvedValueOnce({ error: REQUIRED_TEXT, code: 'REORGANIZE_REQUIRED', change: RESOLVED_CHANGE }),
+          });
+          await renderLoaded();
+          const user = userEvent.setup();
+          await user.click(screen.getByLabelText('Channel Video Quality Override'));
+          await user.click(screen.getByText('720p (HD)'));
+          await user.click(screen.getByLabelText('Subfolder'));
+          await user.click(screen.getByRole('option', { name: /__TV Shows/ }));
+          await user.click(screen.getByRole('button', { name: 'Save' }));
+          const review = await screen.findByRole('dialog', { name: REVIEW_TITLE });
+          await within(review).findByRole('button', { name: 'Move 2 videos' });
+          return { user, review };
+        };
+
+        const queueSavedSettings = () => {
+          mockFetch.mockResolvedValueOnce({
+            ok: true,
+            json: jest.fn().mockResolvedValueOnce({ settings: { ...mockChannelSettings, sub_folder: 'Library1', video_quality: '720' } }),
+          });
+        };
+
+        test("opens the review of the move with the server's change", async () => {
+          await saveWithNewFolder();
+
+          expect(mockAxios.post).toHaveBeenCalledWith(
+            '/api/tv/reorganize/preview',
+            { change: RESOLVED_CHANGE },
+            { headers: { 'x-access-token': 'test-token' } }
+          );
+          expect(startCalls()).toEqual([]);
+        });
+
+        test('applying it saves the other changes with the original folder first, then starts the move', async () => {
+          const { user, review } = await saveWithNewFolder();
+          queueSavedSettings();
+
+          await user.click(within(review).getByRole('button', { name: 'Move 2 videos' }));
+
+          await waitFor(() => expect(startCalls()).toEqual([
+            ['/api/tv/reorganize', { change: RESOLVED_CHANGE }, { headers: { 'x-access-token': 'test-token' } }],
+          ]));
+          const puts = settingsPuts();
+          expect(puts).toHaveLength(2);
+          expect(puts[0]).toEqual(expect.objectContaining({ sub_folder: 'TV Shows', video_quality: '720' }));
+          expect(puts[1]).toEqual(expect.objectContaining({ sub_folder: 'Library1', video_quality: '720' }));
+          const lastPutOrder = mockFetch.mock.invocationCallOrder[mockFetch.mock.calls.length - 1];
+          const startIndex = mockAxios.post.mock.calls.findIndex(([url]: [string]) => url === '/api/tv/reorganize');
+          expect(lastPutOrder).toBeLessThan(mockAxios.post.mock.invocationCallOrder[startIndex]);
+        });
+
+        test('once the move starts, the new folder is saved and reported with its layout', async () => {
+          const { user, review } = await saveWithNewFolder();
+          queueSavedSettings();
+
+          await user.click(within(review).getByRole('button', { name: 'Move 2 videos' }));
+
+          await waitFor(() => expect(mockOnSettingsSaved).toHaveBeenLastCalledWith(
+            expect.objectContaining({ sub_folder: 'TV Shows', video_quality: '720', layout: 'tv' })
+          ));
+          await closeRunDialog(user);
+          expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+          expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+          expect(screen.getByLabelText('Subfolder')).toHaveValue('__TV Shows');
+        });
+
+        test('cancelling the review saves nothing and leaves the draft as typed', async () => {
+          const { user, review } = await saveWithNewFolder();
+
+          await user.click(within(review).getByRole('button', { name: 'Cancel' }));
+
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: REVIEW_TITLE })).not.toBeInTheDocument());
+          expect(settingsPuts()).toHaveLength(1);
+          expect(startCalls()).toEqual([]);
+          expect(mockOnSettingsSaved).not.toHaveBeenCalled();
+          expect(screen.getByLabelText('Subfolder')).toHaveValue('__TV Shows');
+          expect(screen.getByText(/Effective channel quality: 720p \(channel\)/i)).toBeInTheDocument();
+          expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+          expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+        });
+
+        test('a TV channel saved to a Videos folder with an MP3 type says to move first, and opens no review', async () => {
+          const mp3Text = 'MP3 is not available for a TV show. Save the folder change first; when the move has finished, choose MP3.';
+          mockTvSubfolders = ['__TV Shows'];
+          mockMoveRoutes(tvTvState);
+          loadSettings({ sub_folder: 'TV Shows' });
+          mockFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 409,
+            json: jest.fn().mockResolvedValueOnce({
+              error: REQUIRED_TEXT,
+              code: 'REORGANIZE_REQUIRED',
+              change: { kind: 'channel', channelId: 'channel123', subFolder: 'Library1' },
+            }),
+          });
+          await renderLoaded();
+          const user = userEvent.setup();
+          await user.click(screen.getByLabelText('Subfolder'));
+          await user.click(screen.getByRole('option', { name: '__Library1' }));
+          await user.click(screen.getByLabelText('Download Type'));
+          await user.click(await screen.findByRole('option', { name: 'MP3 Only' }));
+
+          await user.click(screen.getByRole('button', { name: 'Save' }));
+
+          expect(await screen.findByText(mp3Text)).toBeInTheDocument();
+          expect(screen.queryByRole('dialog', { name: /^Move / })).not.toBeInTheDocument();
+          expect(screen.queryByRole('dialog', { name: 'Review the move' })).not.toBeInTheDocument();
+          expect(settingsPuts()).toEqual([expect.objectContaining({ sub_folder: 'Library1', audio_format: 'mp3_only' })]);
+          expect(mockAxios.post).not.toHaveBeenCalled();
+          expect(screen.getByLabelText('Subfolder')).toHaveValue('__Library1');
+          expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+          expect(mockOnSettingsSaved).not.toHaveBeenCalled();
+        });
+
+        describe('a channel saving MP3 switched to Video Only and a TV shows folder', () => {
+          const saveTypeAndFolder = async (typeSave: Record<string, unknown>) => {
+            mockTvSubfolders = ['__TV Shows'];
+            mockMoveRoutes(videosTvState);
+            loadSettings({ audio_format: 'mp3_only' });
+            mockFetch.mockResolvedValueOnce({
+              ok: false,
+              status: 409,
+              json: jest.fn().mockResolvedValueOnce({ error: REQUIRED_TEXT, code: 'REORGANIZE_REQUIRED', change: RESOLVED_CHANGE }),
+            });
+            mockFetch.mockResolvedValueOnce(typeSave);
+            await renderLoaded();
+            const user = userEvent.setup();
+            await user.click(screen.getByLabelText('Download Type'));
+            await user.click(await screen.findByRole('option', { name: 'Video Only (default)' }));
+            await user.click(screen.getByLabelText('Subfolder'));
+            await user.click(screen.getByRole('option', { name: /__TV Shows/ }));
+            await user.click(screen.getByRole('button', { name: 'Save' }));
+            return user;
+          };
+          const previews = () => (mockAxios.post.mock.calls as Array<[string, unknown]>)
+            .filter(([url]) => url === '/api/tv/reorganize/preview');
+
+          test('saves the other settings with the original folder first, then reviews the move', async () => {
+            const user = await saveTypeAndFolder({
+              ok: true,
+              json: jest.fn().mockResolvedValueOnce({ settings: { ...mockChannelSettings, sub_folder: 'Library1', audio_format: null } }),
+            });
+
+            const review = await screen.findByRole('dialog', { name: REVIEW_TITLE });
+            await within(review).findByRole('button', { name: 'Move 2 videos' });
+            expect(settingsPuts()).toEqual([
+              expect.objectContaining({ sub_folder: 'TV Shows', audio_format: null }),
+              expect.objectContaining({ sub_folder: 'Library1', audio_format: null }),
+            ]);
+            const lastPutOrder = mockFetch.mock.invocationCallOrder[mockFetch.mock.calls.length - 1];
+            const previewIndex = mockAxios.post.mock.calls.findIndex(([url]: [string]) => url === '/api/tv/reorganize/preview');
+            expect(lastPutOrder).toBeLessThan(mockAxios.post.mock.invocationCallOrder[previewIndex]);
+
+            await user.click(within(review).getByRole('button', { name: 'Move 2 videos' }));
+            await waitFor(() => expect(startCalls()).toHaveLength(1));
+            expect(settingsPuts()).toHaveLength(2);
+          });
+
+          test("shows the refused save's text and opens no review", async () => {
+            const refusal = 'Title filter is not a valid regular expression.';
+            await saveTypeAndFolder({ ok: false, status: 400, json: jest.fn().mockResolvedValueOnce({ error: refusal }) });
+
+            expect(await screen.findByText(refusal)).toBeInTheDocument();
+            expect(screen.queryByRole('dialog', { name: REVIEW_TITLE })).not.toBeInTheDocument();
+            expect(previews()).toEqual([]);
+          });
+        });
+
+        test("a refused save before the move shows the server's text in the review and starts nothing", async () => {
+          const refusal = 'Title filter is not a valid regular expression.';
+          const { user, review } = await saveWithNewFolder();
+          mockFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 400,
+            json: jest.fn().mockResolvedValueOnce({ error: refusal }),
+          });
+
+          await user.click(within(review).getByRole('button', { name: 'Move 2 videos' }));
+
+          expect(await within(review).findByText(refusal)).toBeInTheDocument();
+          expect(startCalls()).toEqual([]);
+        });
+      });
+
+      describe('a switch of a channel with downloads', () => {
+        const withDownloads: ChannelTvState = { ...videosTvState, hasDownloads: true };
+
+        const refuseSwitchForMove = () => {
+          mockAxios.put.mockRejectedValueOnce({
+            response: { status: 409, data: { error: REQUIRED_TEXT, code: 'REORGANIZE_REQUIRED', change: RESOLVED_CHANGE } },
+          });
+        };
+
+        const switchToTv = async () => {
+          mockTvSubfolders = ['__TV Shows'];
+          mockMoveRoutes(withDownloads);
+          refuseSwitchForMove();
+          loadSettings();
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'TV show' }));
+          const review = await screen.findByRole('dialog', { name: REVIEW_TITLE });
+          return { user, review };
+        };
+
+        test("asks the server to switch, then opens the review of the server's change", async () => {
+          const { review } = await switchToTv();
+
+          expect(await within(review).findByRole('button', { name: 'Move 2 videos' })).toBeEnabled();
+          expect(mockAxios.put).toHaveBeenCalledTimes(1);
+          expect(mockAxios.put).toHaveBeenCalledWith(
+            '/api/channels/channel123/tv/layout',
+            { layout: 'tv' },
+            { headers: { 'x-access-token': 'test-token' } }
+          );
+          expect(mockAxios.post).toHaveBeenCalledWith(
+            '/api/tv/reorganize/preview',
+            { change: RESOLVED_CHANGE },
+            { headers: { 'x-access-token': 'test-token' } }
+          );
+          expect(screen.queryByText(REQUIRED_TEXT)).not.toBeInTheDocument();
+        });
+
+        test('starting the move takes the saved folder from the started change and reports the new layout', async () => {
+          const { user, review } = await switchToTv();
+
+          await user.click(await within(review).findByRole('button', { name: 'Move 2 videos' }));
+
+          await waitFor(() => expect(mockOnSettingsSaved).toHaveBeenCalledWith(
+            expect.objectContaining({ sub_folder: 'TV Shows', layout: 'tv' })
+          ));
+          expect(settingsPuts()).toEqual([]);
+          // Only the settings load: the folder comes from the started change, not from a second read.
+          expect(mockFetch).toHaveBeenCalledTimes(1);
+          await closeRunDialog(user);
+          expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+          expect(screen.getByText('Saved.')).toBeInTheDocument();
+          await openSettingsSection('General');
+          expect(screen.getByLabelText('Subfolder')).toHaveValue('__TV Shows');
+          expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+        });
+
+        test("a repeat of the move's final progress message changes nothing visible", async () => {
+          const socket = createMockWebSocketContext();
+          mockTvSubfolders = ['__TV Shows'];
+          mockMoveRoutes(withDownloads);
+          refuseSwitchForMove();
+          loadSettings();
+          render(
+            <WebSocketContext.Provider value={socket}>
+              <ChannelSettingsDialog {...defaultProps} />
+            </WebSocketContext.Provider>
+          );
+          await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'TV show' }));
+          const review = await screen.findByRole('dialog', { name: REVIEW_TITLE });
+          await user.click(await within(review).findByRole('button', { name: 'Move 2 videos' }));
+          await waitFor(() => expect(mockOnSettingsSaved).toHaveBeenCalledTimes(1));
+          await closeRunDialog(user);
+          const final = {
+            runId: 9, kind: 'channel', scope: 'channel123', label: 'Test Channel', status: 'completed', total: 2, moved: 2, failed: 0,
+          };
+          const tvReads = () => (mockAxios.get.mock.calls as Array<[string]>)
+            .filter(([url]) => url === '/api/channels/channel123/tv').length;
+          const readsBefore = tvReads();
+
+          act(() => deliverSocketMessage(socket, { type: 'reorganizeProgress', payload: final }));
+          act(() => deliverSocketMessage(socket, { type: 'reorganizeProgress', payload: { ...final } }));
+
+          // Each final message reads the state again; nothing else follows from them.
+          await waitFor(() => expect(tvReads()).toBe(readsBefore + 2));
+          await screen.findByText('Videos are saved movie-style in __Library1.');
+          expect(mockOnSettingsSaved).toHaveBeenCalledTimes(1);
+          expect(screen.getAllByText('Saved.')).toHaveLength(1);
+          expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+        });
+
+        const openUnmovedRun = async () => {
+          const partialRun: ReorganizeRun = {
+            ...MOVE_RUN,
+            status: 'partial',
+            moved: 1,
+            failed: 1,
+            failures: [{ youtubeId: 'abc123', title: 'Clip', reason: 'Its file is not where Youtarr recorded it.' }],
+          };
+          mockMoveRoutes(
+            { ...tvTvState, hasDownloads: true, reorganize: { running: false, runId: null, unmoved: { runId: 9, moved: 1, failed: 1, status: 'partial' } } },
+            partialRun
+          );
+          mockTvSubfolders = ['__TV Shows'];
+          loadSettings({ sub_folder: 'TV Shows' });
+          const { rerender } = render(<ChannelSettingsDialog {...defaultProps} />);
+          await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'See why' }));
+          const runDialog = await screen.findByRole('dialog', { name: 'Move of Test Channel' });
+          return { rerender, runDialog };
+        };
+
+        test('See why opens the move that left videos behind', async () => {
+          const { runDialog } = await openUnmovedRun();
+
+          expect(await within(runDialog).findByText('Clip: Its file is not where Youtarr recorded it.')).toBeInTheDocument();
+        });
+
+        test('closing the settings leaves the move it shows open', async () => {
+          const { rerender } = await openUnmovedRun();
+
+          rerender(<ChannelSettingsDialog {...defaultProps} open={false} />);
+
+          // hidden: the open move dialog hides the settings from the accessibility tree.
+          await waitFor(() => {
+            expect(screen.queryByRole('dialog', { name: 'Channel Settings', hidden: true })).not.toBeInTheDocument();
+          });
+          expect(screen.getByRole('dialog', { name: 'Move of Test Channel' })).toBeInTheDocument();
+        });
+      });
     });
   });
 });

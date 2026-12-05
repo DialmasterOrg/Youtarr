@@ -700,6 +700,26 @@ describe('jobBackfill', () => {
       expect(jobBackfill.isArchiveRepairRunning()).toBe(false);
     });
 
+    test('skips the repair while downloads are being moved', async () => {
+      const reorganizeLock = require('../../reorganize/reorganizeLock');
+      const token = reorganizeLock.acquire({ label: 'Chan' });
+      const archiveRead = deferArchiveRead();
+
+      try {
+        const result = await jobBackfill.backfillFromCompleteList();
+
+        expect(result).toEqual({
+          status: 'skipped',
+          outcome: 'skipped',
+          message: 'Waiting for the move of Chan to finish.',
+        });
+        expect(archiveRead.readCalls()).toBe(0);
+        expect(jobBackfill.isArchiveRepairRunning()).toBe(false);
+      } finally {
+        reorganizeLock.release(token);
+      }
+    });
+
     test('releases the lock when the repair throws', async () => {
       jobBackfill._repairFromArchive = jest.fn().mockRejectedValue(new Error('boom'));
 

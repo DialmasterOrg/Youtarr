@@ -388,6 +388,97 @@ describe('plexModule', () => {
 
       expect(axios.get).toHaveBeenCalledTimes(2);
     });
+
+    describe('strict mode', () => {
+      test('rejects with the first failure and still refreshes the other libraries', async () => {
+        config.plexSubfolderLibraryMappings = [
+          { subfolder: 'kids', libraryId: '2' },
+          { subfolder: 'music', libraryId: '3' },
+        ];
+        const error = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:32400'), { code: 'ECONNREFUSED' });
+        axios.get
+          .mockRejectedValueOnce(error)
+          .mockResolvedValueOnce({ status: 200 });
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids', 'music'], { strict: true })
+        ).rejects.toBe(error);
+
+        expect(axios.get).toHaveBeenCalledTimes(2);
+        expect(logger.error).toHaveBeenCalledWith({ err: error }, 'Failed to refresh Plex library');
+      });
+
+      test('rejects when no library is set, without a request', async () => {
+        config.plexYoutubeLibraryId = null;
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids'], { strict: true })
+        ).rejects.toMatchObject({ message: 'no Plex library is selected', code: plexModule.REFRESH_SKIPPED_CODE });
+
+        expect(axios.get).not.toHaveBeenCalled();
+      });
+
+      test('resolves when one folder has no library and another folder\'s library was refreshed', async () => {
+        config.plexYoutubeLibraryId = null;
+        config.plexSubfolderLibraryMappings = [{ subfolder: 'kids', libraryId: '2' }];
+        axios.get.mockResolvedValue({ status: 200 });
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids', 'music'], { strict: true })
+        ).resolves.toBeUndefined();
+
+        expect(axios.get).toHaveBeenCalledTimes(1);
+      });
+
+      test('rejects with the no-library reason when none of the folders has a library', async () => {
+        config.plexYoutubeLibraryId = null;
+        config.plexSubfolderLibraryMappings = [];
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids', 'music'], { strict: true })
+        ).rejects.toThrow('no Plex library is selected');
+      });
+
+      test('rejects with the request failure when another folder has no library', async () => {
+        config.plexYoutubeLibraryId = null;
+        config.plexSubfolderLibraryMappings = [{ subfolder: 'kids', libraryId: '2' }];
+        const error = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:32400'), { code: 'ECONNREFUSED' });
+        axios.get.mockRejectedValueOnce(error);
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['music', 'kids'], { strict: true })
+        ).rejects.toBe(error);
+      });
+
+      test('rejects when Plex is not connected, without a request', async () => {
+        config.plexApiKey = null;
+        expect(plexModule.REFRESH_SKIPPED_CODE).toEqual(expect.any(String));
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids'], { strict: true })
+        ).rejects.toMatchObject({ message: 'Plex is not connected', code: plexModule.REFRESH_SKIPPED_CODE });
+
+        expect(axios.get).not.toHaveBeenCalled();
+      });
+
+      test('rejects when the library id is not a number, without a request', async () => {
+        config.plexYoutubeLibraryId = 'abc';
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids'], { strict: true })
+        ).rejects.toThrow('the Plex library ID is not a number');
+
+        expect(axios.get).not.toHaveBeenCalled();
+      });
+
+      test('resolves when every refresh went through', async () => {
+        axios.get.mockResolvedValue({ status: 200 });
+
+        await expect(
+          plexModule.refreshLibrariesForSubfolders(['kids'], { strict: true })
+        ).resolves.toBeUndefined();
+      });
+    });
   });
 
   describe('getLibraries', () => {

@@ -446,6 +446,20 @@ describe('useSubfolders', () => {
       await expect(result.current.createSubfolder('TV Shows', 'tv')).rejects.toThrow('Folder is already a Videos folder');
     });
 
+    test('createSubfolder keeps the code of a refusal', async () => {
+      mockFolderGet.mockResolvedValue({ data: [] });
+      axios.post.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Videos are still saved directly in the downloads folder.', code: 'MAIN_FOLDER_IN_USE' } },
+      });
+      const { result } = renderHook(() => useSubfolders('t'));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await expect(result.current.createSubfolder('TV Shows', 'tv')).rejects.toMatchObject({
+        message: 'Videos are still saved directly in the downloads folder.', code: 'MAIN_FOLDER_IN_USE',
+      });
+    });
+
     test('deleteSubfolder throws the server error message on 409', async () => {
       mockFolderGet.mockResolvedValueOnce({ data: [] });
       axios.delete.mockRejectedValueOnce({

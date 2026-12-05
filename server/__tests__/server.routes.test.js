@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandlers, mockTvShowsModules } = require('./testUtils');
+const { findRouteHandlers, mockTvShowsModules, mockReorganizeModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   method: 'GET',
@@ -418,6 +418,7 @@ const createServerModule = ({
           update: jest.fn().mockResolvedValue([1])
         }));
         mockTvShowsModules();
+        mockReorganizeModules();
         jest.doMock('../modules/subfolderModule', () => ({
           getAll: jest.fn().mockResolvedValue([]),
           register: jest.fn().mockResolvedValue(undefined),
@@ -427,6 +428,8 @@ const createServerModule = ({
         jest.doMock('node-cron', () => cronMock);
         jest.doMock('../modules/mediaServers/watchStatusScheduler', () => ({ scheduleTask: jest.fn(), subscribe: jest.fn() }));
         jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
+        jest.doMock('../modules/mediaServers/watchStatusHolds', () => ({ hasHolds: jest.fn(() => false), loadHasHolds: jest.fn().mockResolvedValue(false), applyHolds: jest.fn(async (serverType, matches) => matches), expireHolds: jest.fn().mockResolvedValue(0) }));
+        jest.doMock('../modules/mediaServers/watchStatusPushBack', () => ({ pushPendingHolds: jest.fn().mockResolvedValue({}), recordServerPaths: jest.fn().mockResolvedValue(), scheduleFollowUps: jest.fn() }));
         jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
         jest.doMock('../modules/channel/tabVideoCounts', () => ({ setRunHistory: jest.fn(), setDownloadActivityCheck: jest.fn(), refreshAtStartup: jest.fn().mockResolvedValue({}) }));
         jest.doMock('../modules/channel/autoDownloadScheduler', () => ({ setRunTracker: jest.fn() }));
@@ -1472,7 +1475,6 @@ describe('server routes - channels', () => {
         enableUrls: ['https://youtube.com/@new'],
         disableUrls: ['https://youtube.com/@old'],
         channelSettingsModule: expect.any(Object),
-        isDownloadRunning: expect.any(Function)
       });
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ status: 'success' });
@@ -1504,7 +1506,6 @@ describe('server routes - channels', () => {
         ],
         disableUrls: [],
         channelSettingsModule: expect.any(Object),
-        isDownloadRunning: expect.any(Function)
       });
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ status: 'success' });
@@ -1552,22 +1553,20 @@ describe('server routes - channels', () => {
       });
     });
 
-    test('tells the channel module whether a download is running', async () => {
-      const { app, channelModuleMock, jobModuleMock } = await createServerModule();
+    test('passes no running-download check to the channel module', async () => {
+      const { app, channelModuleMock } = await createServerModule();
 
       const handlers = findRouteHandlers(app, 'post', '/updatechannels');
       const updateHandler = handlers[handlers.length - 1];
 
       await updateHandler(createMockRequest({ body: { add: ['https://youtube.com/@new'] } }), createMockResponse());
 
-      const { isDownloadRunning } = channelModuleMock.updateChannelsByDelta.mock.calls[0][0];
-      expect(isDownloadRunning()).toBe(false);
-      jobModuleMock.getInProgressJobId.mockReturnValue('job-1');
-      expect(isDownloadRunning()).toBe(true);
+      expect(channelModuleMock.updateChannelsByDelta.mock.calls[0][0]).not.toHaveProperty('isDownloadRunning');
     });
 
     test.each([
-      [409, 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.'],
+      [409, 'This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.'],
+      [409, 'This channel\'s downloads are being moved. Try again when that finishes.'],
       [400, 'TV shows are video-only. Change this channel\'s download type to Video Only first.'],
     ])('returns a layout guard refusal as %i with its message', async (status, message) => {
       const { app, channelModuleMock } = await createServerModule();

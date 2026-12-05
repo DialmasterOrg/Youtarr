@@ -725,6 +725,59 @@ describe('POST /updateconfig', () => {
       expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultSubfolder: 'Shows' }));
     });
 
+    describe('while a move covers every folder', () => {
+      const reorganizeLock = require('../../modules/reorganize/reorganizeLock');
+      let token;
+
+      beforeEach(() => {
+        token = reorganizeLock.acquire({ label: 'the main folder' });
+        reorganizeLock.setScope(token, { everything: true });
+      });
+
+      afterEach(() => {
+        reorganizeLock.release(token);
+      });
+
+      test('refuses a changed defaultSubfolder with the lock\'s 409 and saves nothing', async () => {
+        const { app, configModule } = makeApp();
+        configModule._config.defaultSubfolder = 'Videos';
+
+        const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: 'Kids' });
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({
+          error: 'Downloads are being moved. Try again when that finishes.', code: 'REORGANIZE_RUNNING',
+        });
+        expect(configModule.updateConfig).not.toHaveBeenCalled();
+      });
+
+      test('saves an unchanged defaultSubfolder', async () => {
+        const { app, configModule } = makeApp();
+        configModule._config.defaultSubfolder = 'Videos';
+
+        const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: 'Videos', darkModeEnabled: true });
+
+        expect(res.status).toBe(200);
+        expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultSubfolder: 'Videos' }));
+      });
+    });
+
+    test('saves a changed defaultSubfolder while a move covers only a channel', async () => {
+      const reorganizeLock = require('../../modules/reorganize/reorganizeLock');
+      const token = reorganizeLock.acquire({ label: 'Chan' });
+      reorganizeLock.setScope(token, { channelIds: ['UC1'] });
+      const { app, configModule } = makeApp();
+      configModule._config.defaultSubfolder = 'Videos';
+
+      try {
+        const res = await supertest(app).post('/updateconfig').send({ defaultSubfolder: 'Kids' });
+
+        expect(res.status).toBe(200);
+      } finally {
+        reorganizeLock.release(token);
+      }
+    });
+
     test('does not judge an unchanged Sonarr/Radarr category subfolder', async () => {
       const { app, configModule, folderChoice } = makeApp();
       const categories = [{ name: 'tv', subfolder: 'Shows' }, { name: 'movies', subfolder: null }];

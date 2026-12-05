@@ -16,6 +16,7 @@ const channelLayout = require('./tvShows/channelLayout');
 const channelFolders = require('./tvShows/channelFolders');
 const { isMp3Format } = require('./tvShows/constants');
 const m3uGenerator = require('./m3uGenerator');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const titleRegex = require('./titleFilterRegex');
 const { DOWNLOAD_RESOLUTIONS, AUDIO_FORMATS } = require('./constants/downloadOptions');
 const {
@@ -660,9 +661,12 @@ class ChannelSettingsModule {
    * @param {Object} settings - Settings to update { sub_folder?, video_quality? }
    * @param {Object} [options]
    * @param {() => boolean} [options.isDownloadRunning] - Refuses switching between Videos and TV show while true
+   * @param {boolean} [options.reorganizing] - The move of the channel's files saves this; skips the move checks
+   * @param {boolean} [options.subscribing] - Saved while subscribing, where no move can be reviewed
    * @returns {Promise<Object>} - Updated settings and move result
    */
   async updateChannelSettings(channelId, settings, options = {}) {
+    if (!options.reorganizing) reorganizeLock.assertChannelFree(channelId);
     const channel = await Channel.findOne({
       where: { channel_id: channelId }
     });
@@ -847,12 +851,15 @@ class ChannelSettingsModule {
     const subFolderChanged = settings.sub_folder !== undefined && oldSubFolder !== newSubFolder;
 
     // TV layout: refuse an MP3 TV channel, and a switch between Videos and TV
-    // while the channel has downloads or a download runs (throws with .status)
+    // while a download runs or, for a channel with downloads, without the move
+    // (throws with .status)
     const layoutChange = await channelLayout.checkChannelSettingsChange({
       channel,
       newSubFolder: settings.sub_folder !== undefined ? newSubFolder : undefined,
       newAudioFormat: settings.audio_format,
       isDownloadRunning: options.isDownloadRunning,
+      reorganizing: options.reorganizing,
+      subscribing: options.subscribing,
     });
 
     // Prepare update payload
@@ -944,8 +951,9 @@ class ChannelSettingsModule {
 
     // Move the channel folder if subfolder changed
     // If this fails, we'll roll back the database change
-    // A change involving a TV folder has no files to move (checked above);
-    // the channel's show is created or pointed at the new folder instead.
+    // A change involving a TV folder moves no files here: a channel with
+    // downloads is saved only by the move of its files, which moves them.
+    // The channel's show is created or pointed at the new folder instead.
     let moveResult = null;
     if (subFolderChanged && !layoutChange.involvesTv) {
       try {

@@ -21,6 +21,8 @@ paths:
   - "server/modules/subfolderModule.js"
   - "server/modules/infoJsonSlimmer.js"
   - "server/modules/infoJsonCachePruner.js"
+  - "server/modules/videoInfoStore.js"
+  - "server/modules/sidecarWriter.js"
   - "server/routes/videos.js"
   - "server/routes/videoTrash.js"
   - "server/routes/maintenance.js"
@@ -52,6 +54,8 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - The gate and the probe below count a gone video only when its channel folder (`rowChannelFolder`) is gone too: a media server or the user deletes files and leaves that folder, a wrong mount has none (#1079).
 - The completion `rescanStatus` broadcast is built through the same `rescanRunSummary` record as the run history, so the live Maintenance view matches it.
 - Progress (`getRescanProgress`, also on `GET rescan-status`) is broadcast at most once a second, each emit in try/catch so a missing WebSocket never stops the scan; `messageEmitter` never replays it.
+- While a move of downloads holds `reorganizeLock`, the rescan and library repair return skipped (their startup passes check it; the task manager refuses scheduled runs), since they would read paths mid-move (`.claude/rules/reorganize.md`).
+- The rescan walk (`scanForVideoFiles`) skips folders ending in `.reorganize.part`, a move's cross-drive staging copy that recovery may leave after giving up: rows must never point into it.
 - Library repair (`job/jobBackfill.backfillFromCompleteList`) uses the same guard: it reads the row before searching the disk and writes file details and `removed: false` only for a file it actually found.
 - A lost row's files are looked up by YouTube id with one `videosModule.scanForVideoFiles` walk per run (only when a lost row exists; video and audio, any folder layout), recreating it as missing when the walk finds nothing.
 - The walk skips and counts (`unreadable`) folders and files it cannot read rather than stopping, logging unreadable files once per folder.
@@ -62,6 +66,8 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 
 - `videos.removed` stays the single "no file" flag every query reads. `removed_reason` (`user_deleted`; `auto_removal` with the rule in `removed_detail`; `not_found`; `marked_deleted`) and `removed_at` say why. Missing = removed with `not_found`; every other removed row, NULL reason included, is deleted.
 - `videoRemovalState.removedColumns(reason)` and `presentColumns()` are the only writers of those columns; `stateWhere`/`notStateWhere` the only filters. The client mirrors the states in `utils/videoRemoval.ts` (`getRemovalState`, `describeRemoval`) and `utils/videoStatus.tsx`.
+- `fileCheckModule.checkVideoFiles` returns its rows unchanged while a move holds the lock: a file between its old and new place would read as missing.
+- `deleteVideoById` refuses a video a move covers before it reads the row, and every delete path (the page, the External API, each auto-removal strategy) reaches it: its files may be half way to their new place.
 - Deleted stays deleted: `fileCheckModule` and the rescan only mark present rows missing. A file that reappears clears all three columns in every writer (download persistence, job recovery, library repair, file check, rescan).
 - `libraryRootCheck.checkLibraryRoot(baseDir)` guards every `removed: true` write against an unmounted drive or share: the root must exist and hold something, and so must each `__subfolder` in it.
 - Reasons: `missing | empty | unreadable | subfolder-empty | subfolder-unreadable`; unreadable beats empty, so an unreadable share is never looked past as emptied on purpose.
@@ -94,7 +100,7 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - `GET /api/videos/removed-summary` reports the library check as passing when it covers no present or missing row (so the card matches the Videos page banner), `missingActionsBlocked` (it covers missing rows, the only rows the trash touches), and `downloadsActive` from `archiveAccess.isDownloading()`.
 - `POST /api/videos/mark-deleted` changes only missing rows, to `marked_deleted`. `all` is refused 409 `library-unavailable` while the check covers missing rows unless `ignoreLibraryCheck: true` and the reason is `empty`, `subfolder-empty` or `not-found` (never `missing` or unreadable); a selection is never refused.
 - `POST /api/videos/purge-removed` runs one purge at a time (409 `running`), refuses `missing` while the check covers missing rows (409 `library-unavailable`), and refuses archive removal while a download holds the archive (409 `archive-busy`).
-- It works in chunks of 500, each in a transaction: `video_watch_status` and `jobvideos` rows (restricting FK) before the `videos` row, `playlistvideos.downloaded_at` nulled.
+- It works in chunks of 500, each in a transaction: `video_watch_status` and `jobvideos` rows (restricting FK) and a move's `watch_status_holds` before the `videos` row, `playlistvideos.downloaded_at` nulled.
 - Each purged video's `jobs/info/<id>.info.json` and cached `videothumb-<id>*.jpg` are unlinked, because library repair would otherwise recreate the row as missing from the archive entry plus the info.json. Nothing under the downloads folder is touched.
 - `complete.list` lines are removed only when asked (`archiveModule.removeVideosFromArchive`, an atomic file replacement per chunk before the transaction commits); keeping them means automatic downloads keep skipping the videos.
 - An archive rewrite failure rolls back that chunk so its rows remain selectable for retry; a commit failure after a successful rewrite is safe to retry, since re-removing absent entries is harmless.
@@ -119,12 +125,13 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 
 ## info.json cache (issue #990)
 
-- Every `jobs/info/<id>.info.json` writer (the post-processor, `videoMetadataModule.getVideoMetadata` on modal open, `videosModule.bulkUpdateVideoRatings`) passes yt-dlp's output through `infoJsonSlimmer.slimInfoJson`, which drops `automatic_captions`: nothing reads it, and it is about 90% of each file.
+- Every `jobs/info/<id>.info.json` writer (the post-processor, `videoMetadataModule.getVideoMetadata` on modal open, `videosModule.bulkUpdateVideoRatings`, `videoInfoStore` rewriting `_actual_*` paths after a move) passes yt-dlp's output through `infoJsonSlimmer.slimInfoJson`, which drops `automatic_captions`: nothing reads it, and it is about 90% of each file.
 - `subtitles` (sidecar pruner) and `formats` (available resolutions) stay. Files already on disk are rewritten, and so slimmed, only by a rating change.
 - `infoJsonCachePruner` runs after every rescan and unlinks `<11-char id>.info.json` files older than 21 days whose id has no Videos row and is not in `complete.list`, since library repair rebuilds a lost row from the archive entry plus this file.
 - A file's age is its modification time, set by a fetch, a download, or a rating change (which only reaches videos with a row, so it never keeps an untracked file alive).
 - The pruner reads the archive through `archiveModule.readCompleteListLines`, not `filterArchivedVideoIds`, which treats an unreadable archive as empty and would let it delete what repair needs; a failed lookup rejects the run and removes nothing.
 - Each file's age is checked again right before its unlink, because a download finishing in between rewrites the file and `videoMetadataProcessor` still needs it; a file that vanished since the listing counts as gone, not failed.
-- The rating change is the only NFO writer besides the post-processor: it keeps `<dateadded>` (`nfoGenerator.readDateAdded`, else `last_downloaded_at`; Jellyfin takes DateCreated from it), reaches MP3-only rows through `audioFilePath`, honors `writeVideoNfoFiles`, and skips removed rows.
+- Besides the post-processor, NFOs are written by a move (`sidecarWriter`) and the rating change; both keep `<dateadded>` (`nfoGenerator.readDateAdded`, else `last_downloaded_at`; Jellyfin takes DateCreated from it).
+- The rating change's NFO write reaches MP3-only rows through `audioFilePath`, honors `writeVideoNfoFiles`, and skips removed rows.
 - For an episode, the rating change rewrites its NFO through `rewriteEpisodeNfo`, never the movie NFO writer, which would replace the episode NFO beside the file.
 - A file problem during the rating change is reported as a warning on an id that still counts as a success, since the row is the source of truth; the Videos page shows neither warnings nor failures yet.

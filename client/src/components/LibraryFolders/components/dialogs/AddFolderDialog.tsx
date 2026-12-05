@@ -3,6 +3,7 @@ import { Check, RefreshCw } from '../../../../lib/icons';
 import { Button, CircularProgress, Dialog, DialogActions, DialogTitle } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import type { LibraryLayout } from '../../../../types/tvShows';
+import type { ReorganizeRun } from '../../../../types/reorganize';
 import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
 import { checkStatus } from '../../../../utils/libraryAttention';
 import { useNow } from '../../../Configuration/hooks/useNow';
@@ -80,6 +81,23 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
     }
   };
 
+  // The main folder move ends by creating the TV shows folder; once it has, go on as after a create, whatever the status.
+  // Left running in the background, it brings the new folders into the page when it ends; step 1 would only be refused.
+  const reviewMove = () => {
+    const tvFolder = name.trim();
+    page.reviewMove({ kind: 'mainFolder', tvFolder }, {
+      onFinished: (run: ReorganizeRun) => {
+        // The refusal and its "In use by" counts are stale after any move; Create asks the server again.
+        clearRefusal();
+        if (run.detail.tvFolderCreated !== true) return;
+        const createdName = run.detail.tvFolder || tvFolder;
+        onCreated(createdName);
+        setCreated({ name: createdName, layout: 'tv', created: true });
+      },
+      onClosedWhileRunning: close,
+    });
+  };
+
   const status = checkStatus(check, page.configuredServers);
   const stepClass = (active: boolean) => cn('flex items-center gap-1.5 text-[13px]', active && 'font-semibold');
   const circle = (step: number, done: boolean, active: boolean) => (
@@ -102,6 +120,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
         <AddFolderServersStep name={created.name} layout={created.layout} check={check} onClose={close} />
       ) : (
         <AddFolderNameStep name={name} layout={layout} error={nameError} mainFolder={serverError ? mainFolder : null}
+          onReviewMove={reviewMove}
           onNameChange={(next) => { setName(next); clearRefusal(); }}
           onLayoutChange={(next) => { setLayoutChoice(next); clearRefusal(); }} />
       )}

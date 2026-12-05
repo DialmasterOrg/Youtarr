@@ -6,6 +6,7 @@ const createLimiter = require('./subscriptionImport/concurrencyLimiter');
 const { REMOVAL_REASONS, REMOVAL_COLUMNS, removedColumns, presentColumns } = require('./videoRemovalState');
 const { checkLibraryAvailable, isRowUnderLibraryCheck } = require('./libraryRootCheck');
 const configModule = require('./configModule');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 
 // Per-video checks run concurrently up to this bound: each stat costs a full
 // round trip on network-backed mounts (NAS, WSL drvfs), so checking a
@@ -69,6 +70,10 @@ class FileCheckModule {
    *   (see libraryRootCheck): those rows are left as they are and counted in `heldBack`.
    */
   async checkVideoFiles(videos) {
+    // Files are mid-move: one not at its stored path yet is not missing.
+    if (reorganizeLock.isActive()) {
+      return { videos: [...videos], updates: [], libraryWarning: null };
+    }
     const updatedVideos = [...videos];
     const limit = createLimiter(MAX_CONCURRENT_FILE_CHECKS);
     // One slot per video keeps `updates` in input order no matter which

@@ -1,4 +1,5 @@
 import type { PlexSubfolderMapping } from '../components/Configuration/sections/PlexSubfolderMappings';
+import type { ChannelReorganizeState } from './reorganize';
 
 export type LibraryLayout = 'videos' | 'tv';
 
@@ -126,7 +127,10 @@ export interface ChannelTvState {
   tvFolders: string[];
   defaultFolder: string;
   hasDownloads: boolean;
+  /** The server sends false only while a move covers the channel (downloads no longer lock it) */
   canSwitch: boolean;
+  /** Missing from a layout switch's answer */
+  reorganize?: ChannelReorganizeState;
 }
 
 export interface EpisodeInfo {

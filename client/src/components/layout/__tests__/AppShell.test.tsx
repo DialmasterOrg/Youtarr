@@ -1,9 +1,12 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import axios from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeEngineProvider } from '../../../contexts/ThemeEngineContext';
+import WebSocketContext from '../../../contexts/WebSocketContext';
+import { createMockWebSocketContext, deliverSocketMessage } from '../../../test-utils';
 import { AppShell } from '../AppShell';
 import { NavItem, NavSubItem, isNavSubItemActive } from '../navigation';
 
@@ -176,6 +179,63 @@ describe('AppShell', () => {
     renderShell('playful');
 
     expect(within(getContentFrame()).getByTestId('download-pause-banner')).toBeInTheDocument();
+  });
+
+  it('asks nothing about moves and shows no move banner until a move reports progress', () => {
+    const getSpy = jest.spyOn(axios, 'get');
+    const postSpy = jest.spyOn(axios, 'post');
+    const originalFetch = global.fetch;
+    const fetchSpy = jest.fn(() => Promise.reject(new Error('no network in tests')));
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    setViewportMatch(false);
+    localStorage.setItem('uiThemeMode', 'playful');
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/channels']}>
+          <ThemeEngineProvider>
+            <WebSocketContext.Provider value={createMockWebSocketContext()}>
+              <AppShell token="test-token" isPlatformManaged={false}>
+                <div>Shell content</div>
+              </AppShell>
+            </WebSocketContext.Provider>
+          </ThemeEngineProvider>
+        </MemoryRouter>
+      );
+
+      const urls = [...getSpy.mock.calls, ...postSpy.mock.calls, ...fetchSpy.mock.calls].map((call) => String((call as unknown[])[0]));
+      expect(urls.filter((url) => url.includes('/api/tv/reorganize'))).toEqual([]);
+      expect(screen.queryByText(/Moving videos/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/not moved yet/)).not.toBeInTheDocument();
+    } finally {
+      global.fetch = originalFetch;
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  it('mounts the move banner inside the content frame', () => {
+    const socket = createMockWebSocketContext();
+    setViewportMatch(false);
+    localStorage.setItem('uiThemeMode', 'playful');
+    render(
+      <MemoryRouter initialEntries={['/channels']}>
+        <ThemeEngineProvider>
+          <WebSocketContext.Provider value={socket}>
+            <AppShell token="test-token" isPlatformManaged={false}>
+              <div>Shell content</div>
+            </AppShell>
+          </WebSocketContext.Provider>
+        </ThemeEngineProvider>
+      </MemoryRouter>
+    );
+
+    act(() => deliverSocketMessage(socket, {
+      type: 'reorganizeProgress',
+      payload: { runId: 5, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'running', total: 10, moved: 3, failed: 0 },
+    }));
+
+    expect(within(getContentFrame()).getByText('Moving videos: 3 of 10')).toBeInTheDocument();
   });
 
   it('mounts the one-time support prompt with the session token', () => {

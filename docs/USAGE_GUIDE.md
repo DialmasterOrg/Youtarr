@@ -15,6 +15,7 @@ This guide provides step-by-step instructions for common tasks in Youtarr. After
 - [Re-download Missing Videos](#re-download-missing-videos)
 - [Rescan Files on Disk](#rescan-files-on-disk)
 - [Organize Channels with Multi-Library Support](#organize-channels-with-multi-library-support)
+- [Moving Existing Downloads](#moving-existing-downloads)
 - [Browse and Filter Channel Videos](#browse-and-filter-channel-videos)
 - [Find Videos on YouTube](#find-videos-on-youtube)
 - [Preview and Play Videos](#preview-and-play-videos)
@@ -530,6 +531,104 @@ Create separate media server libraries for different content types (e.g., kids c
    - Set age ratings and content restrictions per library
    - Share specific libraries with specific users
 
+## Moving Existing Downloads
+
+A channel saves either movie-style in a Videos folder or as a TV show in a TV shows folder. Setting up TV shows folders and their libraries is covered in the TV Shows section for [Plex](media-servers/plex.md#tv-shows), [Jellyfin](media-servers/jellyfin.md#tv-shows), [Emby](media-servers/emby.md#tv-shows) and [Kodi](media-servers/kodi.md#tv-shows). When a channel that already has downloaded videos switches between the two, or to another TV shows folder, Youtarr moves those videos to where the channel saves now. You review every move before anything moves.
+
+### Switching a channel that has downloads
+
+Open the channel page and click the settings icon (gear), then either:
+
+- open **TV Show** and click **Videos** or **TV show** under **Show this channel as**, or
+- on **General**, pick a TV shows folder in **Subfolder** (for a TV channel, another TV shows folder or a Videos folder) and click **Save**. The other settings you changed are saved first.
+
+For a channel with downloaded videos, the TV Show section says "This channel has downloaded videos. Switching moves them; you review the move first.", and switching opens the review. A channel with no downloaded videos switches at once ("Switching saves right away.").
+
+**Note:** TV shows are video-only. A channel with an MP3 download type has to change it to Video Only before it can become a TV show. A TV channel moving back to a Videos folder can take an MP3 download type afterwards: save the folder change first, and choose MP3 once the move has finished.
+
+### What the review shows
+
+The review (for example **Move Rick Astley to TV show?**) shows what moves before anything does:
+
+- **To a TV show**: the downloaded videos move to `<TV shows folder>/<show>/` and are renamed as episodes: a season per upload year, numbered by upload time. Files named by the Plex TV Series preset keep the episode number in their file name, a video with no upload time is numbered by download time, and MP3 files move too (TV libraries do not show them).
+- **Back to Videos**: the episodes move to `<Videos folder>/<channel>/` and get the file names your current **Video filename template** gives a new download. Their episode numbers are kept for later: switching to TV show again gives them the same numbers.
+- **To another TV shows folder**: the show folder moves as it is, and no episode file is renamed.
+- Videos saved in other folders today move too. Videos already in place are counted and left alone; a file anywhere in the channel's own folder inside the Videos folder counts as in place, whatever its name.
+- **Cannot move**: videos Youtarr will not touch, each with its reason: its file is not where Youtarr recorded it, another file is already at its new place, Youtarr could not work out its file name, it has no upload or download date to number it by, or its name would leave the downloads folder.
+- What happens to watch state on each media server (see [Watch state after a move](#watch-state-after-a-move)).
+- **Your steps afterwards**: what each connected media server needs for the folder the videos move into.
+
+The button says how many videos move, for example **Move 10 videos**; **Cancel** moves nothing, but a review opened by **Save** in Channel Settings keeps the other changes it already saved (when you press the move button, or at once when you changed the download type away from MP3). When nothing has to move, the review says "Nothing has to move.", the button is **Switch** and only the setting is saved.
+
+Youtarr does not start a move while something else uses your downloads: downloads in progress or waiting in the queue, the rescan, library repair, automatic video removal, the watch status sync, a yt-dlp update, a media server playlist sync, or another move. It also refuses while the downloads folder looks unavailable, for example a network share that is not mounted. The review says what is in the way, keeps the move button disabled, and checks again every 5 seconds.
+
+### While videos move
+
+- The dialog counts the videos ("Moving 3 of 10 videos..."). You can close it: the move continues, and a banner on every page shows how far it is, with **View** to open it again.
+- Downloads wait in the queue until the move finishes, then start on their own.
+- Youtarr refuses changes to what is moving, such as deleting one of those videos, or saving or unsubscribing that channel, with "This video is being moved. Try again when that finishes." or "This channel's downloads are being moved. Try again when that finishes."
+- Maintenance that reads or writes your downloads (the rescan, library repair, automatic video removal, the watch status sync and yt-dlp updates) is skipped with "Waiting for the move of Rick Astley to finish." (during the main folder move: "Waiting for the move of the main folder to finish."), and media server playlist syncs wait until the move finishes. The Videos page does not mark videos as missing while their files move.
+- If Youtarr restarts in the middle, the move continues when Youtarr starts again, as soon as nothing else uses the downloads. If that takes longer than 30 minutes, it stops and offers **Retry**.
+
+### The result
+
+Each video moves completely or not at all: Youtarr never leaves a video's files split between two places and never overwrites a file.
+
+- All moved: "Youtarr moved 10 videos."
+- Some did not move: "2 videos not moved yet", each with its title and its reason (for example a permission problem, a file another program has open, not enough free space, or another file already at its new place), and **Retry**.
+- None moved, and no earlier try of the move moved any either: "This channel is set to TV show, but its existing videos are still in __Videos. Retry, or switch it back to Videos." A **Retry** that moves none after an earlier try moved some says how many are not moved yet.
+- Youtarr asks each connected media server to scan ("Youtarr asked Jellyfin to scan."). If it cannot, the result gives the step to do by hand, for example "open the library card menu and choose Scan library" on Jellyfin.
+
+**Retry** moves what is left to where the channel's settings say it belongs now. Until then the channel's **TV Show** settings show the count ("2 videos not moved yet.") with **Retry** and **See why**, and in a Youtarr page that was open when the move ended, a banner shows it too, with **View**, until you close it.
+
+**Note:** There is no automatic undo. To go back, switch the channel back: that is a new move, which you review like the first.
+
+### Moving out of the main folder
+
+A TV shows folder cannot sit beside videos saved directly in your downloads folder (the main folder): Jellyfin and Emby leave a library empty when its folder is inside another library's folder. So while channels, playlists, the default folder or downloaded videos still use the main folder, adding a TV shows folder starts by moving what is saved there into a Videos folder. You review this move like any other.
+
+On **Settings -> Library folders**:
+
+- **Add folder** with the **TV shows** type answers "Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.", says what uses the main folder, and offers **Review the move**.
+- **Start using TV shows** lists the move as the first step.
+
+The review (**Move videos out of the main folder?**) lists:
+
+- **What moves**: every folder in the main folder with videos Youtarr has on record moves into `__Videos`, keeping its name. When its channel now saves to another Videos folder, its older videos join that folder instead. Videos saved directly in the downloads folder, not in a folder, move into `__Videos` too.
+- **`__Videos`**: if it exists, folders are merged into it and nothing is overwritten; otherwise Youtarr creates it. If `__Videos` is a TV shows folder, Youtarr uses `__Videos 2` instead.
+- **Settings**: channels and playlists that save to the main folder switch to `__Videos`, and if the main folder is your default folder, `__Videos` becomes the default folder.
+- **What stays**: folders and files Youtarr has no videos in stay in the main folder, untouched ("These stay in the main folder: ..."). Once you narrow your media server library, they no longer appear there.
+- Watch state on each media server, and **Your steps afterwards** (see below).
+
+The button reads **Move and add __TV Shows**, with the name you chose. When the move is complete, Youtarr creates the TV shows folder, and the **Add folder** dialog goes on to the media server steps for it.
+
+While it moves, the dialog and the banner count folders ("Moving folder 3 of 12..."). The result:
+
+- All moved: "Youtarr moved 12 folders (340 videos) into __Videos and created __TV Shows."
+- Some folders did not move: "2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.", with the reason for each. A video whose files are already in `__Videos` under the same name stays where it is ("1 video already has files in __Videos under the same name and was left in place.").
+- When the TV shows folder was created but something did not move, it is listed under "Not moved yet:" with **Retry**.
+
+The main folder's page on **Settings -> Library folders** keeps a **View the last move** link to this result.
+
+#### Your media server libraries after the move
+
+A library that shows your whole downloads folder has to show your Videos folders instead: Plex would show the new TV shows folder's episodes a second time, and Jellyfin and Emby would leave the new TV library empty. Under **Your steps**, the result lists one edit per such library, with the paths as that server sees them and copy buttons, each marked **To do**, **Done** or **Could not check** (**Check again** asks the servers again). For example:
+
+"In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Add these folders, then remove /data/youtube:" followed by every Videos folder, `__Videos` first.
+
+Below the edits, the result shows the settings of the TV library to add for the new TV shows folder. The steps for each server are on its page: [Plex](media-servers/plex.md#after-a-main-folder-move), [Jellyfin](media-servers/jellyfin.md#after-a-main-folder-move) and [Emby](media-servers/emby.md#after-a-main-folder-move). Without a connected media server, the result gives the same edit on Youtarr's own paths: "If a library on your media server shows your whole downloads folder, edit it: add the folder ..., then remove ...".
+
+### Watch state after a move
+
+A media server can see a moved file as a new, unwatched item. Youtarr restores the watch state its watch status sync has recorded (it syncs first when the last sync is more than 15 minutes old) once each server has scanned the moved files. Keep the sync on in **Settings -> Watch Status**: Youtarr can only restore what it has synced. The review shows, per server, how many of the videos that move are watched or in progress.
+
+- **Plex** keeps watch state when a file moves inside one library, as in the main folder move with one library on your whole downloads folder ("Plex keeps watch state through this move."). A channel switched between Videos and TV show moves into another library, where Plex sees new items: Youtarr restores the Plex owner's watch state, not that of other Plex accounts ("Only the Plex owner's watch state is restored on Plex.").
+- **Jellyfin** and **Emby** show every moved file as new, inside one library too. Youtarr restores the played state and resume position of every user whose watch status it syncs.
+
+Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync. It never writes over a state that is at least as watched, or over a watch made after the move. The move's result and the top of **Settings -> Library folders** show how far it is, for example "Watch state: 2 of 3 restored on Jellyfin; waiting for Jellyfin to scan the new files." If a server still lists the files at their old place with their watch state (a folder mounted where the old one was), the result says so. A video still not restored after 14 days is given up, and Youtarr logs a warning.
+
+Narrowing a library (editing which folders it shows) keeps the watch state of the videos it still shows, on Plex, Jellyfin and Emby.
+
 ## Browse and Filter Channel Videos
 
 Explore all videos available from your subscribed channels, even if you haven't downloaded them yet. This feature uses yt-dlp to fetch channel information directly from YouTube - no API key required.
@@ -641,7 +740,7 @@ Click any thumbnail on the Videos page or a channel page to open a video detail 
 
 ## Track Watch Status from Media Servers
 
-If you've connected Plex, Jellyfin, or Emby, Youtarr can pull watch status from them: which videos have been played, how far through, and when. The sync is one-way; Youtarr only reads from your servers and never writes anything back.
+If you've connected Plex, Jellyfin, or Emby, Youtarr can pull watch status from them: which videos have been played, how far through, and when. Youtarr only reads from your servers, except to restore watch state after it moves your downloads (see [Watch state after a move](#watch-state-after-a-move)).
 
 ### How it works
 

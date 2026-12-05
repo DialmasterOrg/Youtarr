@@ -145,4 +145,22 @@ describe('useConfig library folders and config patches', () => {
     expect(result.current.config.preferredResolution).toBe('1080');
     expect(result.current.initialConfig?.preferredResolution).toBe('720');
   });
+
+  test('a patch carrying the libraryFolders block sets hasTvFolders and keeps the block out of the config', async () => {
+    mockConfig({ preferredResolution: '720', defaultSubfolder: '' });
+    const { result } = renderHook(() => useConfig('tok'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CONFIG_PATCHED_EVENT, {
+        detail: { defaultSubfolder: 'Videos', libraryFolders: { hasTvFolders: true } },
+      }));
+    });
+
+    expect(result.current.hasTvFolders).toBe(true);
+    expect(result.current.config.defaultSubfolder).toBe('Videos');
+    expect(result.current.initialConfig?.defaultSubfolder).toBe('Videos');
+    expect(result.current.config).not.toHaveProperty('libraryFolders');
+    expect(result.current.initialConfig).not.toHaveProperty('libraryFolders');
+  });
 });

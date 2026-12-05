@@ -1,9 +1,18 @@
 import { createContext, useContext } from 'react';
 import type { LibraryFolder, LibraryFolderDetail, LibraryLayout } from '../../types/tvShows';
 import type { MediaServerType } from '../../types/libraryCheck';
+import type { ReorganizeChange, ReorganizeRun } from '../../types/reorganize';
 import type { PlexLibrary } from '../../utils/plexLibraries';
 import type { LibraryCheckState, ServerRef } from '../../utils/libraryAttention';
 import type { ConfigState, PlatformManagedState, SnackbarState } from '../Configuration/types';
+import type { ReorganizeSummary } from './hooks/useReorganizeSummary';
+
+export interface ReviewMoveOptions {
+  /** A run the review started (or its retry) reached a final status */
+  onFinished?: (run: ReorganizeRun) => void;
+  /** The dialog was closed while the move it started still runs; the move goes on */
+  onClosedWhileRunning?: () => void;
+}
 
 /** What every section of the Library folders page reads, so props don't drill through the inspector. */
 export interface LibraryPageValue {
@@ -39,6 +48,12 @@ export interface LibraryPageValue {
   clearFocusTarget: () => void;
   /** A toast; success unless told otherwise */
   notify: (message: string, severity?: SnackbarState['severity']) => void;
+  /** The last main folder move and the watch state restores still pending; null until loaded */
+  summary: ReorganizeSummary | null;
+  /** Open the review of a move in the page's move dialog */
+  reviewMove: (change: ReorganizeChange, options?: ReviewMoveOptions) => void;
+  /** Show a move in the page's move dialog */
+  openRun: (runId: number) => void;
 }
 
 const LibraryPageContext = createContext<LibraryPageValue | null>(null);

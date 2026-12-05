@@ -1,6 +1,6 @@
 import { MAIN_FOLDER_IN_USE_STEP, detectSetup, setupLines, tvFolderSteps } from '../tvSetupPaths';
-import type { LibraryFolder } from '../../../types/tvShows';
-import type { LibraryCheckResponse } from '../../../types/libraryCheck';
+import type { LibraryFolder } from '../../../../types/tvShows';
+import type { LibraryCheckResponse } from '../../../../types/libraryCheck';
 
 const f = (name: string, extra: Partial<LibraryFolder> = {}): LibraryFolder => ({
   name, layout: 'videos', isDefault: false, hasFiles: false, channels: 0, ...extra,
@@ -31,17 +31,17 @@ describe('tvSetupPaths', () => {
     expect(setupLines(setup)).toContain('1 TV shows folder: __Shows.');
   });
 
-  test('main folder in use gives the single interim step', () => {
+  test('main folder in use gives the single step that starts with the move, keeping the Add TV shows folder button', () => {
     const steps = tvFolderSteps(detectSetup(folders, check(true), servers));
-    expect(steps.youtarr).toEqual([{ text: MAIN_FOLDER_IN_USE_STEP }]);
-    expect(MAIN_FOLDER_IN_USE_STEP).toBe('Videos are still saved directly in the downloads folder. They have to move into a Videos folder '
-      + 'before a TV shows folder can be added. Moving them is not available yet.');
+    expect(steps.youtarr).toEqual([{ text: MAIN_FOLDER_IN_USE_STEP, action: 'addTvFolder', actionLabel: 'Add TV shows folder' }]);
+    expect(MAIN_FOLDER_IN_USE_STEP).toBe('Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with '
+      + 'moving them into a Videos folder; you review the move first.');
   });
 
   test('main folder in use lists no media server steps, only when they will appear', () => {
     const steps = tvFolderSteps(detectSetup(folders, check(true), servers));
     expect(steps.servers).toEqual([]);
-    expect(steps.serversLater).toBe('The steps for your media servers appear here once a TV shows folder can be added.');
+    expect(steps.serversLater).toBe('The steps for your media servers are shown when the move has finished.');
   });
 
   test('a TV shows folder that can be added gets the media server steps and no later note', () => {
@@ -50,13 +50,13 @@ describe('tvSetupPaths', () => {
     expect(steps.serversLater).toBeNull();
   });
 
-  test('otherwise Youtarr has two steps, the first adds a TV shows folder and the second carries the limit as a note', () => {
+  test('otherwise Youtarr has two steps, the first adds a TV shows folder and the second says a switch moves downloads', () => {
     const steps = tvFolderSteps(detectSetup([f('', { isDefault: false }), f('Kids', { channels: 1 })], null, []));
     expect(steps.youtarr.map((step) => step.text)).toEqual([
       'Add a TV shows folder.',
       'Switch the channels you want as shows: Channel Settings > TV Show > TV show.',
     ]);
-    expect(steps.youtarr[1].note).toBe('A channel that already has downloaded videos cannot be switched yet.');
+    expect(steps.youtarr[1].note).toBe('A channel that already has downloaded videos moves them when it switches; you review the move first.');
     expect(steps.youtarr[0].note).toBeUndefined();
     expect(steps.youtarr[0]).toMatchObject({ action: 'addTvFolder', actionLabel: 'Add TV shows folder' });
   });

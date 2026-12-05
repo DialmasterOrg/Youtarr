@@ -4,6 +4,7 @@ const {
   extractBasename,
   pathSegments,
   trailingSegmentMatch,
+  samePath,
   REQUEST_TIMEOUT_MS,
   isServerUnavailableError,
   describeHttpError,
@@ -31,6 +32,9 @@ const EPISODE_NAME_PATTERN = /S\d+E\d+/i;
 // (full fidelity); history rows for account 1 are skipped as duplicates.
 const PLEX_OWNER_ACCOUNT_ID = '1';
 
+// Library items' identifier for the scrobble and progress endpoints.
+const PLEX_LIBRARY_IDENTIFIER = 'com.plexapp.plugins.library';
+
 // Plex metadata type for music tracks (an artist section's file-backed leaves).
 const PLEX_TYPE_TRACK = 10;
 
@@ -53,6 +57,11 @@ class PlexAdapter extends BaseAdapter {
     this.url = config.plexUrl;
     this.token = config.plexApiKey;
     this.libraryId = config.plexYoutubeLibraryId;
+    // Sections the user mapped subfolders to (Settings > Plex): known to hold
+    // Youtarr's files whatever the library check finds.
+    this.mappedLibraryIds = new Set((Array.isArray(config.plexSubfolderLibraryMappings) ? config.plexSubfolderLibraryMappings : [])
+      .filter((mapping) => mapping && typeof mapping === 'object' && mapping.libraryId != null)
+      .map((mapping) => String(mapping.libraryId).trim()));
     // Section ids to search when resolving files, split { video, music }, keyed
     // by scope ('playlist' | 'admin', see _getSectionIds). Populated lazily
     // per scope on first use.
@@ -143,6 +152,14 @@ class PlexAdapter extends BaseAdapter {
     return params;
   }
 
+  // Whether a section may hold Youtarr's files: every section without a
+  // scope, and the configured YouTube library and mapped sections always.
+  _inScope(sectionId, libraryIds) {
+    if (!libraryIds) return true;
+    const id = String(sectionId);
+    return libraryIds.has(id) || this.mappedLibraryIds.has(id) || (this.libraryId != null && String(this.libraryId).trim() === id);
+  }
+
   async testConnection() {
     try {
       await axios.get(`${this.url}/identity`, { params: { 'X-Plex-Token': this.token }, timeout: REQUEST_TIMEOUT_MS });
@@ -188,13 +205,19 @@ class PlexAdapter extends BaseAdapter {
   // libraries, so every section is scanned and the best-scoring candidate wins;
   // see trailingSegmentMatch in baseAdapter.
   async resolveItemIdsByFilepaths(filepaths) {
+    const matches = await this.resolveItemMatchesByPaths(filepaths);
+    return new Map([...matches].map(([filepath, match]) => [filepath, match ? match.id : null]));
+  }
+
+  async resolveItemMatchesByPaths(filepaths, { libraryIds = null, excludePaths = null } = {}) {
     const results = new Map();
     const targets = [...new Set((filepaths || []).filter(Boolean))];
     if (targets.length === 0) return results;
 
     // Candidate index over every section, restricted to the basenames we need.
     const wanted = new Set(targets.map(extractBasename));
-    const candidatesByBasename = new Map(); // basename -> [{ ratingKey, segments }]
+    const excluded = excludePaths || [];
+    const candidatesByBasename = new Map(); // basename -> [{ ratingKey, path, segments }]
     const sections = await this._getSectionIds();
     // Music sections must be queried with type=10 (tracks): the default /all
     // for an 'artist' section returns artists, which carry no file paths.
@@ -204,12 +227,15 @@ class PlexAdapter extends BaseAdapter {
     const mayBeEpisode = targets.some((p) => EPISODE_NAME_PATTERN.test(extractBasename(p)));
     const sources = [
       ...sections.video
+        .filter((id) => this._inScope(id, libraryIds))
         .filter((id) => mayBeEpisode || !sections.shows.includes(id))
         .map((id) => ({
           id,
           params: sections.shows.includes(id) ? { type: PLEX_TYPE_EPISODE } : {},
         })),
-      ...(hasAudio ? sections.music.map((id) => ({ id, params: { type: 10 } })) : []),
+      ...(hasAudio
+        ? sections.music.filter((id) => this._inScope(id, libraryIds)).map((id) => ({ id, params: { type: PLEX_TYPE_TRACK } }))
+        : []),
     ];
     for (const { id: libraryId, params } of sources) {
       try {
@@ -224,9 +250,11 @@ class PlexAdapter extends BaseAdapter {
               if (!part.file) continue;
               const base = extractBasename(part.file);
               if (!wanted.has(base)) continue;
+              if (excluded.some((excludedPath) => samePath(excludedPath, part.file))) continue;
               if (!candidatesByBasename.has(base)) candidatesByBasename.set(base, []);
               candidatesByBasename.get(base).push({
                 ratingKey: item.ratingKey,
+                path: part.file,
                 segments: pathSegments(part.file),
               });
             }
@@ -241,12 +269,16 @@ class PlexAdapter extends BaseAdapter {
 
     for (const filepath of targets) {
       const targetSegments = pathSegments(filepath);
-      let best = null; // { ratingKey, score }
+      let best = null; // { id, score, path, tied }
       for (const candidate of candidatesByBasename.get(extractBasename(filepath)) || []) {
         const score = trailingSegmentMatch(targetSegments, candidate.segments);
-        if (!best || score > best.score) best = { ratingKey: candidate.ratingKey, score };
+        if (!best || score > best.score) {
+          best = { id: candidate.ratingKey, score, path: candidate.path, tied: false };
+        } else if (score === best.score && String(candidate.ratingKey) !== String(best.id)) {
+          best.tied = true;
+        }
       }
-      results.set(filepath, best ? best.ratingKey : null);
+      results.set(filepath, best);
     }
     return results;
   }
@@ -643,6 +675,42 @@ class PlexAdapter extends BaseAdapter {
       percentWatched,
       lastWatchedAt: item.lastViewedAt ? new Date(Number(item.lastViewedAt) * 1000) : null,
     };
+  }
+
+  // The owner's state of one item (the admin token reads as the owner; other
+  // accounts can't be read this way, so they report unknown). A failed
+  // request rejects, so the push never writes without having read.
+  async getWatchState(itemId, serverUserId) {
+    if (String(serverUserId) !== PLEX_OWNER_ACCOUNT_ID) return null;
+    const auth = this.anonymousScope ? this._plParams() : { 'X-Plex-Token': this.token };
+    let res;
+    try {
+      res = await axios.get(`${this.url}/library/metadata/${itemId}`, { params: auth, timeout: REQUEST_TIMEOUT_MS });
+    } catch (err) {
+      if (isServerUnavailableError(err)) throw new MediaServerUnavailableError(describeHttpError(err));
+      throw err;
+    }
+    const item = (res.data?.MediaContainer?.Metadata || [])[0];
+    return item ? this._itemWatchState(item) : null;
+  }
+
+  // Restores the owner's state only: the admin token writes as the owner, and
+  // other accounts' tokens are out of scope. /:/scrobble leaves no play
+  // history, which is fine for the owner (read from section listings).
+  async setWatchState(itemId, serverUserId, { played, positionMs }) {
+    if (String(serverUserId) !== PLEX_OWNER_ACCOUNT_ID) {
+      throw new Error('Youtarr can only restore the Plex server owner\'s watch state.');
+    }
+    const auth = this.anonymousScope ? this._plParams() : { 'X-Plex-Token': this.token };
+    const params = { identifier: PLEX_LIBRARY_IDENTIFIER, key: itemId, ...auth };
+    if (played) {
+      await axios.get(`${this.url}/:/scrobble`, { params, timeout: REQUEST_TIMEOUT_MS });
+      return;
+    }
+    await axios.get(`${this.url}/:/progress`, {
+      params: { ...params, time: Math.round(positionMs || 0), state: 'stopped' },
+      timeout: REQUEST_TIMEOUT_MS,
+    });
   }
 }
 

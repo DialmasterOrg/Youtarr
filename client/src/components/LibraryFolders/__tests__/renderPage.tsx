@@ -39,6 +39,9 @@ export function makePageValue(overrides: Partial<LibraryPageValue> = {}): Librar
     focusTarget: null,
     clearFocusTarget: jest.fn(),
     notify: jest.fn(),
+    summary: null,
+    reviewMove: jest.fn(),
+    openRun: jest.fn(),
     ...overrides,
   };
 }

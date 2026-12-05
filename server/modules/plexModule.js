@@ -10,6 +10,15 @@ const logger = require('../logger');
 // while the user waits for the initial connectivity check to resolve.
 const PLEX_REQUEST_TIMEOUT_MS = 10000;
 
+// Why a refresh was not sent; a strict caller shows it to the user. The
+// rejection carries REFRESH_SKIPPED_CODE so the caller can tell it apart.
+const REFRESH_SKIPPED_CODE = 'PLEX_REFRESH_SKIPPED';
+const REFRESH_SKIP_REASONS = Object.freeze({
+  notConnected: 'Plex is not connected',
+  noLibrary: 'no Plex library is selected',
+  invalidLibrary: 'the Plex library ID is not a number',
+});
+
 class PlexModule {
   constructor() {}
 
@@ -60,40 +69,50 @@ class PlexModule {
    * Refresh all distinct Plex libraries mapped to the provided subfolders.
    * Deduplicates library IDs so each library is only refreshed once.
    * @param {Array<string|null>} subfolders - Array of resolved subfolder names
+   * @param {Object} [options]
+   * @param {boolean} [options.strict=false] - Reject with the first failure (a failed or skipped
+   *   refresh) once every library was tried, for callers that report whether the request went through.
+   *   A folder with no library needs no refresh: that skip rejects only when no library was refreshed.
    * @returns {Promise<void>}
    */
-  async refreshLibrariesForSubfolders(subfolders) {
+  async refreshLibrariesForSubfolders(subfolders, { strict = false } = {}) {
     const libraryIds = new Set(subfolders.map((sf) => this.getLibraryIdForSubfolder(sf)));
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       [...libraryIds].map((libraryId) =>
-        this.refreshLibrary(libraryId)
+        this.refreshLibrary(libraryId, { strict })
       )
     );
+    if (!strict) return;
+    const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
+    const noLibrary = (err) => err.code === REFRESH_SKIPPED_CODE && err.message === REFRESH_SKIP_REASONS.noLibrary;
+    const failure = failures.find((err) => !noLibrary(err));
+    if (failure) throw failure;
+    const refreshed = results.some((result) => result.status === 'fulfilled');
+    if (failures.length > 0 && !refreshed) throw failures[0];
   }
 
-  async refreshLibrary(libraryId) {
+  async refreshLibrary(libraryId, { strict = false } = {}) {
     const config = configModule.getConfig();
     const resolvedLibraryId = libraryId || config.plexYoutubeLibraryId;
+    let skipReason = null;
     try {
       const baseUrl = this.getBaseUrl(config.plexIP, config, config.plexPort, config.plexViaHttps);
 
       if (!baseUrl || !resolvedLibraryId || !config.plexApiKey) {
         logger.warn('Skipping Plex refresh - missing server details or credentials');
-        return null;
-      }
-
-      if (!/^\d+$/.test(String(resolvedLibraryId))) {
+        skipReason = resolvedLibraryId ? REFRESH_SKIP_REASONS.notConnected : REFRESH_SKIP_REASONS.noLibrary;
+      } else if (!/^\d+$/.test(String(resolvedLibraryId))) {
         logger.warn({ libraryId: resolvedLibraryId }, 'Skipping Plex refresh - invalid non-numeric library ID');
-        return null;
+        skipReason = REFRESH_SKIP_REASONS.invalidLibrary;
+      } else {
+        logger.info({ libraryId: resolvedLibraryId }, 'Refreshing Plex library');
+        const response = await axios.get(
+          `${baseUrl}/library/sections/${encodeURIComponent(resolvedLibraryId)}/refresh?X-Plex-Token=${config.plexApiKey}`,
+          { timeout: PLEX_REQUEST_TIMEOUT_MS }
+        );
+        logger.info({ libraryId: resolvedLibraryId }, 'Plex library refresh initiated successfully');
+        return response;
       }
-
-      logger.info({ libraryId: resolvedLibraryId }, 'Refreshing Plex library');
-      const response = await axios.get(
-        `${baseUrl}/library/sections/${encodeURIComponent(resolvedLibraryId)}/refresh?X-Plex-Token=${config.plexApiKey}`,
-        { timeout: PLEX_REQUEST_TIMEOUT_MS }
-      );
-      logger.info({ libraryId: resolvedLibraryId }, 'Plex library refresh initiated successfully');
-      return response;
     } catch (error) {
       logger.error({ err: error }, 'Failed to refresh Plex library');
       if (error.code === 'ECONNREFUSED') {
@@ -101,9 +120,12 @@ class PlexModule {
       } else if (error.code === 'ECONNABORTED') {
         logger.warn('Plex request timed out - continuing without refresh');
       }
+      if (strict) throw error;
       // Return null or empty response to indicate failure, but don't throw
       return null;
     }
+    if (strict) throw Object.assign(new Error(skipReason), { code: REFRESH_SKIPPED_CODE });
+    return null;
   }
 
   async getLibraries() {
@@ -280,3 +302,4 @@ class PlexModule {
 }
 
 module.exports = new PlexModule();
+module.exports.REFRESH_SKIPPED_CODE = REFRESH_SKIPPED_CODE;

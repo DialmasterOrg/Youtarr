@@ -211,6 +211,31 @@ describe('DeleteFolderDialog', () => {
     expect(screen.queryByText('Change their folder in Channel Settings first.')).not.toBeInTheDocument();
   });
 
+  test('a TV shows folder whose channels have downloads still asks to change their folder in Channel Settings first', async () => {
+    serveDetail({ ...detailOf(deletion({ deletable: false, blockers: [allBlockers[0], {
+      code: 'files', count: 4, more: 0, untracked: [],
+      items: [{ name: 'Ann', videoCount: 3, channelId: 'c1', channelName: 'Ann', subscribed: true }, { name: 'Bob', videoCount: 1, channelId: 'c2', channelName: 'Bob', subscribed: true }],
+    }] })), name: 'Shows', layout: 'tv' });
+    const onDeleted = jest.fn();
+    renderInPage(<DeleteFolderDialog folder={folder('Shows', { layout: 'tv', channels: 2 })} onClose={jest.fn()} onDeleted={onDeleted} />);
+
+    expect(await screen.findByText('2 channels are saved here:')).toBeInTheDocument();
+    expect(screen.getByText('Change their folder in Channel Settings first.')).toBeInTheDocument();
+    expect(screen.getByText('It still holds 4 downloaded episodes:')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete folder' })).toBeDisabled();
+  });
+
+  test('a delete refused while files are being moved shows the server text', async () => {
+    serveDetail(detailOf(deletion()));
+    axios.delete.mockRejectedValue({ isAxiosError: true, response: { status: 409, data: {
+      error: 'Downloads are being moved. Try again when that finishes.', code: 'REORGANIZE_RUNNING',
+    } } });
+    const { onDeleted } = renderDialog();
+    await userEvent.click(await screen.findByText(/It's empty/).then(() => screen.getByRole('button', { name: 'Delete folder' })));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Downloads are being moved. Try again when that finishes.');
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
+
   test('a folder with every blocker names each one and keeps Delete disabled', async () => {
     serveDetail(detailOf(deletion({ deletable: false, blockers: allBlockers })));
     const { onClose } = renderDialog();

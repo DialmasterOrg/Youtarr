@@ -16,6 +16,7 @@ const configModule = require('../configModule');
 const { unchangedSinceRead } = require('../videoRowGuard');
 const { REMOVAL_REASONS, removedColumns, presentColumns } = require('../videoRemovalState');
 const videosModule = require('../videosModule');
+const reorganizeLock = require('../reorganize/reorganizeLock');
 const logger = require('../../logger');
 
 // Library repair looks for an existing row's missing file at its guessed .mp4 path, then these.
@@ -70,6 +71,12 @@ class JobBackfill {
   async backfillFromCompleteList() {
     if (this._archiveRepairRunning) {
       return { status: 'skipped', outcome: 'skipped', message: 'A library repair was already running.' };
+    }
+    // Files are moving; the repair would recreate rows from stale paths. The
+    // startup pass checks here, scheduled runs are refused by the task manager.
+    const moving = reorganizeLock.runBlocker();
+    if (moving) {
+      return { status: 'skipped', outcome: 'skipped', message: moving.message };
     }
     this._archiveRepairRunning = true;
     try {

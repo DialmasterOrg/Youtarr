@@ -60,6 +60,29 @@ describe('PageHeader', () => {
     expect(screen.getByRole('button', { name: 'Checking...' })).toBeDisabled();
   });
 
+  test('a restore still waiting after a move gives one watch state line per server', () => {
+    const summary = { activeRun: null, lastMainFolderRun: null, watchState: [
+      { serverType: 'jellyfin' as const, held: 40, restored: 31, pending: 9, unchanged: 0 },
+      { serverType: 'emby' as const, held: 5, restored: 5, pending: 0, unchanged: 0 },
+    ] };
+    renderInPage(<PageHeader />, { value: makePageValue({ summary }) });
+    expect(screen.getByText('Watch state: 31 of 40 restored on Jellyfin; waiting for Jellyfin to scan the new files.')).toBeInTheDocument();
+    expect(screen.queryByText(/Emby/)).not.toBeInTheDocument();
+  });
+
+  test('says nothing about watch state once every restore is done', () => {
+    const summary = { activeRun: null, lastMainFolderRun: null, watchState: [
+      { serverType: 'jellyfin' as const, held: 40, restored: 40, pending: 0, unchanged: 0 },
+    ] };
+    renderInPage(<PageHeader />, { value: makePageValue({ summary }) });
+    expect(screen.queryByText(/Watch state/)).not.toBeInTheDocument();
+  });
+
+  test('says nothing about watch state before the summary loads', () => {
+    renderInPage(<PageHeader />);
+    expect(screen.queryByText(/Watch state/)).not.toBeInTheDocument();
+  });
+
   test('phone: the downloads line and a full-width Add folder', () => {
     renderInPage(<PageHeader />, { value: makePageValue({ phone: true }) });
     expect(screen.getByText(/downloads folder, set by YOUTUBE_OUTPUT_DIR/)).toBeInTheDocument();

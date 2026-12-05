@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { LibraryFolder } from '../../../types/tvShows';
+import { cn } from '../../../lib/cn';
 import { folderKey } from '../../../utils/libraryLayouts';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { useLibraryFolderDetail } from '../hooks/useLibraryFolderDetail';
@@ -20,6 +21,7 @@ export function FolderInspector({ folder, asPageTitle = false }: { folder: Libra
   const detail = folder.name ? ownDetail : page.mainDetail;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { focusTarget, clearFocusTarget } = page;
+  const lastMove = folder.name ? null : page.summary?.lastMainFolderRun ?? null;
 
   useEffect(() => {
     if (!focusTarget || folderKey(focusTarget.folder) !== folderKey(folder.name)) return;
@@ -36,6 +38,14 @@ export function FolderInspector({ folder, asPageTitle = false }: { folder: Libra
       <InspectorHeader folder={folder} headingRef={headingRef} asPageTitle={asPageTitle} />
       <MediaServersSection folder={folder} />
       <DownloadsHereSection folder={folder} detail={detail} />
+      {lastMove && (
+        <div className="px-4 py-3 text-[13px]">
+          <button type="button" onClick={() => page.openRun(lastMove.id)}
+            className={cn('text-primary underline', page.phone && 'inline-flex min-h-[44px] items-center')}>
+            View the last move
+          </button>
+        </div>
+      )}
       <LayoutSection folder={folder} detail={detail} />
     </div>
   );

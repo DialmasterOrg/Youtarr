@@ -11,6 +11,7 @@ const playlistOutputRefresh = require('./playlistOutputRefresh');
 const storageUsage = require('./storageUsage');
 const { STORED_BYTES_SQL } = storageUsage;
 const storageGuard = require('./storageGuard');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const { REMOVAL_REASONS, removedColumns } = require('./videoRemovalState');
 const { checkLibraryAvailable, isUnderLibraryCheckPath, libraryCheckCoversRows, folderHoldsPresentVideos } = require('./libraryRootCheck');
 
@@ -155,6 +156,10 @@ class VideoDeletionModule {
    * @returns {Promise<{success: boolean, videoId: number, error?: string}>}
    */
   async deleteVideoById(videoId, removal = USER_DELETED_REMOVAL, { libraryCheck = null } = {}) {
+    // Its files may be half way to their new place.
+    if (reorganizeLock.coversAnyVideo({ ids: [videoId] })) {
+      return { success: false, videoId, error: reorganizeLock.VIDEO_MESSAGE };
+    }
     try {
       // Fetch video from database
       const video = await Video.findByPk(videoId);

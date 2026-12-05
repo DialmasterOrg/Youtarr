@@ -212,11 +212,16 @@ const HEALTHCHECK_FILE_PREFIX = '.youtarr_healthcheck_';
 // Temporary hardlinks handed to Sonarr and Radarr (modules/arrBridge). Never
 // library content: every walk of the downloads folder skips it.
 const ARR_STAGING_DIR_NAME = '.arr-staging';
+// Suffix of the staging copy a move of downloads makes across filesystems
+// (fileOperations.moveFileNoClobber, reorganize/relocate). Not library
+// content: the rescan walk skips folders ending in it.
+const NO_CLOBBER_STAGING_SUFFIX = '.reorganize.part';
 
 module.exports = {
   SUBFOLDER_PREFIX,
   LOCAL_TEMP_DIR_NAME,
   ARR_STAGING_DIR_NAME,
+  NO_CLOBBER_STAGING_SUFFIX,
   M3U_FOLDER_NAME,
   HEALTHCHECK_FILE_PREFIX,
   GLOBAL_DEFAULT_SENTINEL,

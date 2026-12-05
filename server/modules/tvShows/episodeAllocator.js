@@ -17,6 +17,8 @@ const { buildEpisodeStem } = require('./episodeNaming');
 
 const STATUS_ASSIGNED = 'assigned';
 const SOURCE_DATE = 'date';
+// A number taken over from the file's name (the Plex TV Series preset).
+const SOURCE_ADOPTED = 'adopted';
 
 function isUniqueConstraintError(err) {
   return Boolean(err && err.name === 'SequelizeUniqueConstraintError');
@@ -48,34 +50,28 @@ async function takenEpisodes(showId, season, youtubeId) {
  * @param {string} params.youtubeId
  * @param {string} params.channelId - Owner channel's YouTube id
  * @param {Object} params.info - yt-dlp info dict (timestamp, upload_date, title)
+ * @param {{season: number, episode: number}|null} [params.preferred] - Number to take when it is
+ *   free in the show (stored as adopted); otherwise the video is numbered by date
  * @param {() => number} [params.now] - Clock for videos with no release time
  * @returns {Promise<{season: number, episode: number, dateNumbered: true, episodeTitle: string, fileStem: string}>}
  */
-async function assignDateEpisode({ show, youtubeId, channelId, info, now = Date.now }) {
+async function assignDateEpisode({ show, youtubeId, channelId, info, preferred = null, now = Date.now }) {
   const stored = await VideoClassification.findByPk(youtubeId);
   if (stored && stored.show_id === show.id && stored.status === STATUS_ASSIGNED
     && stored.season !== null && stored.episode !== null && stored.file_stem) {
     return toAssignment(stored);
   }
 
-  let release = releaseTime(info);
-  if (!release) {
-    logger.warn({ youtubeId }, 'TV episode has no upload time; numbering it by the download time');
-    release = { epochSeconds: Math.floor(now() / 1000), source: null };
-  }
-  const { season, episode: desired } = dateEpisodeFor(release.epochSeconds);
   const episodeTitle = (info.fulltitle || info.title || '').trim() || null;
-
-  const write = async () => {
-    const episode = allocateEpisode(desired, await takenEpisodes(show.id, season, youtubeId));
+  const store = async ({ season, episode, source, timestampSource }) => {
     const values = {
       channel_id: channelId,
       show_id: show.id,
       status: STATUS_ASSIGNED,
       season,
       episode,
-      source: SOURCE_DATE,
-      timestamp_source: release.source,
+      source,
+      timestamp_source: timestampSource,
       pattern_id: null,
       episode_title: episodeTitle,
       file_stem: buildEpisodeStem({ season, episode, dateNumbered: true, videoTitle: episodeTitle, youtubeId }),
@@ -87,6 +83,35 @@ async function assignDateEpisode({ show, youtubeId, channelId, info, now = Date.
     }
     return toAssignment(values);
   };
+
+  if (preferred && !(await takenEpisodes(show.id, preferred.season, youtubeId)).has(preferred.episode)) {
+    const preferredRelease = releaseTime(info);
+    try {
+      return await store({
+        season: preferred.season,
+        episode: preferred.episode,
+        source: SOURCE_ADOPTED,
+        timestampSource: preferredRelease ? preferredRelease.source : null,
+      });
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+      logger.info({ youtubeId, showId: show.id, season: preferred.season }, 'Preferred episode number taken meanwhile; numbering by date');
+    }
+  }
+
+  let release = releaseTime(info);
+  if (!release) {
+    logger.warn({ youtubeId }, 'TV episode has no upload time; numbering it by the download time');
+    release = { epochSeconds: Math.floor(now() / 1000), source: null };
+  }
+  const { season, episode: desired } = dateEpisodeFor(release.epochSeconds);
+
+  const write = async () => store({
+    season,
+    episode: allocateEpisode(desired, await takenEpisodes(show.id, season, youtubeId)),
+    source: SOURCE_DATE,
+    timestampSource: release.source,
+  });
 
   try {
     return await write();
@@ -100,5 +125,6 @@ async function assignDateEpisode({ show, youtubeId, channelId, info, now = Date.
 module.exports = {
   STATUS_ASSIGNED,
   SOURCE_DATE,
+  SOURCE_ADOPTED,
   assignDateEpisode
 };

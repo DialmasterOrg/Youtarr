@@ -118,7 +118,8 @@ const mockTvShowsModules = () => {
     MESSAGES: {
       mp3: 'TV shows are video-only. Change this channel\'s download type to Video Only first.',
       running: 'Wait for the current download to finish before switching this channel between Videos and TV show.',
-      hasDownloads: 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.',
+      moveRequired: 'This channel has downloaded videos. Review the move to switch it.',
+      moveRequiredWhenSubscribing: 'This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.',
     },
     checkChannelSettingsChange: jest.fn().mockResolvedValue({
       oldTvFolder: null, newTvFolder: null, involvesTv: false, folderChanged: false,
@@ -173,8 +174,46 @@ const mockTvShowsModules = () => {
   }));
 };
 
+/**
+ * Registers a jest.doMock stand-in for the reorganize runner (no move ever
+ * ran), and for the aggregator server.js requires, whose lock and constants
+ * stay the real dependency-free modules. Call it where the harness registers
+ * its other module mocks.
+ * @returns {{runner: Object}}
+ */
+const mockReorganizeModules = () => {
+  const runner = {
+    initialize: jest.fn(),
+    guardInterrupted: jest.fn().mockResolvedValue(undefined),
+    releaseGuard: jest.fn(),
+    recover: jest.fn().mockResolvedValue(undefined),
+    blocker: jest.fn().mockResolvedValue(null),
+    preview: jest.fn(),
+    start: jest.fn(),
+    retry: jest.fn(),
+    libraryEdits: jest.fn().mockResolvedValue([]),
+    getRun: jest.fn().mockResolvedValue(null),
+    summary: jest.fn().mockResolvedValue({ activeRun: null, lastMainFolderRun: null, watchState: [] }),
+    channelState: jest.fn().mockResolvedValue({ running: false, runId: null, unmoved: null }),
+    EXCLUSIVE_TASK_IDS: [
+      'videoRescanFrequency', 'archiveBackfillFrequency', 'autoRemovalFrequency', 'watchStatusSyncFrequency', 'ytdlpUpdateFrequency',
+    ],
+  };
+  jest.doMock('../modules/reorganize/runner', () => runner);
+  jest.doMock('../modules/mediaServers/watchStatusHolds', () => ({
+    restoreProgress: jest.fn().mockResolvedValue([]),
+  }));
+  jest.doMock('../modules/reorganize', () => ({
+    runner,
+    lock: require('../modules/reorganize/reorganizeLock'),
+    constants: require('../modules/reorganize/constants'),
+  }));
+  return { runner };
+};
+
 module.exports = {
   mockTvShowsModules,
+  mockReorganizeModules,
   findRouteHandlers,
   findRouteHandler,
   runRouteHandlers

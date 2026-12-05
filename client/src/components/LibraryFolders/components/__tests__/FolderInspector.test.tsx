@@ -1,8 +1,16 @@
 import React from 'react';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { FolderInspector } from '../FolderInspector';
 import { folder, makePageValue, renderInPage } from '../../__tests__/renderPage';
 import { useLibraryFolderDetail } from '../../hooks/useLibraryFolderDetail';
+import type { ReorganizeRun } from '../../../../types/reorganize';
+
+const lastMainFolderRun: ReorganizeRun = {
+  id: 12, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 2, moved: 2, failed: 0, error: null,
+  startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: { target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true },
+};
+const withLastMove = () => makePageValue({ summary: { activeRun: null, lastMainFolderRun, watchState: [] } });
 
 jest.mock('../../hooks/useLibraryFolderDetail', () => ({ useLibraryFolderDetail: jest.fn() }));
 jest.mock('../MediaServersSection', () => ({ MediaServersSection: () => {
@@ -48,6 +56,26 @@ describe('FolderInspector', () => {
     renderInPage(<FolderInspector folder={folder('', { isDefault: true })} />, { value });
     expect(screen.getByText('downloads here: Blippi')).toBeInTheDocument();
     expect(useLibraryFolderDetail).toHaveBeenCalledWith('token', null);
+  });
+
+  test('the main folder links its last move, which opens that move', async () => {
+    const value = withLastMove();
+    renderInPage(<FolderInspector folder={folder('', { isDefault: true })} />, { value });
+
+    await userEvent.click(screen.getByRole('button', { name: 'View the last move' }));
+
+    expect(value.openRun).toHaveBeenCalledWith(12);
+  });
+
+  test('the main folder has no link before any main folder move', () => {
+    renderInPage(<FolderInspector folder={folder('', { isDefault: true })} />,
+      { value: makePageValue({ summary: { activeRun: null, lastMainFolderRun: null, watchState: [] } }) });
+    expect(screen.queryByRole('button', { name: 'View the last move' })).not.toBeInTheDocument();
+  });
+
+  test('a subfolder never links the main folder move', () => {
+    renderInPage(<FolderInspector folder={folder('Kids')} />, { value: withLastMove() });
+    expect(screen.queryByRole('button', { name: 'View the last move' })).not.toBeInTheDocument();
   });
 
   test('takes focus after an attention jump and clears the target', () => {

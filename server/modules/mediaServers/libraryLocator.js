@@ -2,12 +2,16 @@
  * Finds Youtarr's library folders among one media server's libraries: lists
  * the libraries, samples a few files from each, pairs the samples with the
  * downloads they are, and hands everything to libraryMatcher.
+ *
+ * scopeFor() is the cheap form for listings: the ids of the libraries that
+ * may hold Youtarr's files, or null when that can't be told (list everything).
  */
 
 const configModule = require('../configModule');
 const subfolderModule = require('../subfolderModule');
+const logger = require('../../logger');
 const Video = require('../../models/video');
-const { LIBRARY_TYPES } = require('./adapters/baseAdapter');
+const { LIBRARY_TYPES, describeHttpError } = require('./adapters/baseAdapter');
 const { matchLibraries, mappingFromSample, youtubeIdOf, segmentsOf } = require('./libraryMatcher');
 const { folderKey } = require('../tvShows/constants');
 
@@ -70,6 +74,24 @@ class LibraryLocator {
       match,
       scope: match.scope ? new Set([...match.scope, ...inconclusive]) : null,
     };
+  }
+
+  /**
+   * The libraries of a server that may hold Youtarr's files, for listings
+   * that would otherwise read every library. Null (no limit) when the main
+   * folder can't be found on the server or the server can't be read.
+   * @param {Object} adapter
+   * @returns {Promise<Set<string>|null>}
+   */
+  async scopeFor(adapter) {
+    try {
+      const { scope } = await this.locate(adapter);
+      return scope;
+    } catch (err) {
+      logger.debug({ ...describeHttpError(err), serverType: adapter.serverType },
+        'Could not find Youtarr\'s libraries on a media server; listing every library');
+      return null;
+    }
   }
 }
 

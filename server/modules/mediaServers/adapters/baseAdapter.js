@@ -1,3 +1,5 @@
+const { segmentsOf } = require('../libraryMatcher');
+
 /**
  * BaseAdapter — interface contract for media-server adapters.
  * Concrete adapters (plex, jellyfin, emby) extend this and implement all
@@ -61,6 +63,40 @@ class BaseAdapter {
    * MediaServerUnavailableError when the server is unreachable.
    */
   async fetchWatchStates(/* opts: { since } */) { throw new Error('not implemented'); }
+
+  /**
+   * Items for files Youtarr moved: for each file, the item whose path shares
+   * the most trailing segments with it, with that count (the score), the
+   * item's path as the server spells it, and whether another item shares
+   * that score (tied), or null. Until the server rescans, the stale item at
+   * the old path still shares the file name (and, between two TV folders,
+   * the show and season folders too).
+   * `opts.libraryIds` (a Set, or null for every library) limits the search to
+   * the libraries that hold Youtarr's folders. An item whose path is in
+   * `opts.excludePaths` (compared with samePath) is never a candidate.
+   * Returns Map<filepath, {id, score, path, tied}|null>.
+   */
+  async resolveItemMatchesByPaths(/* filepaths, opts: { libraryIds, excludePaths } */) { throw new Error('not implemented'); }
+
+  /**
+   * One server user's current watch state of an item, read before a push so
+   * a state at least as watched (or watched since) is left alone. Resolves to
+   * { played, playCount, positionMs, percentWatched, lastWatchedAt }, or null
+   * when the server answers with no state for the item (the push then
+   * writes). Rejects when the read fails: the push must not write blind.
+   * @param {string} itemId
+   * @param {string} serverUserId
+   */
+  async getWatchState(/* itemId, serverUserId */) { return null; }
+
+  /**
+   * Write one server user's watch state for an item: played, or a resume
+   * position. Used to restore watch state after a move.
+   * @param {string} itemId
+   * @param {string} serverUserId
+   * @param {{played: boolean, positionMs: number|null}} state
+   */
+  async setWatchState(/* itemId, serverUserId, state */) { throw new Error('not implemented'); }
 
   /**
    * The server's libraries, for the library check:
@@ -130,6 +166,59 @@ function trailingSegmentMatch(aSegments, bSegments) {
     j -= 1;
   }
   return matched;
+}
+
+// One path in a form two spellings of it share: segments without a Windows
+// extended-length prefix, case folded.
+function comparablePath(p) {
+  return segmentsOf(p).map((segment) => segment.toLowerCase()).join('/');
+}
+
+/**
+ * Whether two paths name the same file, whatever their separators, case or
+ * Windows extended-length prefix. False when either is missing.
+ */
+function samePath(a, b) {
+  if (!a || !b) return false;
+  return comparablePath(a) === comparablePath(b);
+}
+
+/**
+ * Pick, for each file path, the item whose path shares the most trailing
+ * segments with it (at least the file name), with that count, the item's
+ * path, and whether another item (a different id) shares that count. Items
+ * at an excluded path are never picked.
+ *
+ * @param {Array<{id: string, path: string}>} items
+ * @param {string[]} filepaths
+ * @param {Object} [options]
+ * @param {string[]|null} [options.excludePaths]
+ * @returns {Map<string, {id: string, score: number, path: string, tied: boolean}|null>}
+ */
+function bestItemMatchesByPath(items, filepaths, { excludePaths = null } = {}) {
+  const excluded = new Set((excludePaths || []).map(comparablePath));
+  const byBasename = new Map();
+  for (const item of items) {
+    if (!item.path || (excluded.size > 0 && excluded.has(comparablePath(item.path)))) continue;
+    const base = extractBasename(item.path);
+    if (!byBasename.has(base)) byBasename.set(base, []);
+    byBasename.get(base).push({ id: item.id, path: item.path, segments: pathSegments(item.path) });
+  }
+  const results = new Map();
+  for (const filepath of filepaths) {
+    const target = pathSegments(filepath);
+    let best = null;
+    for (const candidate of byBasename.get(extractBasename(filepath)) || []) {
+      const score = trailingSegmentMatch(target, candidate.segments);
+      if (!best || score > best.score) {
+        best = { id: candidate.id, score, path: candidate.path, tied: false };
+      } else if (score === best.score && candidate.id !== best.id) {
+        best.tied = true;
+      }
+    }
+    results.set(filepath, best);
+  }
+  return results;
 }
 
 // Per-request HTTP timeout for adapter calls. Axios defaults to NO timeout,
@@ -229,6 +318,8 @@ module.exports.LIBRARY_TYPES = LIBRARY_TYPES;
 module.exports.extractBasename = extractBasename;
 module.exports.pathSegments = pathSegments;
 module.exports.trailingSegmentMatch = trailingSegmentMatch;
+module.exports.samePath = samePath;
+module.exports.bestItemMatchesByPath = bestItemMatchesByPath;
 module.exports.normalizeBaseUrl = normalizeBaseUrl;
 module.exports.normalizeLibraryIds = normalizeLibraryIds;
 module.exports.LIBRARY_SCAN_PARAMS = LIBRARY_SCAN_PARAMS;

@@ -79,7 +79,7 @@ In the library settings:
 
 A channel saved in a TV shows folder is stored as a TV show: a show folder, a `Season YYYY` folder per year, and episodes named `SYYYYEMMDDHHMM - Title [id].ext`, for example `__TV Shows/<Show>/Season 2026/S2026E09281530 - Title [id].mp4`. The episode number is the upload's month, day, hour and minute (UTC). Youtarr also writes `tvshow.nfo` in the show folder and an `.nfo` file for every episode.
 
-In Youtarr, create a TV shows folder (Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show) and switch a channel to it in Channel Settings > TV Show. For now only a channel with no downloaded videos can be switched.
+In Youtarr, create a TV shows folder (Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show) and switch a channel to it in Channel Settings > TV Show. A channel that already has downloaded videos moves them when it switches; you review the move first (see [Moving Existing Downloads](../USAGE_GUIDE.md#moving-existing-downloads)).
 
 ### Library setup
 
@@ -110,6 +110,19 @@ To fix that, edit the other library: remove the downloads folder and add your Vi
 ### Checking your setup
 
 Settings > Library folders checks each connected server and lists what is missing or wrong for every folder: no library yet, a library of the wrong type, the Nfo saver on, online metadata downloaders on, a library that covers the folder from above, or a TV library missing from Video Library IDs. Channel Settings > TV Show shows the same checks for the channel's folder.
+
+### After a main folder move
+
+If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). A Jellyfin library on your whole downloads folder then has to show your Videos folders instead, or the new Shows library stays empty (see [One library per folder](#one-library-per-folder)). Do these steps once the move has finished. The move's result lists them with your library's name and the paths as Jellyfin sees them, each with a copy button:
+
+1. In Jellyfin: Dashboard > Libraries, your library > Manage library. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
+2. Create the Shows library for the new TV shows folder, as in the TV Shows library setup above.
+
+The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again.
+
+### Watch state after a move
+
+Jellyfin shows every moved file as a new, unwatched item, also when the file stays inside one library (the main folder move with one library on your whole downloads folder). Once Jellyfin has scanned the moved files, Youtarr restores the played state and resume position of every user whose watch status it syncs. Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync, and gives up after 14 days. Narrowing a library afterwards keeps the watch state of the videos it still shows. See [Watch state after a move](../USAGE_GUIDE.md#watch-state-after-a-move).
 
 ## Metadata Configuration
 
@@ -156,7 +169,7 @@ Once connected, open a playlist in Youtarr and turn on its Jellyfin sync chip. S
 
 Connecting Jellyfin also makes new downloads show up sooner: whenever a download job adds videos, Youtarr asks Jellyfin to refresh its libraries (once per job), so you don't have to wait for real-time monitoring or the next scheduled scan. Real-time monitoring often misses changes on network shares and Docker bind mounts. A failed refresh is only logged as a warning; the download itself is unaffected.
 
-Connecting Jellyfin also enables watch status sync: Youtarr periodically pulls per-video watch state (played, percent watched, last watched) for every user on the server and shows it as Watched chips and filters on its listing pages. It's one-way; Youtarr never marks anything watched on Jellyfin. Jellyfin decides when a video counts as played: **Maximum resume percentage** under Server -> Playback -> Resume. Settings live under **Settings -> Watch Status**; see [Track Watch Status from Media Servers](../USAGE_GUIDE.md#track-watch-status-from-media-servers).
+Connecting Jellyfin also enables watch status sync: Youtarr periodically pulls per-video watch state (played, percent watched, last watched) for every user on the server and shows it as Watched chips and filters on its listing pages. Youtarr only reads it, except after a move of your downloads, when it restores the watch state of the moved videos (see [Watch state after a move](#watch-state-after-a-move)). Jellyfin decides when a video counts as played: **Maximum resume percentage** under Server -> Playback -> Resume. Settings live under **Settings -> Watch Status**; see [Track Watch Status from Media Servers](../USAGE_GUIDE.md#track-watch-status-from-media-servers).
 
 Videos inside Jellyfin Collections remain available for watch status and native playlist sync with **Group movies into collections** enabled. You do not need to change that display setting.
 

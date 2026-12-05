@@ -3,6 +3,9 @@ module.exports = {
   mediaServerSync: require('./mediaServerSync'),
   watchStatusSync: require('./watchStatusSync'),
   watchStatusQueries: require('./watchStatusQueries'),
+  watchStateCompare: require('./watchStateCompare'),
+  watchStatusHolds: require('./watchStatusHolds'),
+  watchStatusPushBack: require('./watchStatusPushBack'),
   watchStatusScheduler: require('./watchStatusScheduler'),
   libraryCheck: require('./libraryCheck'),
   adapters: {

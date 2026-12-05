@@ -24,6 +24,7 @@ const { describeMainFolderUse } = require('./tvShows/mainFolder');
 const { videosInFolder } = require('./tvShows/folderVideos');
 const { readMappings, findEntry, withoutEntry } = require('./mediaServers/plexMappingEntries');
 const { deletionBlockers, deletionBlockReason } = require('./subfolderDeletion');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 
 const LAYOUT_LABELS = { [LAYOUT_VIDEOS]: 'Videos', [LAYOUT_TV]: 'TV shows' };
 
@@ -418,14 +419,16 @@ class SubfolderModule {
   /**
    * Create a subfolder with a layout that can never change afterwards.
    * @param {string} name
-   * @param {{layout?: string}} [options]
+   * @param {{layout?: string, reorganizing?: boolean}} [options] - reorganizing: the main folder move adds
+   *   its TV shows folder while it holds the move lock
    * @returns {Promise<{name:string, layout:string, created:boolean}>}
    * @throws {Error} with .status and .code
    */
-  async create(name, { layout = LAYOUT_VIDEOS } = {}) {
+  async create(name, { layout = LAYOUT_VIDEOS, reorganizing = false } = {}) {
     if (!LAYOUTS.includes(layout)) {
       throw makeError('layout must be "videos" or "tv"', 400, 'INVALID_LAYOUT');
     }
+    if (layout === LAYOUT_TV && !reorganizing) reorganizeLock.assertInactive();
     const clean = (name || '').trim();
 
     const existing = await this._existingResult(clean, layout);
@@ -548,6 +551,7 @@ class SubfolderModule {
    * @throws {Error} with .status 400, 404 (unknown) or 409 (blocked, with .blockers)
    */
   async delete(name) {
+    reorganizeLock.assertInactive();
     const clean = (name || '').trim();
     if (!clean) throw makeError('Invalid subfolder name', 400);
 

@@ -9,6 +9,8 @@ const resolvedFetch = (entries, users = []) => jest.fn().mockResolvedValue({ ent
 describe('watchStatusSync', () => {
   let watchStatusSync;
   let serverRegistry, configModule, logger, Video, VideoWatchStatus, MediaServerUser, WatchStatusSyncCursor;
+  // The real watch-state holds, on mocked models; the push-back is mocked.
+  let watchStatusHolds, WatchStatusHold, watchStatusPushBack;
 
   beforeEach(() => {
     jest.resetModules();
@@ -18,6 +20,16 @@ describe('watchStatusSync', () => {
     }));
     jest.doMock('../../configModule', () => ({ getConfig: jest.fn(() => ({})) }));
     jest.doMock('../serverRegistry', () => ({ getEnabledAdapters: jest.fn() }));
+    jest.doMock('../../../models/watchstatushold', () => ({
+      findAll: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue([0]),
+    }));
+    jest.doMock('../../../models/videowatchstatus', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
+    jest.doMock('../../../models/video', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
+    jest.doMock('../adapters/plexAdapter', () => ({ PLEX_OWNER_ACCOUNT_ID: '1' }));
+    jest.doMock('../watchStatusPushBack', () => ({ pushPendingHolds: jest.fn().mockResolvedValue({}) }));
     jest.doMock('../../../models', () => ({
       Video: { findAll: jest.fn(), findOne: jest.fn() },
       VideoWatchStatus: {
@@ -36,8 +48,135 @@ describe('watchStatusSync', () => {
     configModule = require('../../configModule');
     logger = require('../../../logger');
     ({ Video, VideoWatchStatus, MediaServerUser, WatchStatusSyncCursor } = require('../../../models'));
+    watchStatusHolds = require('../watchStatusHolds');
+    WatchStatusHold = require('../../../models/watchstatushold');
+    watchStatusPushBack = require('../watchStatusPushBack');
 
     configModule.getConfig.mockReturnValue({ jellyfinUserId: 'JF_USER' });
+  });
+
+  describe('watch-state holds', () => {
+    const video = { id: 7, youtubeId: 'id1', filePath: '/data/Chan/Video A [id1].mp4', removed: false };
+    const unwatched = {
+      path: '/media/Chan/Video A [id1].mp4', serverUserId: '1', played: false, playCount: 0,
+      positionMs: 0, percentWatched: 0, lastWatchedAt: null,
+    };
+    const pendingHold = () => ({
+      id: 3, video_id: 7, server_type: 'plex', server_user_id: '1', state: 'pending', attempts: 0,
+      last_error: null, last_pushed_at: null, from_server_path: null, unchanged_seen_at: null,
+      snapshot: JSON.stringify({ played: true, playCount: 1, positionMs: null, percentWatched: 100, lastWatchedAt: null, fromPath: video.filePath }),
+    });
+    const holdsExist = async () => {
+      WatchStatusHold.findOne.mockResolvedValue({ id: 3 });
+      await watchStatusHolds.loadHasHolds();
+    };
+
+    // Review Focus 1: an install that never moved anything.
+    test('with no hold, runs the same queries and writes the same rows as before holds existed', async () => {
+      const jellyfin = fakeAdapter('jellyfin', jest.fn().mockResolvedValue({
+        entries: [{
+          path: '/media/Chan/Video A [id1].mp4', serverUserId: 'u1',
+          played: true, playCount: 2, positionMs: 0, percentWatched: 100, lastWatchedAt: new Date('2026-07-10T12:00:00Z'),
+        }],
+        users: [],
+        completeUserIds: ['u1'],
+      }));
+      serverRegistry.getEnabledAdapters.mockReturnValue([jellyfin]);
+      Video.findAll.mockResolvedValue([video, { id: 8, youtubeId: 'id2', filePath: '/data/Chan/Video B [id2].mp4', removed: false }]);
+      // The reset lookup finds video 8 watched; the server no longer lists it.
+      VideoWatchStatus.findAll
+        .mockResolvedValueOnce([{ video_id: 8, server_user_id: 'u1' }])
+        .mockResolvedValueOnce([{ video_id: 8, server_user_id: 'u1', played: 1, play_count: 1, position_ms: 0, percent_watched: 100, last_watched_at: null }]);
+
+      const summary = await watchStatusSync.syncAll();
+
+      expect(watchStatusHolds.hasHolds()).toBe(false);
+      expect(WatchStatusHold.findAll).not.toHaveBeenCalled();
+      expect(WatchStatusHold.findOne).not.toHaveBeenCalled();
+      expect(WatchStatusHold.update).not.toHaveBeenCalled();
+      expect(watchStatusPushBack.pushPendingHolds).not.toHaveBeenCalled();
+      expect(VideoWatchStatus.findAll).toHaveBeenCalledTimes(2);
+      expect(VideoWatchStatus.bulkCreate).toHaveBeenCalledTimes(1);
+      expect(VideoWatchStatus.bulkCreate.mock.calls[0][0]).toEqual([
+        {
+          video_id: 7, server_type: 'jellyfin', server_user_id: 'u1', played: true, play_count: 2, position_ms: 0,
+          percent_watched: 100, last_watched_at: new Date('2026-07-10T12:00:00Z'), last_synced_at: expect.any(Date),
+        },
+        {
+          video_id: 8, server_type: 'jellyfin', server_user_id: 'u1', played: false, play_count: 0, position_ms: 0,
+          percent_watched: null, last_watched_at: null, last_synced_at: expect.any(Date),
+        },
+      ]);
+      expect(summary.servers.jellyfin).toEqual({ changed: 2 });
+    });
+
+    test('writes only the matches the watch-state holds let through', async () => {
+      await holdsExist();
+      WatchStatusHold.findAll.mockResolvedValueOnce([pendingHold()]);
+      serverRegistry.getEnabledAdapters.mockReturnValue([fakeAdapter('plex', resolvedFetch([unwatched]))]);
+      Video.findAll.mockResolvedValue([video]);
+
+      await watchStatusSync.syncAll();
+
+      expect(WatchStatusHold.findAll.mock.calls[0][0]).toEqual({
+        where: { server_type: 'plex', state: ['pending', 'restored'], video_id: [7] },
+      });
+      expect(VideoWatchStatus.bulkCreate).not.toHaveBeenCalled();
+    });
+
+    test('expires old holds and pushes pending ones after reading the servers', async () => {
+      await holdsExist();
+      const fetchWatchStates = jest.fn().mockResolvedValue({ entries: [], users: [] });
+      serverRegistry.getEnabledAdapters.mockReturnValue([fakeAdapter('plex', fetchWatchStates)]);
+      Video.findAll.mockResolvedValue([]);
+
+      await watchStatusSync.syncAll();
+
+      const expiryLookup = WatchStatusHold.findAll.mock.calls.findIndex(([options]) => options.where.expires_at);
+      expect(expiryLookup).toBeGreaterThanOrEqual(0);
+      expect(watchStatusPushBack.pushPendingHolds).toHaveBeenCalledTimes(1);
+      const expiryOrder = WatchStatusHold.findAll.mock.invocationCallOrder[expiryLookup];
+      expect(fetchWatchStates.mock.invocationCallOrder[0]).toBeLessThan(expiryOrder);
+      expect(expiryOrder).toBeLessThan(watchStatusPushBack.pushPendingHolds.mock.invocationCallOrder[0]);
+    });
+
+    test('clears stale unchanged stamps of a server that lists nothing', async () => {
+      await holdsExist();
+      serverRegistry.getEnabledAdapters.mockReturnValue([fakeAdapter('plex', resolvedFetch([]))]);
+      Video.findAll.mockResolvedValue([]);
+
+      await watchStatusSync.syncAll();
+
+      expect(WatchStatusHold.update).toHaveBeenCalledWith(
+        { unchanged_seen_at: null },
+        { where: expect.objectContaining({ server_type: 'plex', state: 'pending' }) }
+      );
+    });
+
+    test('a failed push-back never fails the sync', async () => {
+      await holdsExist();
+      watchStatusPushBack.pushPendingHolds.mockRejectedValue(new Error('db down'));
+      serverRegistry.getEnabledAdapters.mockReturnValue([fakeAdapter('plex', resolvedFetch([]))]);
+      Video.findAll.mockResolvedValue([]);
+
+      const summary = await watchStatusSync.syncAll();
+
+      expect(summary.error).toBeUndefined();
+      expect(summary.servers.plex).toEqual({ changed: 0 });
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(Object), 'Could not settle watch-state holds after the sync');
+    });
+
+    test('a failed hold lookup fails that server without lowering any row', async () => {
+      await holdsExist();
+      WatchStatusHold.findAll.mockRejectedValueOnce(new Error('db down'));
+      serverRegistry.getEnabledAdapters.mockReturnValue([fakeAdapter('plex', resolvedFetch([unwatched]))]);
+      Video.findAll.mockResolvedValue([video]);
+
+      const summary = await watchStatusSync.syncAll();
+
+      expect(summary.servers.plex).toEqual({ error: 'internal error during sync; check Youtarr logs' });
+      expect(VideoWatchStatus.bulkCreate).not.toHaveBeenCalled();
+    });
   });
 
   test('skips when no media servers are configured', async () => {

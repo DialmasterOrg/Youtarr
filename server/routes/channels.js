@@ -13,12 +13,15 @@ const parseFilterMode = (value) =>
  * @param {Object} deps.archiveModule - Archive module
  * @param {Object} deps.channelDownloadAllModule - Channel download-all module
  * @param {Object} deps.ratingMapper - Rating validation/normalization module
- * @param {Object} [deps.jobModule] - Its running job blocks switching a channel between Videos and TV show
+ * @param {Object} [deps.jobModule] - Its running job or queued download jobs block switching a channel between
+ *   Videos and TV show
  * @returns {express.Router}
  */
 module.exports = function createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice, jobModule }) {
   const router = express.Router();
-  const isDownloadRunning = () => Boolean(jobModule && jobModule.getInProgressJobId());
+  const isDownloadRunning = () => Boolean(
+    jobModule && (jobModule.getInProgressJobId() || jobModule.hasPendingDownloadJobs())
+  );
   const logger = require('../logger');
   const channelSettingsModule = require('../modules/channelSettingsModule');
   const ChannelVideo = require('../models/channelvideo');
@@ -179,7 +182,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *       400:
    *         description: Invalid payload, invalid settings on an add item (no channel is changed), or an MP3 download type for a channel in a TV shows folder
    *       409:
-   *         description: An add item changes the subfolder of a channel that has downloads in progress, or switches a channel between Videos and TV show while it has downloaded videos or a download runs
+   *         description: An add item changes the subfolder of a channel that has downloads in progress, or switches a channel that has downloaded videos between Videos and TV show (subscribe first, then switch it in Channel Settings); or a move of downloaded files covers a channel of the change, or covers every channel. Nothing is changed.
    *       500:
    *         description: Failed to update channels
    */
@@ -203,7 +206,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
           });
         }
 
-        await channelModule.updateChannelsByDelta({ enableUrls, disableUrls, channelSettingsModule, isDownloadRunning });
+        await channelModule.updateChannelsByDelta({ enableUrls, disableUrls, channelSettingsModule });
         return res.json({ status: 'success' });
       }
 
@@ -711,7 +714,21 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *       400:
    *         description: The main folder while TV shows folders exist, or an MP3 download type for a channel in a TV shows folder
    *       409:
-   *         description: Downloads for the channel are in progress, or the change switches the channel between Videos and TV show while it has downloaded videos or a download runs
+   *         description: Downloads for the channel are in progress; the change switches the channel between Videos and TV show (or to another TV shows folder) while a download runs or is queued; a move of downloaded files covers the channel (code REORGANIZE_RUNNING); or the channel has downloaded videos, so the switch needs a move (code REORGANIZE_REQUIRED, with change)
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 error: { type: string }
+   *                 code: { type: string, enum: [REORGANIZE_REQUIRED, REORGANIZE_RUNNING] }
+   *                 change:
+   *                   type: object
+   *                   description: 'With REORGANIZE_REQUIRED: the change to preview and start as a move'
+   *                   properties:
+   *                     kind: { type: string, enum: [channel] }
+   *                     channelId: { type: string }
+   *                     subFolder: { type: string, nullable: true }
    *       500:
    *         description: Failed to update settings
    */
@@ -725,9 +742,14 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
       res.json(result);
     } catch (error) {
       console.error('Error updating channel settings:', error);
-      const statusCode = error.status === 400 || error.status === 409 ? error.status
+      const refusal = error.status === 400 || error.status === 409;
+      const statusCode = refusal ? error.status
         : (error.message.includes('Cannot change subfolder while downloads are in progress') ? 409 : 500);
-      res.status(statusCode).json({ error: error.message });
+      res.status(statusCode).json({
+        error: error.message,
+        ...(refusal && error.code ? { code: error.code } : {}),
+        ...(refusal && error.change ? { change: error.change } : {}),
+      });
     }
   });
 

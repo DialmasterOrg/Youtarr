@@ -1,4 +1,9 @@
+import React from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
+import WebSocketContext from '../../../../contexts/WebSocketContext';
+import { createMockWebSocketContext, deliverSocketMessage } from '../../../../test-utils';
+import type { ReorganizeProgressMessage } from '../../../../types/reorganize';
+import { ReorganizeRequiredError } from '../../../shared/Reorganize/reorganizeErrors';
 
 jest.mock('axios', () => ({
   get: jest.fn(),
@@ -79,6 +84,26 @@ describe('useChannelTv', () => {
     await expect(result.current.switchLayout('tv')).rejects.toThrow('has downloads');
   });
 
+  test("rejects with the server's change when the switch needs a move", async () => {
+    const refusal = 'This channel has downloaded videos. Review the move to switch it.';
+    const change = { kind: 'channel', channelId: 'UC1', subFolder: 'TV' };
+    axios.put.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { error: refusal, code: 'REORGANIZE_REQUIRED', change } },
+    });
+    const { result } = renderHook(() => useChannelTv('UC1', 'token'));
+    await waitFor(() => expect(result.current.tv).not.toBeNull());
+
+    let caught: unknown = null;
+    await act(async () => {
+      caught = await result.current.switchLayout('tv').catch((err: unknown) => err);
+    });
+
+    expect(caught).toBeInstanceOf(ReorganizeRequiredError);
+    expect((caught as ReorganizeRequiredError).change).toEqual(change);
+    expect((caught as ReorganizeRequiredError).message).toBe(refusal);
+  });
+
   test('refetches when a folder layout changes', async () => {
     renderHook(() => useChannelTv('UC1', 'token'));
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
@@ -101,5 +126,96 @@ describe('useChannelTv', () => {
     await act(async () => { resolveStaleFetch({ data: TV_STATE }); });
 
     expect(result.current.tv).toEqual(tvAfter);
+  });
+
+  describe('move progress', () => {
+    const progress = (overrides: Partial<ReorganizeProgressMessage> = {}): ReorganizeProgressMessage => ({
+      runId: 3, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'running', total: 10, moved: 2, failed: 0, ...overrides,
+    });
+
+    const renderWithSocket = (enabled = true) => {
+      const socket = createMockWebSocketContext();
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(WebSocketContext.Provider, { value: socket }, children);
+      const view = renderHook(
+        ({ on }: { on: boolean }) => useChannelTv('UC1', 'token', on),
+        { wrapper, initialProps: { on: enabled } }
+      );
+      const deliver = (message: ReorganizeProgressMessage) => act(() => {
+        deliverSocketMessage(socket, { type: 'reorganizeProgress', payload: message });
+      });
+      return { ...view, deliver };
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test("refetches once when a move of this channel reaches its final status", async () => {
+      const { result, deliver } = renderWithSocket();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      deliver(progress({ status: 'partial', failed: 2 }));
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(axios.get).toHaveBeenLastCalledWith('/api/channels/UC1/tv', { headers: { 'x-access-token': 'token' } });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+
+    test('does not refetch for a move of another channel', async () => {
+      const { result, deliver } = renderWithSocket();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      deliver(progress({ scope: 'UC2', status: 'completed' }));
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('refetches when a main folder move ends, since it covers every channel', async () => {
+      const { result, deliver } = renderWithSocket();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      deliver(progress({ kind: 'mainFolder', scope: '', status: 'completed' }));
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+    });
+
+    test('refetches at most once every 2 seconds while a move of this channel runs', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      const { result, deliver } = renderWithSocket();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      deliver(progress({ moved: 3 }));
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      now.mockReturnValue(1_002_000);
+      deliver(progress({ moved: 4 }));
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      now.mockReturnValue(1_003_000);
+      deliver(progress({ moved: 5 }));
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+
+    test('sends nothing while disabled, even when a move of this channel ends', () => {
+      const { deliver } = renderWithSocket(false);
+
+      deliver(progress({ status: 'completed' }));
+
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test('once enabled, loads the state once, without acting again on a move that ended before', async () => {
+      const { result, deliver, rerender } = renderWithSocket(false);
+      deliver(progress({ status: 'completed' }));
+
+      rerender({ on: true });
+
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -5,6 +5,7 @@ import { Button, CircularProgress } from '../../ui';
 import { cn } from '../../../lib/cn';
 import { useNow } from '../../Configuration/hooks/useNow';
 import { checkStatus } from '../../../utils/libraryAttention';
+import { WatchRestoreLines } from '../../shared/Reorganize';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { folderLabel, SEP } from '../folderText';
 import { checkStatusText } from '../mediaServerText';
@@ -18,6 +19,8 @@ export function PageHeader() {
   const status = checkStatus(page.check, page.configuredServers);
   const statusText = checkStatusText(status, page.servers, now, page.timeZone);
   const defaultFolder = page.folders.find((folder) => folder.isDefault);
+  // A server whose restores are all done is said no more.
+  const pendingRestores = (page.summary?.watchState ?? []).filter((entry) => entry.pending > 0);
   const phoneLink = page.phone && 'inline-flex min-h-[44px] items-center';
   const checkButton = page.servers.length > 0 && (
     <Button variant="outlined" disabled={page.check.loading} onClick={() => { void page.check.refetch(); }}
@@ -61,6 +64,7 @@ export function PageHeader() {
         <span>Default folder: {folderLabel(defaultFolder?.name ?? '')}</span>
         <Link to="/settings/core#folders" className={cn('text-primary underline', phoneLink)}>Change in Core settings</Link>
       </div>
+      {pendingRestores.length > 0 && <WatchRestoreLines watchState={pendingRestores} />}
       {page.phone && <div className="mt-1.5">{addButton}</div>}
     </header>
   );

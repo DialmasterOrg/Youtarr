@@ -92,4 +92,14 @@ describe('filesystem/fileOperations replaceFileWithRetries', () => {
     expect(fs.readFileSync(dest, 'utf8')).toBe('old');
     expect(fs.readdirSync(path.dirname(dest))).toEqual([path.basename(dest)]);
   });
+
+  it('moves the file back to the source when the final rename fails', async () => {
+    fs.writeFileSync(dest, 'old');
+    jest.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+
+    await expect(replaceFileWithRetries(src, dest)).rejects.toThrow('busy');
+
+    expect(fs.readFileSync(src, 'utf8')).toBe('new');
+    expect(fs.readFileSync(dest, 'utf8')).toBe('old');
+  });
 });

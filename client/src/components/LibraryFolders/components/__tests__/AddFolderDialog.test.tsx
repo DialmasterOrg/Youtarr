@@ -1,5 +1,5 @@
 import React from 'react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn(), isAxiosError: jest.fn() }));
 jest.mock('../../../../hooks/useLibraryCheck', () => ({ useLibraryCheck: jest.fn() }));
@@ -9,6 +9,7 @@ import { AddFolderDialog } from '../dialogs/AddFolderDialog';
 import { folderNameError } from '../dialogs/AddFolderNameStep';
 import { folder, inPage, makePageValue, renderInPage } from '../../__tests__/renderPage';
 import type { LibraryLayout } from '../../../../types/tvShows';
+import type { ReorganizeRun } from '../../../../types/reorganize';
 
 const renderDialog = (initialLayout: LibraryLayout = 'tv', onCreated = jest.fn(), onClose = jest.fn()) => {
   const value = makePageValue({ folders: [folder('', { isDefault: true }), folder('Kids', { channels: 1 })] });
@@ -57,19 +58,94 @@ describe('AddFolderDialog', () => {
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
   });
 
-  test('a refused TV shows folder over a used main folder stays on step 1 and says what uses it', async () => {
-    axios.post.mockRejectedValue({ response: { status: 409, data: {
-      error: 'The downloads folder is still in use.', code: 'MAIN_FOLDER_IN_USE',
-      mainFolder: { inUse: true, channels: 3, playlists: 0, isDefault: true, folders: ['A', 'B'] },
-    } } });
+  const refuseMainFolderInUse = () => axios.post.mockRejectedValue({ response: { status: 409, data: {
+    error: 'The downloads folder is still in use.', code: 'MAIN_FOLDER_IN_USE',
+    mainFolder: { inUse: true, channels: 3, playlists: 0, isDefault: true, folders: ['A', 'B'] },
+  } } });
+
+  test('a refused TV shows folder over a used main folder stays on step 1, says what uses it and offers the move', async () => {
+    refuseMainFolderInUse();
     const { onCreated } = renderDialog('tv');
     await createFolder('Science');
     expect(await screen.findByText('The downloads folder is still in use.')).toBeInTheDocument();
     expect(screen.getByText('In use by: 3 channels, the default folder, 2 folders in the downloads folder (A, B).')).toBeInTheDocument();
-    expect(screen.getByText('Moving them is not available yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
+    expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/^The downloads folder is still in use\.In use by: 3 channels/);
     expect(screen.getByLabelText('Folder name')).toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  describe('Review the move', () => {
+    const mainRun = (detail: ReorganizeRun['detail'], status: ReorganizeRun['status'] = 'completed'): ReorganizeRun => ({
+      id: 9, kind: 'mainFolder', scope: '', label: 'the main folder', status, total: 2, moved: 2, failed: 0, error: null,
+      startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail,
+    });
+
+    const reviewTheMove = async () => {
+      refuseMainFolderInUse();
+      const { value, onCreated, onClose } = renderDialog('tv');
+      await createFolder('Science');
+      await userEvent.click(await screen.findByRole('button', { name: 'Review the move' }));
+      const [change, options] = (value.reviewMove as jest.Mock).mock.calls[0];
+      return {
+        value, onCreated, onClose, change,
+        finish: (run: ReorganizeRun) => act(() => options.onFinished(run)),
+        closeWhileRunning: () => act(() => options.onClosedWhileRunning()),
+      };
+    };
+
+    test('closing the move dialog while the move runs closes Add folder too', async () => {
+      const { closeWhileRunning, onClose, onCreated } = await reviewTheMove();
+      closeWhileRunning();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onCreated).not.toHaveBeenCalled();
+    });
+
+    test('opens the review of the main folder move for the typed name', async () => {
+      const { value, change } = await reviewTheMove();
+      expect(value.reviewMove).toHaveBeenCalledTimes(1);
+      expect(change).toEqual({ kind: 'mainFolder', tvFolder: 'Science' });
+    });
+
+    test('a move that created the TV shows folder goes on to step 2 for it, as after a create', async () => {
+      const { finish, onCreated } = await reviewTheMove();
+      finish(mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }));
+      expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
+      expect(onCreated).toHaveBeenCalledWith('Science');
+      expect(useLibraryCheck).toHaveBeenLastCalledWith('token', { folders: ['Science'], enabled: false });
+    });
+
+    test('a partial move that still created the TV shows folder goes on to step 2', async () => {
+      const { finish, onCreated } = await reviewTheMove();
+      finish({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }, 'partial'), failed: 1 });
+      expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
+      expect(onCreated).toHaveBeenCalledWith('Science');
+    });
+
+    test('a move that did not create the TV shows folder stays on step 1', async () => {
+      const { finish, onCreated, onClose } = await reviewTheMove();
+      finish({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 });
+      expect(screen.getByLabelText('Folder name')).toHaveValue('Science');
+      expect(screen.queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
+      expect(onCreated).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test('a finished move clears the refusal from before it, whatever it moved', async () => {
+      const { finish } = await reviewTheMove();
+      finish({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 });
+      expect(screen.queryByText('The downloads folder is still in use.')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^In use by:/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
+    });
+
+    test('a review closed before the move starts leaves step 1 as it was', async () => {
+      const { onClose } = await reviewTheMove();
+      expect(screen.getByLabelText('Folder name')).toHaveValue('Science');
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 
   test('a server error on step 1 marks the field invalid', async () => {
@@ -227,7 +303,17 @@ describe('AddFolderDialog', () => {
     await createFolder('Science');
     expect(await screen.findByText('__Science already holds files.')).toBeInTheDocument();
     expect(screen.queryByText(/In use by/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Moving them is not available yet.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
+  });
+
+  test('a create refused while files are being moved shows the server text and no move', async () => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: {
+      error: 'Downloads are being moved. Try again when that finishes.', code: 'REORGANIZE_RUNNING',
+    } } });
+    renderDialog('tv');
+    await createFolder('Science');
+    expect(await screen.findByText('Downloads are being moved. Try again when that finishes.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
   });
 
   test('editing the name clears a refusal', async () => {

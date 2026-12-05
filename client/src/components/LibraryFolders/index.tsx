@@ -3,19 +3,24 @@ import { Button } from '../ui';
 import { cn } from '../../lib/cn';
 import type { LibraryFolder, LibraryLayout } from '../../types/tvShows';
 import type { MediaServerType } from '../../types/libraryCheck';
+import type { ReorganizeChange, ReorganizeProgressMessage, ReorganizeRun } from '../../types/reorganize';
 import type { PlexLibrary } from '../../utils/plexLibraries';
 import type { ConfigState, DeploymentEnvironment, PlatformManagedState, SnackbarState } from '../Configuration/types';
-import { useLibraryFolders } from '../../hooks/useLibraryFolders';
+import { LIBRARY_FOLDERS_UPDATED_EVENT, useLibraryFolders } from '../../hooks/useLibraryFolders';
+import { SUBFOLDERS_UPDATED_EVENT } from '../../hooks/useSubfolders';
 import { useLibraryCheck } from '../../hooks/useLibraryCheck';
 import { useMediaServerStatus } from '../../hooks/useMediaServerStatus';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useSocketEvents } from '../../hooks/useSocketEvents';
 import { SERVER_ORDER, buildAttention, joinNames, serversOf } from '../../utils/libraryAttention';
 import { folderKey } from '../../utils/libraryLayouts';
 import { HEADER_HEIGHT_DESKTOP } from '../layout/navLayoutConstants';
-import { LibraryPageProvider, LibraryPageValue } from './LibraryFoldersContext';
+import { REORGANIZE_PROGRESS_MESSAGE, ReorganizeDialog } from '../shared/Reorganize';
+import { LibraryPageProvider, LibraryPageValue, ReviewMoveOptions } from './LibraryFoldersContext';
 import { useSelectedFolder } from './hooks/useSelectedFolder';
 import { useLibraryFolderDetail } from './hooks/useLibraryFolderDetail';
+import { useReorganizeSummary } from './hooks/useReorganizeSummary';
 import { folderLabel, otherLayout } from './folderText';
 import { AttentionStrip } from './components/AttentionStrip';
 import { CheckBanners } from './components/CheckBanners';
@@ -33,6 +38,22 @@ const TWO_COLUMN_MIN_WIDTH = 1012;
 const PHONE_QUERY = '(max-width: 767px)';
 const INCLUDE: Array<'usage' | 'files'> = ['usage', 'files'];
 const INSPECTOR_GAP = 16;
+const PROGRESS_TYPES = [REORGANIZE_PROGRESS_MESSAGE] as const;
+
+/** The page's move dialog: the review of a change, or a move to show. */
+interface MoveView extends ReviewMoveOptions {
+  change: ReorganizeChange | null;
+  runId: number | null;
+}
+
+/** A finished move changes folders, the default folder and the settings that name them: reload them, as after a create. */
+function reloadFolders() {
+  window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT));
+  window.dispatchEvent(new Event(LIBRARY_FOLDERS_UPDATED_EVENT));
+}
+
+// A reconnect reloads no folder list, so an install that never moves anything sends nothing new (the summary reloads).
+const ignoreReconnect = (): void => undefined;
 
 export interface LibraryFoldersProps {
   token: string | null;
@@ -55,6 +76,7 @@ export default function LibraryFolders({
   const { status: serverStatus, loading: serverStatusLoading } = useMediaServerStatus(token);
   const configuredServers = useMemo(() => SERVER_ORDER.filter((type) => serverStatus[type]), [serverStatus]);
   const { detail: mainDetail } = useLibraryFolderDetail(token, '');
+  const { summary } = useReorganizeSummary(token);
   const selection = useSelectedFolder({
     folders: library.folders, loaded: library.loaded, loading: library.loading, error: library.error, twoColumn,
   });
@@ -70,6 +92,7 @@ export default function LibraryFolders({
   const [focusTarget, setFocusTarget] = useState<LibraryPageValue['focusTarget']>(null);
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const [deletedFocus, setDeletedFocus] = useState<LibraryFolder | null>(null);
+  const [moveView, setMoveView] = useState<MoveView | null>(null);
   const shelfHeadings = useRef<Record<LibraryLayout, HTMLHeadingElement | null>>({ videos: null, tv: null });
 
   const notify = useCallback((message: string, severity: SnackbarState['severity'] = 'success') => (
@@ -89,6 +112,38 @@ export default function LibraryFolders({
   const clearFocusTarget = useCallback(() => setFocusTarget(null), []);
   const openStartTv = useCallback(() => setStartTvOpen(true), []);
   const clearFocusRow = useCallback(() => setFocusRow(null), []);
+  // Whether the dialog's review started a move, and whether it (or its Retry) still runs, for closing the dialog.
+  const moveState = useRef({ started: false, running: false });
+  const reviewMove = useCallback((change: ReorganizeChange, options: ReviewMoveOptions = {}) => {
+    moveState.current = { started: false, running: false };
+    setMoveView({ change, runId: null, ...options });
+  }, []);
+  const openRun = useCallback((runId: number) => {
+    moveState.current = { started: false, running: false };
+    setMoveView({ change: null, runId });
+  }, []);
+  const moveStarted = () => { moveState.current = { started: true, running: true }; };
+  const moveFinished = (run: ReorganizeRun) => {
+    moveState.current.running = false;
+    if (moveView?.change) reloadFolders();
+    moveView?.onFinished?.(run);
+  };
+  const closeMove = () => {
+    const view = moveView;
+    const closedWhileRunning = moveState.current.running;
+    setMoveView(null);
+    if (closedWhileRunning) view?.onClosedWhileRunning?.();
+  };
+  const onProgress = (message: ReorganizeProgressMessage) => {
+    if (message.status !== 'running') {
+      // Whoever started it: a main folder move that ended in the background, or a Retry from View the last move.
+      if (message.kind === 'mainFolder') reloadFolders();
+      return;
+    }
+    // A Retry runs under a new id. One move runs at a time, so a running move of the kind the dialog started is that move.
+    if (moveState.current.started && moveView?.change?.kind === message.kind) moveState.current.running = true;
+  };
+  useSocketEvents<ReorganizeProgressMessage>(PROGRESS_TYPES, onProgress, ignoreReconnect);
 
   const value: LibraryPageValue = {
     token, config, isPlatformManaged, timeZone: deploymentEnvironment.timezone ?? null, phone, twoColumn: twoColumn === true,
@@ -102,6 +157,9 @@ export default function LibraryFolders({
     focusTarget,
     clearFocusTarget,
     notify,
+    summary,
+    reviewMove,
+    openRun,
   };
 
   const attention = buildAttention(library.folders, check, configuredServers);
@@ -211,6 +269,10 @@ export default function LibraryFolders({
       )}
       {startTvOpen && <StartTvShowsDialog open onClose={() => setStartTvOpen(false)} />}
       {deleteFolder && <DeleteFolderDialog folder={deleteFolder} onClose={() => setDeleteFolder(null)} onDeleted={onDeleted} />}
+      {moveView && (
+        <ReorganizeDialog open token={token} change={moveView.change} initialRunId={moveView.runId}
+          onStarted={moveStarted} onFinished={moveFinished} onClose={closeMove} />
+      )}
     </LibraryPageProvider>
   );
 }

@@ -28,6 +28,7 @@ const createArrBridgeSettingsRoutes = require('./arrBridgeSettings');
 const createExternalRequestReviewRoutes = require('./externalRequests');
 const createTvShowRoutes = require('./tvShows');
 const createLibraryFolderRoutes = require('./libraryFolders');
+const createTvReorganizeRoutes = require('./tvReorganize');
 const { createExternalApiRoutes } = require('./externalApi');
 const { sendExternalError } = require('../modules/externalApi/externalApiResponse');
 const videoMetadataModule = require('../modules/videoMetadataModule');
@@ -47,6 +48,8 @@ const folderChoice = require('../modules/tvShows/folderChoice');
 const channelLayout = require('../modules/tvShows/channelLayout');
 const libraryFolders = require('../modules/tvShows/libraryFolders');
 const folderDetail = require('../modules/tvShows/folderDetail');
+const reorganizeRunner = require('../modules/reorganize/runner');
+const watchStatusHolds = require('../modules/mediaServers/watchStatusHolds');
 const supportPromptModule = require('../modules/supportPromptModule');
 const playlistVideoFilters = require('../modules/playlistVideoFilters');
 const playlistDownloadModule = require('../modules/playlistDownloadModule');
@@ -142,7 +145,10 @@ function registerRoutes(app, deps) {
   app.use(createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice, jobModule }));
 
   // A channel's TV show state and its switch between Videos and TV show
-  app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models }));
+  app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models, reorganizeRunner }));
+
+  // Moving downloaded files between Videos and TV show folders
+  app.use(createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHolds }));
 
   // Video routes
   app.use(createVideoRoutes({

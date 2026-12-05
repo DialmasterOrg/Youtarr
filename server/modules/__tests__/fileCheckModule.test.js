@@ -41,6 +41,24 @@ describe('FileCheckModule', () => {
     fileCheckModule = require('../fileCheckModule');
   });
 
+  describe('while downloads are being moved', () => {
+    test('returns the rows as recorded and no update for a file gone from disk', async () => {
+      const reorganizeLock = require('../reorganize/reorganizeLock');
+      const token = reorganizeLock.acquire({ label: 'Chan' });
+      mockFs.stat.mockRejectedValue({ code: 'ENOENT' });
+      const row = { id: 1, youtubeId: 'abc123', filePath: '/videos/channel/abc123.mp4', fileSize: '1000', removed: false };
+
+      try {
+        const result = await fileCheckModule.checkVideoFiles([row]);
+
+        expect(result).toEqual({ videos: [row], updates: [], libraryWarning: null });
+        expect(mockFs.stat).not.toHaveBeenCalled();
+      } finally {
+        reorganizeLock.release(token);
+      }
+    });
+  });
+
   describe('while the downloads folder looks unmounted', () => {
     const failedCheck = { ok: false, reason: 'empty', path: '/videos', message: 'The downloads folder is empty.' };
     const presentRow = (id, youtubeId) => ({

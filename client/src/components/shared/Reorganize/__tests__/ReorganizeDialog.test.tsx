@@ -1,0 +1,364 @@
+import React from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import '@testing-library/jest-dom';
+import WebSocketContext from '../../../../contexts/WebSocketContext';
+import { createMockWebSocketContext, deliverSocketMessage } from '../../../../test-utils';
+import ReorganizeDialog from '../ReorganizeDialog';
+import { BLOCKED_RECHECK_MS } from '../hooks/useReorganizePreview';
+import type {
+  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeChange, ReorganizeRun,
+} from '../../../../types/reorganize';
+
+jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
+jest.mock('../../../../hooks/useLibraryCheck', () => ({
+  useLibraryCheck: () => ({ data: null, loading: false, error: null, lastCheckedAt: null, refetch: jest.fn(), applyPlexMapping: jest.fn() }),
+}));
+
+const axios = require('axios');
+
+const CHANGE: ReorganizeChange = { kind: 'channel', channelId: 'UC1', layout: 'tv' };
+const RESOLVED = { kind: 'channel' as const, channelId: 'UC1', subFolder: 'TV Shows' };
+const PREVIEW: ChannelReorganizePreview = {
+  kind: 'channel',
+  label: 'Rick Astley',
+  needed: true,
+  change: RESOLVED,
+  channel: {
+    channelId: 'UC1',
+    name: 'Rick Astley',
+    from: { layout: 'videos', libraryFolder: 'Videos' },
+    to: { layout: 'tv', libraryFolder: 'TV Shows' },
+    show: { action: 'create', id: null, name: 'Rick Astley', libraryFolder: 'TV Shows', folderName: 'Rick Astley', from: null },
+    showFolderMove: null,
+  },
+  totals: {
+    videos: 2, toTv: 2, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, moving: 2, unchanged: 0, problems: 0,
+  },
+  items: [],
+  itemsMore: 0,
+  problems: [],
+  problemsMore: 0,
+  watchState: [],
+  blocked: null,
+};
+const BLOCKER = { reason: 'download-running', message: 'Wait for running and queued downloads to finish, then try again.' };
+const RUN: ReorganizeRun = {
+  id: 7, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'running', total: 2, moved: 0, failed: 0, error: null,
+  startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: {}, watchState: [],
+};
+
+const mockPostRoutes = (start: () => Promise<unknown>, preview: unknown = PREVIEW) => {
+  axios.post.mockImplementation((url: string) => (url === '/api/tv/reorganize/preview' ? Promise.resolve({ data: preview }) : start()));
+};
+
+function renderDialog(props: Partial<React.ComponentProps<typeof ReorganizeDialog>> = {}) {
+  const socket = createMockWebSocketContext();
+  const handlers = { onClose: jest.fn(), onStarted: jest.fn(), onFinished: jest.fn() };
+  const element = (next: Partial<React.ComponentProps<typeof ReorganizeDialog>>) => (
+    <WebSocketContext.Provider value={socket}>
+      <ReorganizeDialog open token="token" change={CHANGE} {...handlers} {...next} />
+    </WebSocketContext.Provider>
+  );
+  const view = render(element(props));
+  const rerender = (next: Partial<React.ComponentProps<typeof ReorganizeDialog>>) => view.rerender(element(next));
+  return { socket, rerender, ...handlers };
+}
+
+const MAIN_PREVIEW: MainFolderReorganizePreview = {
+  kind: 'mainFolder',
+  label: 'the main folder',
+  needed: false,
+  change: { kind: 'mainFolder', tvFolder: 'TV Shows' },
+  totals: { directories: 0, videos: 0 },
+  items: [],
+  itemsMore: 0,
+  problems: [],
+  problemsMore: 0,
+  watchState: [],
+  blocked: null,
+  videosFolders: ['Videos'],
+  mainFolder: {
+    target: 'Videos', targetExists: true, tvFolder: 'TV Shows', settings: { channels: 0, playlists: 0, isDefault: false },
+    directories: [], rootFiles: 0, joins: [], stays: ['Stray'], staysMore: 0, totals: { directories: 0, videos: 0 },
+  },
+};
+const finalMessage = (runId: number, fields: Record<string, unknown> = {}) => ({
+  type: 'reorganizeProgress',
+  payload: { runId, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'completed', total: 2, moved: 2, failed: 0, ...fields },
+});
+
+describe('ReorganizeDialog', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    axios.get.mockResolvedValue({ data: RUN });
+  });
+
+  test('reviews the change under its title, with the count to move on the apply button', async () => {
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }));
+    renderDialog();
+
+    expect(await screen.findByRole('button', { name: 'Move 2 videos' })).toBeEnabled();
+    expect(screen.getByText('Move Rick Astley to TV show?')).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize/preview', { change: CHANGE }, { headers: { 'x-access-token': 'token' } });
+  });
+
+  test('labels the button Switch when nothing has to move', async () => {
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }), { ...PREVIEW, needed: false });
+    renderDialog();
+
+    expect(await screen.findByRole('button', { name: 'Switch' })).toBeInTheDocument();
+  });
+
+  describe('a blocked preview', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.runOnlyPendingTimers();
+      jest.useRealTimers();
+    });
+
+    test("disables the apply button and shows the blocker's message until a refetch finds none", async () => {
+      axios.post
+        .mockResolvedValueOnce({ data: { ...PREVIEW, blocked: BLOCKER } })
+        .mockResolvedValueOnce({ data: PREVIEW });
+      renderDialog();
+
+      expect(await screen.findByText(BLOCKER.message)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move 2 videos' })).toBeDisabled();
+
+      await act(async () => { jest.advanceTimersByTime(BLOCKED_RECHECK_MS); });
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Move 2 videos' })).toBeEnabled());
+      expect(screen.queryByText(BLOCKER.message)).not.toBeInTheDocument();
+    });
+
+    test("shows a refused recheck's text in place of the old blocker", async () => {
+      const refusal = '__TV Shows already exists. Choose another name for the TV shows folder.';
+      axios.post
+        .mockResolvedValueOnce({ data: { ...PREVIEW, blocked: BLOCKER } })
+        .mockRejectedValueOnce({ response: { status: 400, data: { error: refusal } } });
+      renderDialog();
+      expect(await screen.findByText(BLOCKER.message)).toBeInTheDocument();
+
+      await act(async () => { jest.advanceTimersByTime(BLOCKED_RECHECK_MS); });
+
+      expect(await screen.findByText(refusal)).toBeInTheDocument();
+      expect(screen.queryByText(BLOCKER.message)).not.toBeInTheDocument();
+    });
+  });
+
+  test('apply runs beforeApply, then starts the resolved change, then reports the run and shows it', async () => {
+    const calls: string[] = [];
+    const beforeApply = jest.fn(async () => { calls.push('beforeApply'); });
+    mockPostRoutes(() => {
+      calls.push('start');
+      return Promise.resolve({ data: { runId: 7 } });
+    });
+    const { onStarted } = renderDialog({ beforeApply });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Move 2 videos' }));
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(7, RESOLVED));
+    expect(calls).toEqual(['beforeApply', 'start']);
+    expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize', { change: RESOLVED }, { headers: { 'x-access-token': 'token' } });
+    expect(await screen.findByText('Moving 0 of 2 videos...')).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledWith('/api/tv/reorganize/runs/7', { headers: { 'x-access-token': 'token' } });
+  });
+
+  test('does not start when beforeApply rejects, and says why', async () => {
+    const beforeApply = jest.fn().mockRejectedValue(new Error('Could not save the channel settings.'));
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }));
+    const { onStarted } = renderDialog({ beforeApply });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Move 2 videos' }));
+
+    expect(await screen.findByText('Could not save the channel settings.')).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalledWith('/api/tv/reorganize', expect.anything(), expect.anything());
+    expect(onStarted).not.toHaveBeenCalled();
+  });
+
+  test("shows the server's refusal of the start and stays on the review", async () => {
+    mockPostRoutes(() => Promise.reject({ response: { status: 409, data: { error: 'Downloads are being moved. Try again when that finishes.', code: 'moving-downloads' } } }));
+    const { onStarted } = renderDialog();
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Move 2 videos' }));
+
+    expect(await screen.findByText('Downloads are being moved. Try again when that finishes.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move 2 videos' })).toBeInTheDocument();
+    expect(onStarted).not.toHaveBeenCalled();
+  });
+
+  test('Cancel, the close button and Escape do nothing while the start request is in flight', async () => {
+    let answerStart: (value: unknown) => void = () => {};
+    mockPostRoutes(() => new Promise((resolve) => { answerStart = resolve; }));
+    const { onClose } = renderDialog();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Move 2 videos' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize', expect.anything(), expect.anything()));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.keyboard('{Escape}');
+
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { answerStart({ data: { runId: 7 } }); });
+    expect(await screen.findByText('Moving 0 of 2 videos...')).toBeInTheDocument();
+  });
+
+  test('opens on a run without previewing anything', async () => {
+    renderDialog({ change: null, initialRunId: 7 });
+
+    expect(await screen.findByText('Moving 0 of 2 videos...')).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  test('Escape during a run closes the dialog without any request', async () => {
+    const { onClose } = renderDialog({ change: null, initialRunId: 7 });
+    await screen.findByText('Moving 0 of 2 videos...');
+    axios.get.mockClear();
+
+    await userEvent.setup().keyboard('{Escape}');
+
+    expect(onClose).toHaveBeenCalled();
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  test('a retry switches the dialog to the new run', async () => {
+    axios.get.mockImplementation((url: string) => Promise.resolve({
+      data: url.endsWith('/7')
+        ? { ...RUN, status: 'partial', moved: 1, failed: 1, failures: [{ youtubeId: 'a1', title: 'First', reason: 'Busy.' }] }
+        : { ...RUN, id: 8, status: 'running', total: 1 },
+    }));
+    axios.post.mockResolvedValueOnce({ data: { runId: 8 } });
+    renderDialog({ change: null, initialRunId: 7 });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize/runs/7/retry', undefined, { headers: { 'x-access-token': 'token' } });
+    expect(await screen.findByText('Moving 0 of 1 video...')).toBeInTheDocument();
+  });
+
+  test("shows a refused retry's text", async () => {
+    axios.get.mockResolvedValue({ data: { ...RUN, status: 'partial', moved: 1, failed: 1 } });
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { error: 'Wait for running and queued downloads to finish, then try again.' } } });
+    renderDialog({ change: null, initialRunId: 7 });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Wait for running and queued downloads to finish, then try again.')).toBeInTheDocument();
+  });
+
+  test('reports a run that reaches a final status once', async () => {
+    const { socket, onFinished } = renderDialog({ change: null, initialRunId: 7 });
+    await screen.findByText('Moving 0 of 2 videos...');
+    const done = { ...RUN, status: 'completed', moved: 2 };
+    axios.get.mockResolvedValue({ data: done });
+
+    act(() => deliverSocketMessage(socket, {
+      type: 'reorganizeProgress',
+      payload: { runId: 7, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'completed', total: 2, moved: 2, failed: 0 },
+    }));
+
+    expect(await screen.findByText('Youtarr moved 2 videos.')).toBeInTheDocument();
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(onFinished).toHaveBeenCalledWith(done);
+  });
+
+  test('picks up the scans from the repeated final message, and still reports the run once', async () => {
+    const { socket, onFinished } = renderDialog({ change: null, initialRunId: 7 });
+    await screen.findByText('Moving 0 of 2 videos...');
+    const done = { ...RUN, status: 'completed', moved: 2 };
+    axios.get.mockResolvedValueOnce({ data: done });
+
+    act(() => deliverSocketMessage(socket, finalMessage(7)));
+    expect(await screen.findByText('Youtarr moved 2 videos.')).toBeInTheDocument();
+    expect(screen.queryByText(/Youtarr asked/)).not.toBeInTheDocument();
+
+    axios.get.mockResolvedValueOnce({ data: { ...done, detail: { scans: [{ serverType: 'jellyfin', ok: true, error: null }] } } });
+    act(() => deliverSocketMessage(socket, finalMessage(7)));
+
+    expect(await screen.findByText('Youtarr asked Jellyfin to scan.')).toBeInTheDocument();
+    expect(onFinished).toHaveBeenCalledTimes(1);
+  });
+
+  test('closing and reopening for a new review shows no old run or preview and asks nothing about the old run', async () => {
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }));
+    const { rerender } = renderDialog({ change: null, initialRunId: 7 });
+    await screen.findByText('Moving 0 of 2 videos...');
+
+    rerender({ open: false, change: null, initialRunId: 7 });
+    axios.get.mockClear();
+    axios.post.mockClear();
+    rerender({ open: true, change: CHANGE, initialRunId: null });
+
+    expect(screen.queryByText('Moving 0 of 2 videos...')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Move 2 videos' })).toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalledWith('/api/tv/reorganize/runs/7', expect.anything());
+    expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize/preview', { change: CHANGE }, { headers: { 'x-access-token': 'token' } });
+  });
+
+  test('closing and reopening the same review starts from a fresh preview', async () => {
+    mockPostRoutes(() => Promise.reject({ response: { status: 409, data: { error: 'Downloads are being moved. Try again when that finishes.' } } }));
+    const { rerender } = renderDialog();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Move 2 videos' }));
+    await screen.findByText('Downloads are being moved. Try again when that finishes.');
+
+    rerender({ open: false });
+    rerender({ open: true });
+
+    expect(screen.queryByText('Downloads are being moved. Try again when that finishes.')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Move 2 videos' })).toBeInTheDocument();
+  });
+
+  test('a double click on apply runs beforeApply and the start once', async () => {
+    let saved: () => void = () => {};
+    const beforeApply = jest.fn(() => new Promise<void>((resolve) => { saved = resolve; }));
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }));
+    const { onStarted } = renderDialog({ beforeApply });
+
+    await userEvent.setup().dblClick(await screen.findByRole('button', { name: 'Move 2 videos' }));
+    await act(async () => { saved(); });
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(beforeApply).toHaveBeenCalledTimes(1);
+    expect(axios.post.mock.calls.filter(([url]: [string]) => url === '/api/tv/reorganize')).toHaveLength(1);
+  });
+
+  test('a main folder change with nothing to move still moves, shows the run and reports its end', async () => {
+    const mainRun = { ...RUN, id: 9, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'running', total: 0 };
+    axios.get.mockResolvedValue({ data: mainRun });
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 9 } }), MAIN_PREVIEW);
+    const { socket, onStarted, onFinished, onClose } = renderDialog({ change: { kind: 'mainFolder', tvFolder: 'TV Shows' } });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Move and add __TV Shows' }));
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(9, { kind: 'mainFolder', tvFolder: 'TV Shows' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await screen.findByText('Moving folder 0 of 0...')).toBeInTheDocument();
+    const done = {
+      ...mainRun,
+      status: 'completed',
+      detail: {
+        target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true, videos: 0,
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', downloadsPath: '/yt', rootLibraries: [] }],
+      },
+    };
+    axios.get.mockResolvedValue({ data: done });
+    act(() => deliverSocketMessage(socket, finalMessage(9, { kind: 'mainFolder', scope: '', total: 0, moved: 0 })));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledWith(done));
+  });
+
+  test('a channel change with nothing to move saves the switch and closes', async () => {
+    mockPostRoutes(() => Promise.resolve({ data: { runId: 7 } }), { ...PREVIEW, needed: false });
+    const { onStarted, onClose } = renderDialog();
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Switch' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onStarted).toHaveBeenCalledWith(7, RESOLVED);
+  });
+});

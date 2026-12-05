@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { Film, Tv } from '../../../../lib/icons';
+import { Button } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import type { LibraryLayout } from '../../../../types/tvShows';
 import { folderKey } from '../../../../utils/libraryLayouts';
@@ -13,7 +14,6 @@ const VALID_NAME = /^[a-zA-Z0-9 _-]+$/;
 const IDEAS = ['Comedy', 'News', 'Podcasts', 'Science'];
 const GENERIC_LIBRARY = { videos: 'Plex Other Videos, Jellyfin or Emby Movies', tv: 'Plex TV Shows, Jellyfin Shows, Emby TV shows' };
 const MAX_LISTED_FOLDERS = 5;
-const MOVE_NOT_AVAILABLE = 'Moving them is not available yet.';
 
 /** The server's rules (subfolderValidation) in the dialog's words. */
 export function folderNameError(raw: string, existingNames: string[]): string | null {
@@ -58,11 +58,15 @@ export interface AddFolderNameStepProps {
   error: string | null;
   /** What uses the main folder, when the server refused a TV shows folder for it */
   mainFolder?: MainFolderUse | null;
+  /** Review moving the main folder's videos out, offered with that refusal */
+  onReviewMove?: () => void;
   onNameChange: (name: string) => void;
   onLayoutChange: (layout: LibraryLayout) => void;
 }
 
-export function AddFolderNameStep({ name, layout, error, mainFolder = null, onNameChange, onLayoutChange }: AddFolderNameStepProps) {
+export function AddFolderNameStep({
+  name, layout, error, mainFolder = null, onReviewMove, onNameChange, onLayoutChange,
+}: AddFolderNameStepProps) {
   const page = useLibraryPage();
   const inputId = useId();
   const helpId = useId();
@@ -90,15 +94,15 @@ export function AddFolderNameStep({ name, layout, error, mainFolder = null, onNa
           {error ? (
             <div role="alert">
               <p>{error}</p>
-              {mainFolder && (
-                <>
-                  <p>{mainFolderUseLine(mainFolder)}</p>
-                  <p>{MOVE_NOT_AVAILABLE}</p>
-                </>
-              )}
+              {mainFolder && <p>{mainFolderUseLine(mainFolder)}</p>}
             </div>
           ) : <p>{help}</p>}
         </div>
+        {error && mainFolder && onReviewMove && (
+          <Button variant="outlined" size="sm" onClick={onReviewMove} className={cn('mt-1.5', page.phone && 'min-h-[44px] w-full')}>
+            Review the move
+          </Button>
+        )}
         {ideas.length > 0 && (
           <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             Ideas:

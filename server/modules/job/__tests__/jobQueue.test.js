@@ -357,4 +357,123 @@ describe('jobQueue', () => {
       );
     });
   });
+
+  describe('while downloads are being moved', () => {
+    let reorganizeLock;
+    let token;
+
+    beforeEach(() => {
+      jobRegistry = require('../jobRegistry');
+      jobLifecycle = require('../jobLifecycle');
+      jobQueue = require('../jobQueue');
+      reorganizeLock = require('../../reorganize/reorganizeLock');
+      jobQueue.listenForReorganizeEnd();
+      token = reorganizeLock.acquire({ label: 'Chan' });
+    });
+
+    afterEach(() => {
+      reorganizeLock.release(token);
+    });
+
+    test('startNextJob starts nothing', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction } });
+
+      await jobQueue.startNextJob();
+
+      expect(mockAction).not.toHaveBeenCalled();
+    });
+
+    test('a new download job is added Pending though nothing is In Progress', async () => {
+      jobLifecycle.addJob = jest.fn().mockResolvedValue('new-job-id');
+      jobRegistry.replaceAll({});
+
+      await jobQueue.addOrUpdateJob({ jobType: 'Manually Added Urls' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(
+        expect.objectContaining({ jobType: 'Manually Added Urls', status: 'Pending' })
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        { jobType: 'Manually Added Urls' }, 'Downloads are being moved. Adding job to the queue until the move finishes'
+      );
+      expect(logger.info).not.toHaveBeenCalledWith(expect.anything(), 'A job is already in progress. Adding job to the queue');
+    });
+
+    test('a queued download job is not flipped to In Progress', async () => {
+      jobLifecycle.updateJob = jest.fn();
+      jobRegistry.replaceAll({ 'next-job': { status: 'Pending', jobType: 'Channel Downloads' } });
+
+      const result = await jobQueue.addOrUpdateJob({ id: 'next-job', jobType: 'Channel Downloads' }, true);
+
+      expect(jobLifecycle.updateJob).not.toHaveBeenCalled();
+      expect(result).toBeUndefined();
+    });
+
+    test('a job that is not a download is not held', async () => {
+      jobLifecycle.addJob = jest.fn().mockResolvedValue('import-id');
+      jobRegistry.replaceAll({});
+
+      await jobQueue.addOrUpdateJob({ jobType: 'Import Subscriptions' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(
+        expect.objectContaining({ jobType: 'Import Subscriptions', status: 'In Progress' })
+      );
+    });
+
+    test('the end of the move starts the held job', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction } });
+
+      reorganizeLock.release(token);
+      for (let tick = 0; tick < 5 && mockAction.mock.calls.length === 0; tick += 1) {
+        await new Promise(setImmediate);
+      }
+
+      expect(mockAction).toHaveBeenCalledTimes(1);
+    });
+
+    test('the end of the move starts nothing while a job runs', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({
+        'job-1': { status: 'In Progress', jobType: 'Import Subscriptions' },
+        'job-2': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction },
+      });
+
+      reorganizeLock.release(token);
+      await new Promise(setImmediate);
+
+      expect(mockAction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('hasPendingDownloadJobs', () => {
+    beforeEach(() => {
+      jobRegistry = require('../jobRegistry');
+      jobQueue = require('../jobQueue');
+    });
+
+    test('is true while a download job waits in the queue', () => {
+      jobRegistry.replaceAll({
+        'job-1': { status: 'Complete', jobType: 'Channel Downloads' },
+        'job-2': { status: 'Pending', jobType: 'Manually Added Urls' },
+      });
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(true);
+    });
+
+    test('is false when the only queued job is not a download', () => {
+      jobRegistry.replaceAll({
+        'job-1': { status: 'In Progress', jobType: 'Channel Downloads' },
+        'job-2': { status: 'Pending', jobType: 'Import Subscriptions' },
+      });
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(false);
+    });
+
+    test('is false with no jobs', () => {
+      jobRegistry.replaceAll({});
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(false);
+    });
+  });
 });

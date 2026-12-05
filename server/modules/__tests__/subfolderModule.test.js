@@ -796,4 +796,50 @@ describe('create', () => {
 
     await expect(subfolderModule.create('kids')).resolves.toEqual({ name: 'Kids', layout: 'videos', created: false });
   });
+
+  describe('while downloads are being moved', () => {
+    const MOVING = { status: 409, code: 'REORGANIZE_RUNNING', message: 'Downloads are being moved. Try again when that finishes.' };
+    const reorganizeLock = require('../reorganize/reorganizeLock');
+    let token;
+
+    beforeEach(() => {
+      token = reorganizeLock.acquire({ label: 'the main folder' });
+    });
+
+    afterEach(() => {
+      reorganizeLock.release(token);
+    });
+
+    test('refuses a TV folder before reading anything', async () => {
+      await expect(subfolderModule.create('X', { layout: 'tv' })).rejects.toMatchObject(MOVING);
+      expect(Subfolder.findOne).not.toHaveBeenCalled();
+      expect(Subfolder.create).not.toHaveBeenCalled();
+    });
+
+    test('creates the TV folder the move itself adds', async () => {
+      const result = await subfolderModule.create('TV Shows', { layout: 'tv', reorganizing: true });
+
+      expect(result).toEqual({ name: 'TV Shows', layout: 'tv', created: true });
+    });
+
+    test('creates a Videos folder', async () => {
+      await expect(subfolderModule.create('Kids')).resolves.toEqual({ name: 'Kids', layout: 'videos', created: true });
+    });
+  });
+});
+
+describe('delete while downloads are being moved', () => {
+  test('refuses before reading anything', async () => {
+    const reorganizeLock = require('../reorganize/reorganizeLock');
+    const token = reorganizeLock.acquire({ label: 'Chan' });
+
+    try {
+      await expect(subfolderModule.delete('X')).rejects.toMatchObject({
+        status: 409, code: 'REORGANIZE_RUNNING', message: 'Downloads are being moved. Try again when that finishes.',
+      });
+      expect(Subfolder.count).not.toHaveBeenCalled();
+    } finally {
+      reorganizeLock.release(token);
+    }
+  });
 });

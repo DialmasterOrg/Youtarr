@@ -279,6 +279,55 @@ describe('episodePlacement', () => {
       }
     });
 
+    describe('when a later file fails', () => {
+      const failThird = () => {
+        const filesystem = require('../../filesystem');
+        const real = filesystem.replaceFileWithRetries;
+        let calls = 0;
+        return jest.spyOn(filesystem, 'replaceFileWithRetries').mockImplementation(async (...args) => {
+          calls += 1;
+          if (calls === 3) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+          return real(...args);
+        });
+      };
+
+      beforeEach(() => {
+        fs.writeFileSync(path.join(source, `MR - Big Build [${ID}].srt`), 'subs');
+        jest.resetModules();
+      });
+
+      it('moves the files already placed back to the source folder and rethrows', async () => {
+        const spy = failThird();
+        episodePlacement = require('../episodePlacement');
+        try {
+          await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+            .rejects.toMatchObject({ code: 'EACCES' });
+          expect(fs.readdirSync(source).sort()).toEqual([
+            `MR - Big Build [${ID}].jpg`, `MR - Big Build [${ID}].mp4`, `MR - Big Build [${ID}].srt`, 'MR - Other [zzzzzzzzzzz].mp4',
+          ]);
+          expect(fs.readdirSync(seasonDir)).toEqual([]);
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it('leaves a file that replaced an earlier copy in the season folder', async () => {
+        fs.mkdirSync(seasonDir, { recursive: true });
+        fs.writeFileSync(path.join(seasonDir, `${STEM}.jpg`), 'old');
+        const spy = failThird();
+        episodePlacement = require('../episodePlacement');
+        try {
+          await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+            .rejects.toMatchObject({ code: 'EACCES' });
+          expect(fs.readFileSync(path.join(seasonDir, `${STEM}.jpg`), 'utf8')).toBe(`MR - Big Build [${ID}].jpg`);
+          expect(fs.readdirSync(seasonDir)).toEqual([`${STEM}.jpg`]);
+          expect(fs.existsSync(path.join(source, `MR - Big Build [${ID}].mp4`))).toBe(true);
+        } finally {
+          spy.mockRestore();
+        }
+      });
+    });
+
     it('replaces older files of the same video in the season folder', async () => {
       fs.mkdirSync(seasonDir, { recursive: true });
       fs.writeFileSync(path.join(seasonDir, `${STEM}.webm`), 'old');

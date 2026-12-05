@@ -15,11 +15,13 @@ const libraryLayouts = require('./libraryLayouts');
 const showStore = require('./showStore');
 const channelFolders = require('./channelFolders');
 const { videosFolderProblem } = require('./folderChoice');
+const { KIND_CHANNEL, REORGANIZE_REQUIRED_CODE } = require('../reorganize/constants');
 
 const MESSAGES = {
   mp3: 'TV shows are video-only. Change this channel\'s download type to Video Only first.',
   running: 'Wait for the current download to finish before switching this channel between Videos and TV show.',
-  hasDownloads: 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.',
+  moveRequired: 'This channel has downloaded videos. Review the move to switch it.',
+  moveRequiredWhenSubscribing: 'This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.',
 };
 
 const VIDEOS_FOLDER_RULES = { emptyMeans: 'main' };
@@ -48,18 +50,23 @@ function subFolderValueFor(libraryFolder) {
 
 /**
  * Check a channel settings change before it is saved. Refuses an MP3 download
- * type for a channel that would be a TV channel, and a folder change with a
- * TV folder on either side while the channel has downloads or a download runs.
- * A move between Videos folders is left to the existing checks.
+ * type for a channel that would be a TV channel. A folder change with a TV
+ * folder on either side is refused while a download runs, and for a channel
+ * with downloads it needs a move (REORGANIZE_REQUIRED), unless the move itself
+ * saves it. A move between Videos folders is left to the existing checks.
  *
  * @param {Object} params
  * @param {Object} params.channel - Current channels row
  * @param {string|null} [params.newSubFolder] - New sub_folder value; undefined when unchanged
  * @param {string|null} [params.newAudioFormat] - New audio_format; undefined when unchanged
  * @param {() => boolean} [params.isDownloadRunning]
+ * @param {boolean} [params.reorganizing] - The move of the channel's files saves this change
+ * @param {boolean} [params.subscribing] - The change comes with subscribing, where no move can be reviewed
  * @returns {Promise<{oldTvFolder: string|null, newTvFolder: string|null, involvesTv: boolean, folderChanged: boolean}>}
  */
-async function checkChannelSettingsChange({ channel, newSubFolder, newAudioFormat, isDownloadRunning }) {
+async function checkChannelSettingsChange({
+  channel, newSubFolder, newAudioFormat, isDownloadRunning, reorganizing = false, subscribing = false,
+}) {
   const oldTvFolder = channelFolders.channelTvFolder(channel);
   const newTvFolder = newSubFolder === undefined ? oldTvFolder : tvFolderOf(newSubFolder);
   const involvesTv = oldTvFolder !== null || newTvFolder !== null;
@@ -72,8 +79,11 @@ async function checkChannelSettingsChange({ channel, newSubFolder, newAudioForma
   }
 
   if (folderChanged && involvesTv) {
-    if (await channelFolders.channelHasDownloads(channel.channel_id)) {
-      throw guardError(MESSAGES.hasDownloads, 409);
+    if (!reorganizing && await channelFolders.channelHasDownloads(channel.channel_id)) {
+      throw Object.assign(guardError(subscribing ? MESSAGES.moveRequiredWhenSubscribing : MESSAGES.moveRequired, 409), {
+        code: REORGANIZE_REQUIRED_CODE,
+        change: { kind: KIND_CHANNEL, channelId: channel.channel_id, subFolder: newSubFolder },
+      });
     }
     if (isDownloadRunning && isDownloadRunning()) {
       throw guardError(MESSAGES.running, 409);
@@ -84,8 +94,8 @@ async function checkChannelSettingsChange({ channel, newSubFolder, newAudioForma
 
 /**
  * After a checked folder change is saved, give a channel that is now TV its
- * show in the new TV folder (created, or moved there: the guard allowed the
- * change only because no files exist). The Videos folder it came from is kept
+ * show in the new TV folder (created, or pointed there; a channel with files
+ * gets here only through the move, which moves them). The Videos folder it came from is kept
  * so switching back returns there. A channel leaving TV keeps its show row
  * (its location and numbering) but not the show folder it leaves behind,
  * which holds nothing but tvshow.nfo and art once its episodes are gone.
@@ -187,8 +197,11 @@ async function resolveLayoutTarget({ channel, layout, folder }) {
 /**
  * A channel's TV state for Channel Settings.
  * @param {Object} channel - channels row
+ * @param {Object} [options]
+ * @param {{running: boolean, runId: (number|null), unmoved: (Object|null)}} [options.reorganize] - The
+ *   channel's move state (reorganize runner channelState); no switch while a move covers the channel
  */
-async function getChannelTvState(channel) {
+async function getChannelTvState(channel, { reorganize } = {}) {
   const tvFolder = channelFolders.channelTvFolder(channel);
   const [show, hasDownloads] = await Promise.all([
     tvFolder ? showStore.findChannelShow(channel.channel_id) : null,
@@ -209,7 +222,8 @@ async function getChannelTvState(channel) {
     tvFolders: libraryLayouts.tvFolderNames(),
     defaultFolder: configModule.getDefaultSubfolder() || '',
     hasDownloads,
-    canSwitch: !hasDownloads,
+    canSwitch: reorganize ? !reorganize.running : true,
+    ...(reorganize ? { reorganize } : {}),
   };
 }
 

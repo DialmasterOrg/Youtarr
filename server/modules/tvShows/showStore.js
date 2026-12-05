@@ -4,8 +4,9 @@
  * uploader rename or default-folder change never starts a second show folder.
  */
 
+const { Op } = require('sequelize');
 const TvShow = require('../../models/tvshow');
-const { KIND_CHANNEL_SHOW } = require('./constants');
+const { KIND_CHANNEL_SHOW, folderKey } = require('./constants');
 const {
   SHOW_FOLDER_MAX_BYTES,
   showFolderNameProblem,
@@ -46,9 +47,19 @@ async function findChannelShow(channelId) {
   return TvShow.findOne({ where: { channel_id: channelId, kind: KIND_CHANNEL_SHOW, retired_at: null } });
 }
 
+// The channel's most recently retired channel show (a deleted TV folder
+// retires the shows in it), if it has one.
+async function findRetiredChannelShow(channelId) {
+  return TvShow.findOne({
+    where: { channel_id: channelId, kind: KIND_CHANNEL_SHOW, retired_at: { [Op.ne]: null } },
+    order: [['retired_at', 'DESC'], ['id', 'DESC']],
+  });
+}
+
 /**
  * Return the channel's channel show, creating it at libraryFolder when it
- * doesn't exist yet.
+ * doesn't exist yet. A retired show of the channel is brought back there
+ * instead of a second row, so its episodes keep their numbers.
  *
  * @param {Object} params
  * @param {string} params.channelId - YouTube channel id (also the show's external key)
@@ -60,6 +71,19 @@ async function findChannelShow(channelId) {
 async function createChannelShow({ channelId, name, folderName, libraryFolder, previousVideosFolder = null }) {
   const existing = await findChannelShow(channelId);
   if (existing) return existing;
+
+  const retired = await findRetiredChannelShow(channelId);
+  if (retired) {
+    return firstFreeFolderName(folderNameCandidates(retired.folder_name, channelId), async (folder) => {
+      await retired.update({
+        retired_at: null,
+        library_folder: libraryFolder || '',
+        folder_name: folder,
+        ...(previousVideosFolder ? { previous_videos_folder: previousVideosFolder } : {}),
+      });
+      return retired;
+    });
+  }
 
   const candidates = folderNameCandidates(sanitizeShowFolderName(folderName || name), channelId);
   return firstFreeFolderName(candidates, (folder) => TvShow.create({
@@ -85,6 +109,62 @@ async function relocateChannelShow(show, libraryFolder) {
   });
 }
 
+// The first candidate no other show in the library folder uses (folder
+// names compare like the location key's collation).
+async function freeFolderName({ baseName, channelId, libraryFolder, ownId = null }) {
+  const candidates = folderNameCandidates(baseName, channelId);
+  const used = await TvShow.findAll({ where: { library_folder: libraryFolder || '' }, attributes: ['id', 'folder_name'] });
+  const taken = new Set(used
+    .filter((row) => row.id !== ownId)
+    .map((row) => folderNameKey(libraryFolder, row.folder_name)));
+  const choice = candidates.find((name) => !taken.has(folderNameKey(libraryFolder, name)));
+  if (!choice) throw new Error(`No free show folder name among: ${candidates.join(', ')}`);
+  return choice;
+}
+
+/**
+ * What saving the channel to a TV folder does to its show, without writing:
+ * keep the active show where it is, move it from another TV folder, bring a
+ * retired show back, or create one. The names match what createChannelShow
+ * and relocateChannelShow would write now.
+ *
+ * @param {Object} params
+ * @param {Object} params.channel - channels row
+ * @param {string} params.libraryFolder - The TV folder
+ * @returns {Promise<{action: 'keep'|'move'|'revive'|'create', id: number|null, name: string,
+ *   libraryFolder: string, folderName: string, from: {libraryFolder: string, folderName: string}|null}>}
+ */
+async function planChannelShow({ channel, libraryFolder }) {
+  const channelId = channel.channel_id;
+  const active = await findChannelShow(channelId);
+  if (active && folderKey(active.library_folder) === folderKey(libraryFolder)) {
+    return {
+      action: 'keep', id: active.id, name: active.name,
+      libraryFolder: active.library_folder || '', folderName: active.folder_name, from: null,
+    };
+  }
+  if (active) {
+    return {
+      action: 'move', id: active.id, name: active.name, libraryFolder: libraryFolder || '',
+      folderName: await freeFolderName({ baseName: active.folder_name, channelId, libraryFolder, ownId: active.id }),
+      from: { libraryFolder: active.library_folder || '', folderName: active.folder_name },
+    };
+  }
+  const retired = await findRetiredChannelShow(channelId);
+  if (retired) {
+    return {
+      action: 'revive', id: retired.id, name: retired.name, libraryFolder: libraryFolder || '',
+      folderName: await freeFolderName({ baseName: retired.folder_name, channelId, libraryFolder, ownId: retired.id }),
+      from: null,
+    };
+  }
+  // The same names channelLayout.applyChannelFolderChange passes to createChannelShow.
+  const name = channel.title || channel.uploader || channel.folder_name;
+  const wanted = channel.folder_name || channel.title || channel.uploader;
+  const folderName = await freeFolderName({ baseName: sanitizeShowFolderName(wanted || name), channelId, libraryFolder });
+  return { action: 'create', id: null, name: name || folderName, libraryFolder: libraryFolder || '', folderName, from: null };
+}
+
 /**
  * @param {Object} show - tv_shows row
  * @returns {{id: number, libraryFolder: string, folderName: string}}
@@ -101,5 +181,6 @@ module.exports = {
   findChannelShow,
   createChannelShow,
   relocateChannelShow,
+  planChannelShow,
   toLocation
 };

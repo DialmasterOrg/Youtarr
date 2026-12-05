@@ -1,6 +1,7 @@
 import {
   checkStatusText, footerNote, inspectorIntro, MAIN_ACTIVE_WITH_SUBFOLDERS, overlapEditStep, statusDescription,
 } from '../mediaServerText';
+import { overlapEditStep as sharedOverlapEditStep } from '../../shared/LibraryCheck/serverMenus';
 import type { LibraryFolder } from '../../../types/tvShows';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
 
@@ -43,14 +44,14 @@ describe('mediaServerText', () => {
     });
   });
 
-  test('an active main folder beside Videos subfolders says moving is not available yet', () => {
+  test('an active main folder beside Videos subfolders says adding a TV shows folder starts the move, reviewed first', () => {
     const main = f('', { isDefault: true, channels: 2 });
     const intro = inspectorIntro({ folder: main, folders: [main, f('Kids', { channels: 1 })], check: null, servers: [plex] });
     expect(intro?.text).toBe(MAIN_ACTIVE_WITH_SUBFOLDERS);
     expect(MAIN_ACTIVE_WITH_SUBFOLDERS).toBe(
       'Channels save straight into the main folder, and you also use subfolders. That works while every folder is a Videos folder: '
-      + 'one library on the whole downloads folder shows them all. Before a TV shows folder can be added, what is saved here has to '
-      + 'move into a Videos folder. Moving it is not available yet.'
+      + 'one library on the whole downloads folder shows them all. Before a TV shows folder can be added, what is saved here moves '
+      + 'into a Videos folder. Adding a TV shows folder starts that move, and you review it first.'
     );
     expect(intro?.link).toEqual({ kind: 'startTv' });
   });
@@ -93,12 +94,8 @@ describe('mediaServerText', () => {
 });
 
 describe('overlapEditStep', () => {
-  test.each([
-    ['plex' as const, 'In Plex: Settings > Manage > Libraries, YouTube > Edit Library > Add folders. Remove Q:\\Y.'],
-    ['jellyfin' as const, 'In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Under Folders, remove Q:\\Y.'],
-    ['emby' as const, 'In Emby: Settings > Library, YouTube > Edit. Under Folders, remove Q:\\Y.'],
-  ])('names the screen on %s', (serverType, text) => {
-    expect(overlapEditStep(serverType, 'YouTube', 'Q:\\Y')).toBe(text);
+  test('is still exported here, from shared/LibraryCheck/serverMenus', () => {
+    expect(overlapEditStep).toBe(sharedOverlapEditStep);
   });
 });
 

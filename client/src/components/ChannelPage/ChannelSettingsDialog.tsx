@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -35,6 +35,8 @@ import { useSubfolders } from '../../hooks/useSubfolders';
 import { ChannelLayoutSwitchResult, useChannelTv } from './hooks/useChannelTv';
 import ChannelTvSection from './components/ChannelTvSection';
 import { LibraryLayout } from '../../types/tvShows';
+import type { ReorganizeChange } from '../../types/reorganize';
+import { ReorganizeDialog, ReorganizeRequiredError, toReorganizeRequired } from '../shared/Reorganize';
 import { isTvSubfolder } from '../../utils/tvFolders';
 import { stripSubfolderPrefix } from '../../utils/subfolderDisplay';
 import { SubfolderAutocomplete } from '../shared/SubfolderAutocomplete';
@@ -42,6 +44,7 @@ import { ResolutionSelect } from '../shared/ResolutionSelect';
 import { AudioFormatSelect } from '../shared/AudioFormatSelect';
 import { RatingSelect } from '../shared/RatingSelect';
 import { RATING_OPTIONS } from '../../utils/ratings';
+import { AUDIO_FORMAT_OPTIONS } from '../../utils/downloadOptions';
 import RatingBadge from '../shared/RatingBadge';
 import TabsEditor, { TabsEditorRefreshResult } from './components/TabsEditor';
 import { CHANNEL_TABS, CHANNEL_TAB_TYPES, getTabMediaType } from '../../utils/channelTabs';
@@ -51,6 +54,12 @@ type M3uSortOrder = (typeof M3U_SORT_ORDERS)[number];
 
 const toM3uSortOrder = (value: unknown): M3uSortOrder =>
   M3U_SORT_ORDERS.includes(value as M3uSortOrder) ? (value as M3uSortOrder) : 'oldest_first';
+
+const MP3_BEFORE_MOVE_MESSAGE =
+  'MP3 is not available for a TV show. Save the folder change first; when the move has finished, choose MP3.';
+// Every listed download type saves MP3 files; the video-only default is not listed.
+const isMp3Type = (audioFormat: string | null): boolean =>
+  AUDIO_FORMAT_OPTIONS.some((option) => option.value === audioFormat);
 
 interface ChannelSettings {
   sub_folder: string | null;
@@ -92,6 +101,13 @@ const SETTING_KEYS = Object.keys(EMPTY_SETTINGS) as Array<keyof ChannelSettings>
 interface ChannelTabsState {
   detectedTabs: string[];
   availableTabs: string[];
+}
+
+/** The review of a move (change), or a move to show (runId); fromSave: a refused General save opened it. */
+interface MoveView {
+  change: ReorganizeChange | null;
+  runId: number | null;
+  fromSave: boolean;
 }
 
 interface FilterPreviewVideo {
@@ -153,6 +169,12 @@ function ChannelSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // A layout switch, or a move that saves one, was saved in this dialog: the footer offers Close.
+  const [savedHere, setSavedHere] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [moveView, setMoveView] = useState<MoveView | null>(null);
+  // What the save before a move stored; the move's start reports it with the new folder.
+  const savedBeforeMove = useRef<{ settings: ChannelSettings; detectedTabs: string[] } | null>(null);
 
   // Use config hook to get global quality setting
   const { config, refetch: refetchConfig } = useConfig(token);
@@ -205,6 +227,7 @@ function ChannelSettingsDialog({
       // Reset state when dialog closes
       setSuccess(false);
       setError(null);
+      setSavedHere(false);
       return;
     }
 
@@ -278,99 +301,109 @@ function ChannelSettingsDialog({
     loadAllData();
   }, [open, channelId, token]);
 
+  // Saves the draft. Throws with the server's text, or with the server's
+  // ReorganizeRequiredError for a folder change that moves downloaded videos.
+  const putSettings = async (draft: ChannelSettings) => {
+    // Typed as the settings, so a new setting cannot be left out or given
+    // another setting's value.
+    const body: ChannelSettings = {
+      sub_folder: draft.sub_folder || null,
+      video_quality: draft.video_quality || null,
+      min_duration: draft.min_duration,
+      max_duration: draft.max_duration,
+      title_filter_regex: draft.title_filter_regex || null,
+      additional_tags: draft.additional_tags || null,
+      default_rating: draft.default_rating || null,
+      audio_format: draft.audio_format || null,
+      auto_download_enabled_tabs: draft.auto_download_enabled_tabs,
+      skip_video_folder: draft.skip_video_folder,
+      hidden_tabs: draft.hidden_tabs,
+      m3u_enabled: draft.m3u_enabled,
+      m3u_sort_order: draft.m3u_sort_order,
+      auto_removal_protected: draft.auto_removal_protected,
+      auto_removal_keep_recent_count: draft.auto_removal_keep_recent_count
+    };
+
+    const response = await fetch(`/api/channels/${channelId}/settings`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-access-token': token || ''
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+      if (response.status === 409) {
+        let conflictMessage = 'Cannot change subfolder while downloads are in progress for this channel. Please wait for downloads to complete.';
+        let conflictBody: unknown = null;
+        try {
+          const data = await response.json();
+          conflictBody = data;
+          conflictMessage = data.error || conflictMessage;
+        } catch (parseError) {
+          // No JSON body: keep the generic conflict message
+        }
+        throw toReorganizeRequired({ response: { status: response.status, data: conflictBody } }) ?? new Error(conflictMessage);
+      }
+
+      let errorMessage = 'Failed to update settings';
+      try {
+        const data = await response.json();
+        errorMessage = data.error || errorMessage;
+      } catch (parseError) {
+        // If JSON parsing fails, use generic error with status
+        errorMessage = `Server error: ${response.status} ${response.statusText}`;
+      }
+
+      throw new Error(errorMessage);
+    }
+
+    const result = await response.json();
+    const resultHiddenTabs: string[] = Array.isArray(result?.settings?.hidden_tabs)
+      ? result.settings.hidden_tabs
+      : draft.hidden_tabs;
+    const resultDetectedTabs: string[] = Array.isArray(result?.settings?.detected_tabs)
+      ? result.settings.detected_tabs
+      : detectedTabs;
+    const resultAvailableTabs: string[] = Array.isArray(result?.settings?.available_tabs)
+      ? result.settings.available_tabs
+      : resultDetectedTabs.filter((tab) => !resultHiddenTabs.includes(tab));
+
+    const updatedSettings: ChannelSettings = {
+      sub_folder: result?.settings?.sub_folder ?? draft.sub_folder ?? null,
+      video_quality: result?.settings?.video_quality ?? draft.video_quality ?? null,
+      min_duration: result?.settings?.min_duration ?? draft.min_duration ?? null,
+      max_duration: result?.settings?.max_duration ?? draft.max_duration ?? null,
+      title_filter_regex: result?.settings?.title_filter_regex ?? draft.title_filter_regex ?? null,
+      additional_tags: result?.settings?.additional_tags ?? draft.additional_tags ?? null,
+      audio_format: result?.settings?.audio_format ?? draft.audio_format ?? null,
+      default_rating: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'default_rating')
+        ? result.settings.default_rating
+        : draft.default_rating ?? null,
+      auto_download_enabled_tabs: result?.settings?.auto_download_enabled_tabs ?? draft.auto_download_enabled_tabs ?? null,
+      skip_video_folder: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'skip_video_folder')
+        ? result.settings.skip_video_folder
+        : draft.skip_video_folder ?? null,
+      hidden_tabs: resultHiddenTabs,
+      m3u_enabled: result?.settings?.m3u_enabled ?? draft.m3u_enabled,
+      m3u_sort_order: toM3uSortOrder(result?.settings?.m3u_sort_order ?? draft.m3u_sort_order),
+      auto_removal_protected: result?.settings?.auto_removal_protected ?? draft.auto_removal_protected,
+      auto_removal_keep_recent_count: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'auto_removal_keep_recent_count')
+        ? result.settings.auto_removal_keep_recent_count
+        : draft.auto_removal_keep_recent_count,
+    };
+
+    return { result, updatedSettings, resultDetectedTabs, resultAvailableTabs };
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setError(null);
     setSuccess(false);
 
-    // Typed as the settings, so a new setting cannot be left out or given
-    // another setting's value.
-    const body: ChannelSettings = {
-      sub_folder: settings.sub_folder || null,
-      video_quality: settings.video_quality || null,
-      min_duration: settings.min_duration,
-      max_duration: settings.max_duration,
-      title_filter_regex: settings.title_filter_regex || null,
-      additional_tags: settings.additional_tags || null,
-      default_rating: settings.default_rating || null,
-      audio_format: settings.audio_format || null,
-      auto_download_enabled_tabs: settings.auto_download_enabled_tabs,
-      skip_video_folder: settings.skip_video_folder,
-      hidden_tabs: settings.hidden_tabs,
-      m3u_enabled: settings.m3u_enabled,
-      m3u_sort_order: settings.m3u_sort_order,
-      auto_removal_protected: settings.auto_removal_protected,
-      auto_removal_keep_recent_count: settings.auto_removal_keep_recent_count
-    };
-
     try {
-      const response = await fetch(`/api/channels/${channelId}/settings`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-access-token': token || ''
-        },
-        body: JSON.stringify(body)
-      });
-
-      if (!response.ok) {
-        if (response.status === 409) {
-          let conflictMessage = 'Cannot change subfolder while downloads are in progress for this channel. Please wait for downloads to complete.';
-          try {
-            const data = await response.json();
-            conflictMessage = data.error || conflictMessage;
-          } catch (parseError) {
-            // No JSON body: keep the generic conflict message
-          }
-          throw new Error(conflictMessage);
-        }
-
-        let errorMessage = 'Failed to update settings';
-        try {
-          const data = await response.json();
-          errorMessage = data.error || errorMessage;
-        } catch (parseError) {
-          // If JSON parsing fails, use generic error with status
-          errorMessage = `Server error: ${response.status} ${response.statusText}`;
-        }
-
-        throw new Error(errorMessage);
-      }
-
-      const result = await response.json();
-      const resultHiddenTabs: string[] = Array.isArray(result?.settings?.hidden_tabs)
-        ? result.settings.hidden_tabs
-        : settings.hidden_tabs;
-      const resultDetectedTabs: string[] = Array.isArray(result?.settings?.detected_tabs)
-        ? result.settings.detected_tabs
-        : detectedTabs;
-      const resultAvailableTabs: string[] = Array.isArray(result?.settings?.available_tabs)
-        ? result.settings.available_tabs
-        : resultDetectedTabs.filter((tab) => !resultHiddenTabs.includes(tab));
-
-      const updatedSettings: ChannelSettings = {
-        sub_folder: result?.settings?.sub_folder ?? settings.sub_folder ?? null,
-        video_quality: result?.settings?.video_quality ?? settings.video_quality ?? null,
-        min_duration: result?.settings?.min_duration ?? settings.min_duration ?? null,
-        max_duration: result?.settings?.max_duration ?? settings.max_duration ?? null,
-        title_filter_regex: result?.settings?.title_filter_regex ?? settings.title_filter_regex ?? null,
-        additional_tags: result?.settings?.additional_tags ?? settings.additional_tags ?? null,
-        audio_format: result?.settings?.audio_format ?? settings.audio_format ?? null,
-        default_rating: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'default_rating')
-          ? result.settings.default_rating
-          : settings.default_rating ?? null,
-        auto_download_enabled_tabs: result?.settings?.auto_download_enabled_tabs ?? settings.auto_download_enabled_tabs ?? null,
-        skip_video_folder: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'skip_video_folder')
-          ? result.settings.skip_video_folder
-          : settings.skip_video_folder ?? null,
-        hidden_tabs: resultHiddenTabs,
-        m3u_enabled: result?.settings?.m3u_enabled ?? settings.m3u_enabled,
-        m3u_sort_order: toM3uSortOrder(result?.settings?.m3u_sort_order ?? settings.m3u_sort_order),
-        auto_removal_protected: result?.settings?.auto_removal_protected ?? settings.auto_removal_protected,
-        auto_removal_keep_recent_count: result?.settings && Object.prototype.hasOwnProperty.call(result.settings, 'auto_removal_keep_recent_count')
-          ? result.settings.auto_removal_keep_recent_count
-          : settings.auto_removal_keep_recent_count,
-      };
+      const { result, updatedSettings, resultDetectedTabs, resultAvailableTabs } = await putSettings(settings);
 
       setSettings(updatedSettings);
       setOriginalSettings(updatedSettings);
@@ -396,10 +429,75 @@ function ChannelSettingsDialog({
         console.log('Channel folder moved:', result.moveResult);
       }
     } catch (err) {
+      if (err instanceof ReorganizeRequiredError) {
+        // The save before the move keeps the TV shows folder, which refuses MP3,
+        // so that move could never start: the folder change goes first.
+        if (isTvSubfolder(originalSettings.sub_folder, tvSubfolders) && isMp3Type(settings.audio_format)) {
+          setError(MP3_BEFORE_MOVE_MESSAGE);
+          return;
+        }
+        // The review reads the stored download type, which refuses MP3 for a TV show: a draft that
+        // leaves MP3 saves the other changes first (the type with them), then reviews the move.
+        if (isMp3Type(originalSettings.audio_format) && !isMp3Type(settings.audio_format)) {
+          try {
+            await saveBeforeMove();
+          } catch (saveErr) {
+            setError(saveErr instanceof Error && saveErr.message ? saveErr.message : 'Failed to save settings');
+            return;
+          }
+          setMoveView({ change: err.change, runId: null, fromSave: false });
+          return;
+        }
+        // The folder change moves downloaded videos: review the move instead.
+        savedBeforeMove.current = null;
+        setMoveView({ change: err.change, runId: null, fromSave: true });
+        return;
+      }
       const errorMessage = err instanceof Error ? err.message : 'Failed to save settings';
       setError(errorMessage);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Before a move a refused save asked for: the other changes are saved under
+  // the folder the channel has now, and the draft keeps the new folder.
+  const saveBeforeMove = async () => {
+    const { updatedSettings, resultDetectedTabs, resultAvailableTabs } = await putSettings({
+      ...settings,
+      sub_folder: originalSettings.sub_folder,
+    });
+    savedBeforeMove.current = { settings: updatedSettings, detectedTabs: resultDetectedTabs };
+    setSettings((prev) => ({ ...updatedSettings, sub_folder: prev.sub_folder }));
+    setOriginalSettings(updatedSettings);
+    setDetectedTabs(resultDetectedTabs);
+    if (onSettingsSaved) {
+      onSettingsSaved({
+        ...updatedSettings,
+        detectedTabs: resultDetectedTabs,
+        availableTabs: resultAvailableTabs,
+        layout: isTvSubfolder(updatedSettings.sub_folder, tvSubfolders) ? 'tv' : 'videos',
+      });
+    }
+  };
+
+  // The move started with this resolved change, so the server has saved the channel's new folder.
+  const handleMoveStarted = (change: ReorganizeChange) => {
+    if (change.kind !== 'channel' || !('subFolder' in change)) return;
+    const subFolder = change.subFolder || null;
+    const saved = savedBeforeMove.current ?? { settings: originalSettings, detectedTabs };
+    setSavedHere(true);
+    void refetchTv();
+    setSettings((prev) => ({ ...prev, sub_folder: subFolder }));
+    setOriginalSettings((prev) => ({ ...prev, sub_folder: subFolder }));
+    if (onSettingsSaved) {
+      onSettingsSaved({
+        ...saved.settings,
+        sub_folder: subFolder,
+        detectedTabs: saved.detectedTabs,
+        availableTabs: saved.detectedTabs.filter((tab) => !saved.settings.hidden_tabs.includes(tab)),
+        layout: isTvSubfolder(subFolder, tvSubfolders) ? 'tv' : 'videos',
+      });
     }
   };
 
@@ -455,6 +553,7 @@ function ChannelSettingsDialog({
   // and leaves the user's other unsaved edits in place.
   const handleLayoutSwitch = async (layout: LibraryLayout, folder?: string) => {
     let result: ChannelLayoutSwitchResult;
+    setSwitching(true);
     try {
       result = await switchLayout(layout, folder);
     } catch (err: unknown) {
@@ -466,7 +565,10 @@ function ChannelSettingsDialog({
         // The refusal is what the user needs to see; a failed reload shows its own error.
       }
       throw err;
+    } finally {
+      setSwitching(false);
     }
+    setSavedHere(true);
     const savedSubFolder = result.settings.sub_folder || null;
     setSettings((prev) => ({ ...prev, sub_folder: savedSubFolder }));
     setOriginalSettings((prev) => ({ ...prev, sub_folder: savedSubFolder }));
@@ -1064,6 +1166,12 @@ function ChannelSettingsDialog({
             error={tvError}
             videosFolders={videosFolders}
             onSwitch={handleLayoutSwitch}
+            onReviewMove={(change) => {
+              savedBeforeMove.current = null;
+              setMoveView({ change, runId: null, fromSave: false });
+            }}
+            onOpenRun={(runId) => setMoveView({ change: null, runId, fromSave: false })}
+            savedHere={savedHere}
             createSubfolder={createSubfolder}
             token={token}
             disabled={saving}
@@ -1075,6 +1183,7 @@ function ChannelSettingsDialog({
   };
 
   return (
+    <>
     <Dialog
       open={open}
       onClose={handleCancel}
@@ -1176,19 +1285,32 @@ function ChannelSettingsDialog({
         </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleCancel} disabled={saving} variant="outlined">
-          Cancel
+        <Button onClick={handleCancel} disabled={saving || switching} variant="outlined">
+          {savedHere ? 'Close' : 'Cancel'}
         </Button>
         <Button
           onClick={handleSave}
           variant="contained"
-          disabled={saving || loading || !hasChanges() || allTabsHidden}
+          disabled={saving || switching || loading || !hasChanges() || allTabsHidden}
           style={{ minWidth: 100 }}
         >
           {saving ? <CircularProgress size={24} /> : 'Save'}
         </Button>
       </DialogActions>
     </Dialog>
+    {/* Not tied to open: closing the settings never closes a move being shown. */}
+    {moveView && (
+      <ReorganizeDialog
+        open
+        token={token}
+        change={moveView.change}
+        initialRunId={moveView.runId}
+        beforeApply={moveView.fromSave ? saveBeforeMove : undefined}
+        onStarted={(_runId, change) => handleMoveStarted(change)}
+        onClose={() => setMoveView(null)}
+      />
+    )}
+    </>
   );
 }
 

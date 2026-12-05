@@ -1,0 +1,159 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress } from '../../ui';
+import type { ReorganizeChange, ReorganizeRun } from '../../../types/reorganize';
+import { serverErrorMessage } from '../../../utils/requestError';
+import { useReorganizePreview } from './hooks/useReorganizePreview';
+import { useStartReorganize } from './hooks/useStartReorganize';
+import { useReorganizeRun } from './hooks/useReorganizeRun';
+import ReorganizePreviewBody from './ReorganizePreviewBody';
+import ReorganizeRunBody from './ReorganizeRunBody';
+import { MAIN_FOLDER_TITLE, applyLabel, dialogTitle, runTitle } from './reorganizeText';
+
+const REVIEW_TITLE = 'Review the move';
+const APPLY_FAILED_MESSAGE = 'Failed to start the move';
+const RETRY_FAILED_MESSAGE = 'Failed to retry the move';
+
+export interface ReorganizeDialogProps {
+  open: boolean;
+  token: string | null;
+  /** The change to review and start; null when opened on a run */
+  change: ReorganizeChange | null;
+  /** Open on this run instead of a review */
+  initialRunId?: number | null;
+  /** Runs before the move starts (a settings save); a rejection keeps the move from starting and shows its text */
+  beforeApply?: () => Promise<void>;
+  /** The move started (a channel's new folder is saved), with the resolved change it was started with */
+  onStarted?: (runId: number, change: ReorganizeChange) => void;
+  /** A run the dialog shows reached a final status; once per run */
+  onFinished?: (run: ReorganizeRun) => void;
+  onClose: () => void;
+}
+
+// The text of a failed beforeApply or start: a request error's server text, else its own message.
+function applyFailure(err: unknown): string {
+  if ((err as { response?: unknown } | null)?.response) return serverErrorMessage(err, APPLY_FAILED_MESSAGE);
+  return err instanceof Error && err.message ? err.message : APPLY_FAILED_MESSAGE;
+}
+
+/** Review a change that moves downloaded files, start it, and follow it to its result. */
+function ReorganizeDialog({
+  open, token, change, initialRunId = null, beforeApply, onStarted, onFinished, onClose,
+}: ReorganizeDialogProps) {
+  const [runId, setRunId] = useState<number | null>(open ? initialRunId : null);
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const reported = useRef(new Set<number>());
+  // A ref, not state, so a double click cannot run beforeApply twice.
+  const applyingRef = useRef(false);
+
+  // Reset while rendering, not in an effect, whenever the dialog opens, closes or is pointed at
+  // another run: an effect would let one render (and its requests) use the earlier opening's run.
+  const [openedFor, setOpenedFor] = useState({ open, initialRunId });
+  if (openedFor.open !== open || openedFor.initialRunId !== initialRunId) {
+    setOpenedFor({ open, initialRunId });
+    setRunId(open ? initialRunId : null);
+    setApplyError(null);
+    setRetryError(null);
+  }
+
+  const reviewing = open && runId === null;
+  const { preview, loading, error: previewError } = useReorganizePreview(token, change, { enabled: reviewing });
+  const { start, starting } = useStartReorganize(token);
+  const runState = useReorganizeRun(token, open ? runId : null);
+  const { run } = runState;
+
+  useEffect(() => {
+    if (!run || run.status === 'running' || reported.current.has(run.id)) return;
+    reported.current.add(run.id);
+    onFinished?.(run);
+  }, [run, onFinished]);
+
+  const apply = async () => {
+    if (!preview || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      if (beforeApply) await beforeApply();
+      // The resolved change: the one the review showed.
+      const started = await start(preview.change);
+      onStarted?.(started.runId, preview.change);
+      // A channel with nothing to move: the switch is saved and there is nothing to follow. A main
+      // folder move always runs: it creates the TV shows folder, and its result has the steps.
+      if (preview.kind === 'channel' && !preview.needed) onClose();
+      else setRunId(started.runId);
+    } catch (err: unknown) {
+      // beforeApply's or the server's text; kept here so reopening the dialog starts clean.
+      setApplyError(applyFailure(err));
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
+
+  const retry = async () => {
+    setRetryError(null);
+    try {
+      setRunId(await runState.retry());
+    } catch (err: unknown) {
+      setRetryError(err instanceof Error && err.message ? err.message : RETRY_FAILED_MESSAGE);
+    }
+  };
+
+  const reviewTitle = preview ? dialogTitle(preview) : (change?.kind === 'mainFolder' ? MAIN_FOLDER_TITLE : REVIEW_TITLE);
+  const startingMove = applying || starting;
+  const canApply = Boolean(preview) && !loading && !preview?.blocked && !startingMove;
+  // Closing while the move starts would leave it starting with nothing said.
+  const closeUnlessStarting = () => {
+    if (!startingMove) onClose();
+  };
+
+  return (
+    <Dialog open={open} onClose={closeUnlessStarting} maxWidth="md" fullWidth>
+      <DialogTitle onClose={closeUnlessStarting}>{reviewing ? reviewTitle : runTitle(run)}</DialogTitle>
+      <DialogContent>
+        {reviewing ? (
+          <div className="flex flex-col gap-3 pt-1">
+            {loading && !preview && <LinearProgress />}
+            {previewError && <Alert severity="error">{previewError}</Alert>}
+            {preview?.blocked && <Alert severity="warning">{preview.blocked.message}</Alert>}
+            {applyError && <Alert severity="error">{applyError}</Alert>}
+            {preview && <ReorganizePreviewBody preview={preview} token={token} />}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3 pt-1">
+            {!run && runState.error && <Alert severity="error">{runState.error}</Alert>}
+            {!run && !runState.error && <LinearProgress />}
+            {retryError && <Alert severity="error">{retryError}</Alert>}
+            {run && (
+              <ReorganizeRunBody
+                run={run}
+                token={token}
+                onRetry={() => { void retry(); }}
+                retrying={runState.retrying}
+                onCheckAgain={() => { void runState.refetch(); }}
+              />
+            )}
+          </div>
+        )}
+      </DialogContent>
+      <DialogActions>
+        {reviewing ? (
+          <>
+            <Button variant="outlined" onClick={closeUnlessStarting} disabled={startingMove}>Cancel</Button>
+            {preview && (
+              <Button variant="contained" onClick={() => { void apply(); }} disabled={!canApply} loading={startingMove}>
+                {applyLabel(preview)}
+              </Button>
+            )}
+          </>
+        ) : (
+          <Button variant="contained" onClick={onClose}>Close</Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export default ReorganizeDialog;

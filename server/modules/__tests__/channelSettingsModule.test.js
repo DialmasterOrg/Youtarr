@@ -1362,6 +1362,57 @@ describe('ChannelSettingsModule', () => {
       });
     });
 
+    describe('while a move covers the channel', () => {
+      let reorganizeLock;
+      let token;
+
+      beforeEach(() => {
+        reorganizeLock = require('../reorganize/reorganizeLock');
+        token = reorganizeLock.acquire({ label: 'Chan' });
+        reorganizeLock.setScope(token, { channelIds: ['UC123456'] });
+      });
+
+      afterEach(() => {
+        reorganizeLock.release(token);
+      });
+
+      test('refuses a save with the lock\'s 409 before reading the channel', async () => {
+        await expect(channelSettingsModule.updateChannelSettings('UC123456', { video_quality: '720' }))
+          .rejects.toMatchObject({
+            status: 409,
+            code: 'REORGANIZE_RUNNING',
+            message: 'This channel\'s downloads are being moved. Try again when that finishes.',
+          });
+        expect(Channel.findOne).not.toHaveBeenCalled();
+        expect(channel.update).not.toHaveBeenCalled();
+      });
+
+      test('saves the move\'s own folder change and tells the guard', async () => {
+        channelLayout.checkChannelSettingsChange.mockResolvedValue(TO_TV);
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' }, { reorganizing: true });
+
+        expect(channel.update).toHaveBeenCalledWith({ sub_folder: 'TV Shows' });
+        expect(channelLayout.checkChannelSettingsChange).toHaveBeenCalledWith(
+          expect.objectContaining({ newSubFolder: 'TV Shows', reorganizing: true })
+        );
+      });
+
+      test('saves another channel', async () => {
+        await channelSettingsModule.updateChannelSettings('UC999', { video_quality: '720' });
+
+        expect(channel.update).toHaveBeenCalledWith({ video_quality: '720' });
+      });
+    });
+
+    test('passes the subscribe path to the guard', async () => {
+      await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' }, { subscribing: true });
+
+      expect(channelLayout.checkChannelSettingsChange).toHaveBeenCalledWith(
+        expect.objectContaining({ newSubFolder: 'TV Shows', subscribing: true })
+      );
+    });
+
     test('passes no folder to the guard when sub_folder is not sent', async () => {
       await channelSettingsModule.updateChannelSettings('UC123456', { video_quality: '720' });
 

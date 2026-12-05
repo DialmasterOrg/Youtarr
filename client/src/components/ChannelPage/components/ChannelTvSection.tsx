@@ -11,16 +11,25 @@ import {
   Typography,
 } from '../../ui';
 import { ChannelTvState, LibraryLayout } from '../../../types/tvShows';
+import type { ReorganizeChange } from '../../../types/reorganize';
 import TvFolderSetup from './TvFolderSetup';
 import { YOUR_STEP_LINE } from '../../shared/LibraryCheck/LibraryCheckNotes';
 import ChannelTvMediaServers from './ChannelTvMediaServers';
+import { useReorganizeRun } from '../../shared/Reorganize/hooks/useReorganizeRun';
+import { ReorganizeRequiredError } from '../../shared/Reorganize/reorganizeErrors';
+import { notMovedLine, resultLines } from '../../shared/Reorganize/reorganizeText';
 
 /** The server's refusal when it can't tell which Videos folder to switch back to. */
 export const CHOOSE_VIDEOS_FOLDER_MESSAGE = 'Choose a Videos folder.';
 const SWITCH_FAILED_MESSAGE = "Couldn't switch this channel between Videos and TV show.";
-const HAS_DOWNLOADS_NOTE =
-  'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
+const HAS_DOWNLOADS_NOTE = 'This channel has downloaded videos. Switching moves them; you review the move first.';
 const SWITCH_SAVES_NOTE = 'Switching saves right away.';
+const SAVED_LINE = 'Saved.';
+// The lock's own text: a main folder move counts folders, not this channel's videos.
+const MAIN_FOLDER_MOVING_LINE = 'Downloads are being moved. Try again when that finishes.';
+// The lock's channel text, while the move's counts are not known (not loaded, or the request failed).
+const CHANNEL_MOVING_LINE = "This channel's downloads are being moved. Try again when that finishes.";
+const RETRY_FAILED_MESSAGE = 'Failed to retry the move';
 const NO_VIDEOS_FOLDER_MESSAGE = 'No Videos folder exists yet.';
 const SETUP_AFTER_CREATE_LINE = 'After you create the folder, the steps for each of your media servers appear here.';
 
@@ -33,8 +42,17 @@ export interface ChannelTvSectionProps {
   error: string | null;
   /** Videos folder names (no __ prefix), for the Videos folder picker */
   videosFolders: string[];
-  /** Switches the channel's layout; rejects with the server's refusal message */
+  /**
+   * Switches the channel's layout; rejects with the server's refusal message, or with a
+   * ReorganizeRequiredError when the switch moves downloaded videos
+   */
   onSwitch: (layout: LibraryLayout, folder?: string) => Promise<void>;
+  /** Review the move a switch needs (the change the server resolved), instead of switching */
+  onReviewMove: (change: ReorganizeChange) => void;
+  /** Show a move and its result */
+  onOpenRun: (runId: number) => void;
+  /** A switch or a move was saved in this dialog */
+  savedHere: boolean;
   createSubfolder: (name: string, layout: LibraryLayout) => Promise<void>;
   /** Session token for the media server library check */
   token: string | null;
@@ -95,6 +113,9 @@ function ChannelTvSection({
   error,
   videosFolders,
   onSwitch,
+  onReviewMove,
+  onOpenRun,
+  savedHere,
   createSubfolder,
   token,
   disabled = false,
@@ -105,6 +126,14 @@ function ChannelTvSection({
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [tvChoice, setTvChoice] = useState('');
   const [videosChoice, setVideosChoice] = useState('');
+  const [retryError, setRetryError] = useState<string | null>(null);
+
+  // The move covering the channel (its counts), else the one that left videos behind (its Retry).
+  const moveState = tv?.reorganize;
+  const running = Boolean(moveState?.running);
+  const unmoved = running ? null : moveState?.unmoved ?? null;
+  const shownRunId = running ? moveState?.runId ?? null : unmoved?.runId ?? null;
+  const { run, retry, retrying } = useReorganizeRun(token, shownRunId);
 
   if (!tv) {
     if (error && !loading) {
@@ -118,7 +147,14 @@ function ChannelTvSection({
   }
 
   const isTv = tv.layout === 'tv';
-  const locked = !tv.canSwitch || pending || disabled;
+  const locked = !tv.canSwitch || running || pending || disabled;
+
+  // The server saved nothing: the switch moves downloaded videos, so the review
+  // of the move it resolved saves it instead. Not an error.
+  const reviewMove = (err: ReorganizeRequiredError) => {
+    setStep('idle');
+    onReviewMove(err.change);
+  };
 
   const runSwitch = async (layout: LibraryLayout, folder?: string) => {
     setPending(true);
@@ -127,6 +163,10 @@ function ChannelTvSection({
       await onSwitch(layout, folder);
       setStep('idle');
     } catch (err: unknown) {
+      if (err instanceof ReorganizeRequiredError) {
+        reviewMove(err);
+        return;
+      }
       const message = err instanceof Error && err.message ? err.message : SWITCH_FAILED_MESSAGE;
       if (layout === 'videos' && folder === undefined && message === CHOOSE_VIDEOS_FOLDER_MESSAGE) {
         setVideosChoice(videosFolders[0] ?? '');
@@ -174,9 +214,29 @@ function ChannelTvSection({
       await onSwitch(layout, folder);
       setStep('idle');
     } catch (err: unknown) {
+      if (err instanceof ReorganizeRequiredError) {
+        reviewMove(err);
+        return;
+      }
       setSwitchError(err instanceof Error && err.message ? err.message : SWITCH_FAILED_MESSAGE);
     }
   };
+
+  const retryMove = async () => {
+    setRetryError(null);
+    try {
+      onOpenRun(await retry());
+    } catch (err: unknown) {
+      setRetryError(err instanceof Error && err.message ? err.message : RETRY_FAILED_MESSAGE);
+    }
+  };
+
+  // The count, unless the loaded move's own result leads with the nothing-moved
+  // line (the shared rule: only a move between Videos and TV show has a type to
+  // switch back to). Until the move loads, its folders are unknown.
+  const countLine = `${notMovedLine(unmoved?.failed ?? 0)}.`;
+  const resultLead = run && unmoved && run.id === unmoved.runId ? resultLines(run)[0] : undefined;
+  const unmovedLine = run && resultLead && resultLead !== notMovedLine(run.failed) ? resultLead : countLine;
 
   const settingUp = step === 'setupTv' && !isTv && tv.tvFolders.length === 0;
 
@@ -216,9 +276,42 @@ function ChannelTvSection({
           {destination}
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          {tv.canSwitch ? SWITCH_SAVES_NOTE : HAS_DOWNLOADS_NOTE}
+          {tv.hasDownloads ? HAS_DOWNLOADS_NOTE : SWITCH_SAVES_NOTE}
         </Typography>
+        {savedHere && (
+          <Typography variant="caption" color="success">
+            {SAVED_LINE}
+          </Typography>
+        )}
+        {running && (
+          <Typography variant="body2">
+            {!run && CHANNEL_MOVING_LINE}
+            {run && (run.kind === 'mainFolder'
+              ? MAIN_FOLDER_MOVING_LINE
+              : `This channel's videos are being moved (${run.moved + run.failed} of ${run.total}).`)}
+          </Typography>
+        )}
       </Box>
+
+      {unmoved && (
+        <Alert severity="warning">
+          <Typography variant="body2">{unmovedLine}</Typography>
+          <Box className="mt-2 flex flex-wrap gap-2">
+            <Button size="small" variant="outlined" onClick={() => { void retryMove(); }} loading={retrying} disabled={retrying}>
+              Retry
+            </Button>
+            <Button size="small" variant="text" onClick={() => onOpenRun(unmoved.runId)}>
+              See why
+            </Button>
+          </Box>
+        </Alert>
+      )}
+
+      {retryError && (
+        <Alert severity="error" onClose={() => setRetryError(null)}>
+          {retryError}
+        </Alert>
+      )}
 
       {error && <Alert severity="error">{error}</Alert>}
 

@@ -22,6 +22,16 @@ class JellyfinAdapter extends MediaBrowserAdapter {
   // a collection container does not carry the videos' watch state.
   _itemListParams() { return { collapseBoxSetItems: false }; }
 
+  // 10.9 added per-user endpoints with the user as a query parameter; older
+  // servers have only the legacy ones.
+  _watchStateEndpoints(itemId, userId) {
+    const legacy = super._watchStateEndpoints(itemId, userId);
+    return {
+      played: [[`/UserPlayedItems/${itemId}`, { userId }], ...legacy.played],
+      userData: [[`/UserItems/${itemId}/UserData`, { userId }], ...legacy.userData],
+    };
+  }
+
   async createPlaylist(name, itemIds, opts = {}) {
     const body = {
       Name: name,

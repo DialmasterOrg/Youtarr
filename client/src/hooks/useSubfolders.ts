@@ -17,6 +17,22 @@ export class DeleteBlockedError extends Error {
   }
 }
 
+/** A refused create: the server's message and its code (MAIN_FOLDER_IN_USE, ...) when it sent one. */
+export class SubfolderCreateError extends Error {
+  code: string | null;
+
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.name = 'SubfolderCreateError';
+    this.code = code;
+  }
+}
+
+function refusalCodeOf(err: unknown): string | null {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return typeof code === 'string' ? code : null;
+}
+
 function blockersOf(err: unknown): FolderDeletionBlocker[] | null {
   if (!axios.isAxiosError(err)) return null;
   const blockers = (err.response?.data as { blockers?: unknown } | undefined)?.blockers;
@@ -78,7 +94,7 @@ export function useSubfolders(token: string | null): UseSubfoldersResult {
     try {
       await axios.post('/api/subfolders', layout ? { name, layout } : { name }, { headers: { 'x-access-token': token } });
     } catch (err) {
-      throw new Error(serverErrorMessage(err, 'Failed to create subfolder'));
+      throw new SubfolderCreateError(serverErrorMessage(err, 'Failed to create subfolder'), refusalCodeOf(err));
     }
     window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT));
   }, [token]);

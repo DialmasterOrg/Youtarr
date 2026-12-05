@@ -9,6 +9,9 @@ export const CONFIG_UPDATED_EVENT = 'config-updated';
  */
 export const CONFIG_PATCHED_EVENT = 'config-patched';
 
+/** A CONFIG_PATCHED_EVENT detail; libraryFolders is /getconfig's read-only block, kept out of the config. */
+export type ConfigPatch = Partial<ConfigState> & { libraryFolders?: { hasTvFolders?: boolean } };
+
 interface UseConfigResult {
   config: ConfigState;
   initialConfig: ConfigState | null;
@@ -144,8 +147,10 @@ export function useConfig(token: string | null): UseConfigResult {
     };
 
     const handleConfigPatched = (event: Event) => {
-      const patch = (event as CustomEvent<Partial<ConfigState> | undefined>).detail;
-      if (!patch) return;
+      const detail = (event as CustomEvent<ConfigPatch | undefined>).detail;
+      if (!detail) return;
+      const { libraryFolders, ...patch } = detail;
+      if (libraryFolders) setHasTvFolders(Boolean(libraryFolders.hasTvFolders));
       setConfig((prev) => ({ ...prev, ...patch }));
       setInitialConfig((prev) => (prev ? { ...prev, ...patch } : prev));
     };

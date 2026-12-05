@@ -267,6 +267,51 @@ describe('PlexAdapter', () => {
       expect(resolved.get('/data/__New/Ch/v [aaa].mp4')).toBe('200');
     });
 
+    test('reports how well each item matches, for moved files', async () => {
+      mockSections(THREE_SECTIONS);
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+      axios.get.mockResolvedValueOnce({
+        data: { MediaContainer: { Metadata: [{ ratingKey: '100', Media: [{ Part: [{ file: '/plex/__Old/Ch/v [aaa].mp4' }] }] }] } },
+      });
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+
+      const adapter = new PlexAdapter(cfg);
+      const matches = await adapter.resolveItemMatchesByPaths(['/data/__New/Ch/v [aaa].mp4', '/data/__Old/Ch/v [aaa].mp4']);
+      expect(matches.get('/data/__New/Ch/v [aaa].mp4')).toEqual({ id: '100', score: 2, path: '/plex/__Old/Ch/v [aaa].mp4', tied: false });
+      expect(matches.get('/data/__Old/Ch/v [aaa].mp4')).toEqual({ id: '100', score: 3, path: '/plex/__Old/Ch/v [aaa].mp4', tied: false });
+    });
+
+    test('reports a tie when two items share the top score for a moved file', async () => {
+      mockSections(ONE_SECTION);
+      axios.get.mockResolvedValueOnce({
+        data: { MediaContainer: { Metadata: [
+          { ratingKey: '100', Media: [{ Part: [{ file: '/media/yt/Chan/V/a [id1].mp4' }] }] },
+          { ratingKey: '200', Media: [{ Part: [{ file: '/videos/Chan/V/a [id1].mp4' }] }] },
+        ] } },
+      });
+      const target = '/data/__Videos/Chan/V/a [id1].mp4';
+
+      const matches = await new PlexAdapter(cfg).resolveItemMatchesByPaths([target]);
+
+      expect(matches.get(target)).toEqual({ id: '100', score: 3, path: '/media/yt/Chan/V/a [id1].mp4', tied: true });
+    });
+
+    test('never takes the item at an excluded path for a moved file', async () => {
+      mockSections(ONE_SECTION);
+      axios.get.mockResolvedValueOnce({
+        data: { MediaContainer: { Metadata: [
+          { ratingKey: '100', Media: [{ Part: [{ file: '/media/yt/Chan/V/a [id1].mp4' }] }] },
+          { ratingKey: '200', Media: [{ Part: [{ file: '/videos/Chan/V/a [id1].mp4' }] }] },
+        ] } },
+      });
+      const target = '/data/__Videos/Chan/V/a [id1].mp4';
+
+      const matches = await new PlexAdapter(cfg).resolveItemMatchesByPaths([target], { excludePaths: ['/media/yt/Chan/V/a [id1].mp4'] });
+
+      expect(matches.get(target)).toEqual({ id: '200', score: 3, path: '/videos/Chan/V/a [id1].mp4', tied: false });
+    });
+
     describe('show sections', () => {
       const MOVIE_AND_SHOW = [
         { key: '1', type: 'movie', title: 'Movies' },
@@ -1125,6 +1170,60 @@ describe('PlexAdapter', () => {
     });
   });
 
+  describe('push-back after a reorganize', () => {
+    test('reads the owner\'s state of an item before a push', async () => {
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [{ ratingKey: '42', viewCount: 1, viewOffset: 5000, lastViewedAt: 1700000000 }] } } });
+      const state = await new PlexAdapter(cfg).getWatchState('42', '1');
+      expect(axios.get).toHaveBeenCalledWith('http://plex:32400/library/metadata/42', expect.objectContaining({
+        params: { 'X-Plex-Token': 'TOKEN' },
+      }));
+      expect(state).toMatchObject({ played: true, playCount: 1, positionMs: 5000, lastWatchedAt: new Date(1700000000 * 1000) });
+    });
+
+    test('cannot read another account\'s state', async () => {
+      await expect(new PlexAdapter(cfg).getWatchState('42', '5')).resolves.toBeNull();
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test('rejects when the item state cannot be read, so the push writes nothing', async () => {
+      const failure = Object.assign(new Error('gone'), { response: { status: 404 } });
+      axios.get.mockRejectedValueOnce(failure);
+      await expect(new PlexAdapter(cfg).getWatchState('42', '1')).rejects.toBe(failure);
+    });
+
+    test('rejects with MediaServerUnavailableError when the server is unreachable', async () => {
+      const { MediaServerUnavailableError } = require('../baseAdapter');
+      axios.get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 }, message: 'Request failed with status code 503' });
+      await expect(new PlexAdapter(cfg).getWatchState('42', '1')).rejects.toBeInstanceOf(MediaServerUnavailableError);
+    });
+
+    test('resolves null when the server lists no such item', async () => {
+      axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+      await expect(new PlexAdapter(cfg).getWatchState('42', '1')).resolves.toBeNull();
+    });
+
+    test('scrobbles an item as the owner', async () => {
+      axios.get.mockResolvedValueOnce({});
+      await new PlexAdapter(cfg).setWatchState('42', '1', { played: true, positionMs: null });
+      expect(axios.get).toHaveBeenCalledWith('http://plex:32400/:/scrobble', expect.objectContaining({
+        params: { identifier: 'com.plexapp.plugins.library', key: '42', 'X-Plex-Token': 'TOKEN' },
+      }));
+    });
+
+    test('sets the owner\'s resume position', async () => {
+      axios.get.mockResolvedValueOnce({});
+      await new PlexAdapter(cfg).setWatchState('42', '1', { played: false, positionMs: 61000 });
+      expect(axios.get).toHaveBeenCalledWith('http://plex:32400/:/progress', expect.objectContaining({
+        params: expect.objectContaining({ key: '42', time: 61000, state: 'stopped' }),
+      }));
+    });
+
+    test('refuses accounts other than the owner', async () => {
+      await expect(new PlexAdapter(cfg).setWatchState('42', '5', { played: true })).rejects.toThrow(/owner/);
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+  });
+
   describe('library check', () => {
     test('lists sections with their type, agent, scanner and locations', async () => {
       mockSections([
@@ -1195,6 +1294,38 @@ describe('PlexAdapter', () => {
       axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
 
       expect(await new PlexAdapter(cfg).sampleItemPaths({ id: '41', type: 'tv' }, 10)).toEqual([]);
+    });
+
+    const emptySection = () => axios.get.mockResolvedValueOnce({ data: { MediaContainer: { Metadata: [] } } });
+    const listedSections = () => axios.get.mock.calls.slice(1).map(([url]) => url);
+
+    test('lists only scoped sections, and the configured library, when resolving files', async () => {
+      mockSections([
+        { key: '2', type: 'movie' },
+        { key: '41', type: 'show' },
+        { key: '50', type: 'show' },
+      ]);
+      emptySection();
+      emptySection();
+
+      await new PlexAdapter(cfg).resolveItemMatchesByPaths(['/data/__TV/Chan/Season 2024/S2024E01 - T [id1].mp4'], {
+        libraryIds: new Set(['41']),
+      });
+
+      expect(listedSections()).toEqual(['http://plex:32400/library/sections/2/all', 'http://plex:32400/library/sections/41/all']);
+    });
+
+    test('always lists a section a subfolder is mapped to when resolving files', async () => {
+      const adapter = new PlexAdapter({ ...cfg, plexSubfolderLibraryMappings: [{ subfolder: 'Kids', libraryId: 50 }] });
+      mockSections([{ key: '2', type: 'movie' }, { key: '50', type: 'show' }, { key: '60', type: 'show' }]);
+      emptySection();
+      emptySection();
+
+      await adapter.resolveItemMatchesByPaths(['/data/__Kids/Chan/Season 2024/S2024E01 - T [id1].mp4'], {
+        libraryIds: new Set(['2']),
+      });
+
+      expect(listedSections()).toEqual(['http://plex:32400/library/sections/2/all', 'http://plex:32400/library/sections/50/all']);
     });
   });
 });

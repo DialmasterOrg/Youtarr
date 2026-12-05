@@ -10,6 +10,7 @@ const { getLinkTemplateError } = require('../modules/notifications/utils');
 const { getItemLimitError, getMediaTypesError } = require('../modules/feeds/feedSettings');
 const arrBridgeConfig = require('../modules/arrBridge/arrBridgeConfig');
 const libraryLayouts = require('../modules/tvShows/libraryLayouts');
+const reorganizeLock = require('../modules/reorganize/reorganizeLock');
 
 // Summarize the allowlist check of a saved custom-args string for the client,
 // without the resolved args (which may carry secret values). Returns null when
@@ -270,6 +271,8 @@ module.exports = function createConfigRoutes({
    *     responses:
    *       400:
    *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV shows folder, or the main folder while TV shows folders exist, is refused with its reason.
+   *       409:
+   *         description: A changed defaultSubfolder while the main folder move is running (code REORGANIZE_RUNNING); nothing is saved
    *       200:
    *         description: Configuration updated successfully
    *         content:
@@ -418,6 +421,12 @@ module.exports = function createConfigRoutes({
       Object.prototype.hasOwnProperty.call(updateData, 'defaultSubfolder') &&
       updateData.defaultSubfolder !== currentConfig.defaultSubfolder
     ) {
+      // The main folder move sets the default folder itself.
+      if (reorganizeLock.coversEverything()) {
+        return res.status(409).json({
+          error: reorganizeLock.MOVING_MESSAGE, code: reorganizeLock.REORGANIZE_RUNNING_CODE,
+        });
+      }
       const folderProblem = folderChoice.videosFolderProblem(updateData.defaultSubfolder, { emptyMeans: 'main' });
       if (folderProblem) {
         return res.status(400).json({ error: folderProblem });

@@ -546,6 +546,35 @@ describe('EmbyAdapter', () => {
     });
   });
 
+  // The lookup and the state read are shared with Jellyfin and tested there.
+  describe('push-back after a reorganize', () => {
+    test('marks an item played for a user', async () => {
+      axios.post.mockResolvedValueOnce({});
+      await new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: true, positionMs: null });
+      expect(axios.post).toHaveBeenCalledWith('http://emby:8096/Users/U2/PlayedItems/ITEM', null, expect.anything());
+    });
+
+    test('sets a resume position in ticks', async () => {
+      axios.post.mockResolvedValueOnce({});
+      await new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: false, positionMs: 2000 });
+      expect(axios.post).toHaveBeenCalledWith('http://emby:8096/Users/U2/Items/ITEM/UserData',
+        { PlaybackPositionTicks: 20000000, Played: false }, expect.anything());
+    });
+
+    test('has no other endpoint to fall back to when the write is refused', async () => {
+      axios.post.mockRejectedValueOnce(Object.assign(new Error('not found'), { response: { status: 404 } }));
+      await expect(new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: true })).rejects.toThrow('not found');
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+
+    test('resolves moved files without the Jellyfin-only collection parameter', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [{ Id: 'HIT', Path: '/m/__TV/Chan/Season 2024/E [id1].mp4' }] } });
+      const matches = await new EmbyAdapter(cfg).resolveItemMatchesByPaths(['/data/__TV/Chan/Season 2024/E [id1].mp4']);
+      expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('collapseBoxSetItems');
+      expect(matches.get('/data/__TV/Chan/Season 2024/E [id1].mp4')).toEqual({ id: 'HIT', score: 4, path: '/m/__TV/Chan/Season 2024/E [id1].mp4', tied: false });
+    });
+  });
+
   describe('library check', () => {
     test('lists libraries from /Library/VirtualFolders/Query', async () => {
       axios.get.mockResolvedValueOnce({

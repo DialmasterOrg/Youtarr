@@ -117,4 +117,36 @@ describe('libraryLocator', () => {
       expect(await scopeOf(server)).toBeNull();
     });
   });
+
+  describe('scopeFor', () => {
+    test('is the scope locate finds', async () => {
+      const server = adapter([
+        { id: '41', type: 'tv', locations: ['Q:\\Y\\__TV Shows'] },
+        { id: '7', type: 'tv', locations: ['D:\\TV'] },
+      ], { 7: ['D:\\TV\\Some Show\\Season 01\\Some Show - S01E01 - Pilot.mkv'] });
+
+      expect(await libraryLocator.scopeFor(server)).toEqual(new Set(['41']));
+    });
+
+    test('has no scope when the server cannot be read', async () => {
+      const server = adapter([]);
+      server.listLibraries.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      expect(await libraryLocator.scopeFor(server)).toBeNull();
+    });
+
+    test('logs a failed request without its request config', async () => {
+      const logger = require('../../../logger');
+      const server = adapter([]);
+      server.listLibraries.mockRejectedValue({
+        isAxiosError: true, response: { status: 401 }, message: 'Request failed with status code 401',
+        config: { params: { 'X-Plex-Token': 'SECRET' } },
+      });
+
+      await libraryLocator.scopeFor(server);
+
+      expect(JSON.stringify(logger.debug.mock.calls)).not.toContain('SECRET');
+      expect(logger.debug).toHaveBeenCalledWith(expect.objectContaining({ status: 401, serverType: 'plex' }), expect.any(String));
+    });
+  });
 });

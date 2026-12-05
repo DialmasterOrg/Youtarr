@@ -15,8 +15,10 @@ describe('TV show routes', () => {
   let jobModule;
   let models;
   let verifyToken;
+  let reorganizeRunner;
   const channel = { channel_id: 'UC1', sub_folder: 'Kids' };
   const updatedChannel = { channel_id: 'UC1', sub_folder: 'TV Shows' };
+  const moveState = { running: false, runId: null, unmoved: null };
 
   beforeEach(() => {
     jest.resetModules();
@@ -28,26 +30,31 @@ describe('TV show routes', () => {
       updateChannelSettings: jest.fn().mockResolvedValue({ settings: { sub_folder: 'TV Shows' } }),
       getChannelSettings: jest.fn().mockResolvedValue({ sub_folder: 'Kids' }),
     };
-    jobModule = { getInProgressJobId: jest.fn().mockReturnValue(null) };
+    jobModule = {
+      getInProgressJobId: jest.fn().mockReturnValue(null),
+      hasPendingDownloadJobs: jest.fn().mockReturnValue(false),
+    };
     models = {
       Channel: {
         findOne: jest.fn().mockResolvedValueOnce(channel).mockResolvedValueOnce(updatedChannel),
       },
     };
     verifyToken = jest.fn((req, res, next) => next());
+    reorganizeRunner = { channelState: jest.fn().mockResolvedValue(moveState) };
     const createTvShowRoutes = require('../tvShows');
     app = express();
     app.use(express.json());
-    app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models }));
+    app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models, reorganizeRunner }));
   });
 
   describe('GET /api/channels/:channelId/tv', () => {
-    test('returns the channel TV state', async () => {
+    test('returns the channel TV state with its move state', async () => {
       const res = await request(app).get('/api/channels/UC1/tv');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ layout: 'tv' });
       expect(models.Channel.findOne).toHaveBeenCalledWith({ where: { channel_id: 'UC1' } });
-      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(channel);
+      expect(reorganizeRunner.channelState).toHaveBeenCalledWith('UC1');
+      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(channel, { reorganize: moveState });
       expect(verifyToken).toHaveBeenCalled();
     });
 
@@ -74,7 +81,8 @@ describe('TV show routes', () => {
       expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith(
         'UC1', { sub_folder: 'TV Shows' }, { isDownloadRunning: expect.any(Function) }
       );
-      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(updatedChannel);
+      expect(reorganizeRunner.channelState).toHaveBeenCalledWith('UC1');
+      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(updatedChannel, { reorganize: moveState });
       expect(res.body).toEqual({ settings: { sub_folder: 'TV Shows' }, tv: { layout: 'tv' } });
       expect(verifyToken).toHaveBeenCalled();
     });
@@ -85,6 +93,36 @@ describe('TV show routes', () => {
       expect(isDownloadRunning()).toBe(false);
       jobModule.getInProgressJobId.mockReturnValue('job-1');
       expect(isDownloadRunning()).toBe(true);
+    });
+
+    test('counts a queued download job as a running download', async () => {
+      await request(app).put('/api/channels/UC1/tv/layout').send({ layout: 'tv' });
+      const { isDownloadRunning } = channelSettingsModule.updateChannelSettings.mock.calls[0][2];
+      jobModule.hasPendingDownloadJobs.mockReturnValue(true);
+      expect(isDownloadRunning()).toBe(true);
+    });
+
+    test('passes a needs-a-move refusal through with its code and change', async () => {
+      const change = { kind: 'channel', channelId: 'UC1', subFolder: 'TV Shows' };
+      channelSettingsModule.updateChannelSettings.mockRejectedValueOnce(Object.assign(
+        refusal('This channel has downloaded videos. Review the move to switch it.', 409),
+        { code: 'REORGANIZE_REQUIRED', change }
+      ));
+      const res = await request(app).put('/api/channels/UC1/tv/layout').send({ layout: 'tv' });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: 'This channel has downloaded videos. Review the move to switch it.', code: 'REORGANIZE_REQUIRED', change,
+      });
+    });
+
+    test('passes the lock\'s refusal through with its code', async () => {
+      const message = 'This channel\'s downloads are being moved. Try again when that finishes.';
+      channelSettingsModule.updateChannelSettings.mockRejectedValueOnce(
+        Object.assign(refusal(message, 409), { code: 'REORGANIZE_RUNNING' })
+      );
+      const res = await request(app).put('/api/channels/UC1/tv/layout').send({ layout: 'tv' });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: message, code: 'REORGANIZE_RUNNING' });
     });
 
     test.each([undefined, 1, null])('rejects layout %p with 400', async (layout) => {
@@ -155,7 +193,7 @@ describe('TV show routes', () => {
       expect(res.body).toEqual({ settings: { sub_folder: 'Kids' }, tv: { layout: 'videos' } });
       expect(channelSettingsModule.updateChannelSettings).not.toHaveBeenCalled();
       expect(channelSettingsModule.getChannelSettings).toHaveBeenCalledWith('UC1');
-      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(channel);
+      expect(channelLayout.getChannelTvState).toHaveBeenCalledWith(channel, { reorganize: moveState });
     });
   });
 
@@ -178,7 +216,9 @@ describe('TV show routes', () => {
       const realChannelLayout = require('../../modules/tvShows/channelLayout');
       app = express();
       app.use(express.json());
-      app.use(createTvShowRoutes({ verifyToken, channelLayout: realChannelLayout, channelSettingsModule, jobModule, models }));
+      app.use(createTvShowRoutes({
+        verifyToken, channelLayout: realChannelLayout, channelSettingsModule, jobModule, models, reorganizeRunner,
+      }));
     });
 
     test('answers 400 for an invalid Videos folder name and saves nothing', async () => {

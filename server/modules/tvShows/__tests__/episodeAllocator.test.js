@@ -114,4 +114,52 @@ describe('episodeAllocator.assignDateEpisode', () => {
     VideoClassification.create.mockRejectedValue(uniqueError());
     await expect(assign()).rejects.toThrow('Validation error');
   });
+
+  describe('with a preferred number', () => {
+    const preferred = { season: 2024, episode: 3151230 };
+
+    it('stores the preferred number as adopted when it is free', async () => {
+      const result = await assign(undefined, { preferred });
+      expect(VideoClassification.create).toHaveBeenCalledWith(expect.objectContaining({
+        youtube_id: YOUTUBE_ID,
+        season: 2024,
+        episode: 3151230,
+        source: 'adopted',
+        timestamp_source: 'timestamp',
+        file_stem: `S2024E03151230 - Big Build [${YOUTUBE_ID}]`,
+      }));
+      expect(result.fileStem).toBe(`S2024E03151230 - Big Build [${YOUTUBE_ID}]`);
+    });
+
+    it('checks the preferred number among the other videos of its season', async () => {
+      await assign(undefined, { preferred: { season: 2019, episode: 4050000 } });
+      expect(VideoClassification.findAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ show_id: 4, season: 2019 }),
+      }));
+    });
+
+    it('numbers by upload time when another video holds the preferred number', async () => {
+      VideoClassification.findAll.mockResolvedValue([{ episode: 3151230 }]);
+      const result = await assign(undefined, { preferred });
+      expect([result.season, result.episode]).toEqual([2024, 3151200]);
+      expect(VideoClassification.create).toHaveBeenCalledWith(expect.objectContaining({ episode: 3151200, source: 'date' }));
+    });
+
+    it('numbers by upload time when the preferred number is taken meanwhile', async () => {
+      VideoClassification.create.mockRejectedValueOnce(uniqueError());
+      const result = await assign(undefined, { preferred });
+      expect(result.episode).toBe(3151200);
+      expect(VideoClassification.create).toHaveBeenLastCalledWith(expect.objectContaining({ episode: 3151200, source: 'date' }));
+    });
+
+    it('keeps a number the video already holds in the show', async () => {
+      VideoClassification.findByPk.mockResolvedValue({
+        show_id: 4, status: 'assigned', season: 2023, episode: 1010000,
+        file_stem: `S2023E01010000 - Old Title [${YOUTUBE_ID}]`, episode_title: 'Old Title',
+      });
+      const result = await assign(undefined, { preferred });
+      expect(result.episode).toBe(1010000);
+      expect(VideoClassification.create).not.toHaveBeenCalled();
+    });
+  });
 });

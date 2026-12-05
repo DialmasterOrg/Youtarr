@@ -1,8 +1,10 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import TvFolderSetup from '../TvFolderSetup';
+import { SubfolderCreateError } from '../../../../hooks/useSubfolders';
 
 describe('TvFolderSetup', () => {
   const setup = () => {
@@ -78,6 +80,23 @@ describe('TvFolderSetup', () => {
 
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(onSwitch).not.toHaveBeenCalled();
+    expect(screen.queryByText(/That move starts/)).not.toBeInTheDocument();
+  });
+
+  test('names where the move starts when videos still sit in the main folder, with a link to that page', async () => {
+    const refusal =
+      'Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.';
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError(refusal, 'MAIN_FOLDER_IN_USE'))} onSwitch={jest.fn()} />
+      </MemoryRouter>
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(screen.getByText('That move starts on the Library folders page: Settings > Library folders > Add folder.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Library folders' })).toHaveAttribute('href', '/settings/library');
   });
 
   test('shows the server message when the switch is refused', async () => {

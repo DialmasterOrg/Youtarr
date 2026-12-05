@@ -45,7 +45,7 @@ https://github.com/user-attachments/assets/a80548fc-bcf9-4ad0-889c-dbd5aac250ee
 ### Media servers and integrations
 
 - **Library Refresh**: Youtarr refreshes your Plex, Jellyfin, or Emby library after each download, so new videos show up right away
-- **Watch Status Sync**: Pull watched state from Plex, Jellyfin, and Emby for every user on the server, show a Watched chip on listing pages, and filter your library by watched or unwatched. It's one-way; Youtarr never writes back to your servers
+- **Watch Status Sync**: Pull watched state from Plex, Jellyfin, and Emby for every user on the server, show a Watched chip on listing pages, and filter your library by watched or unwatched. Youtarr writes watch state to your servers only to restore it on files it has moved
 - **Sonarr and Radarr**: Add Youtarr to Sonarr or Radarr as an indexer and download client. A search there finds matching YouTube videos, Youtarr downloads the one that gets grabbed, and Sonarr or Radarr imports it into its own library ([guide](docs/SONARR_RADARR.md))
 - **REST API**: Full API with interactive [Swagger/OpenAPI documentation](http://localhost:3087/swagger) for automation and integrations
 - **Dashboards**: Show your library totals and download status in [Homarr](https://homarr.dev) or [LobsterBoard](https://github.com/Curbob/LobsterBoard), or read the same status from any monitoring tool. The key a dashboard stores is read-only and cannot start downloads ([guide](docs/API_INTEGRATION.md#dashboards))

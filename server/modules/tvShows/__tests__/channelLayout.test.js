@@ -62,13 +62,20 @@ describe('channelLayout', () => {
     expect(channelLayout.MESSAGES).toEqual({
       mp3: 'TV shows are video-only. Change this channel\'s download type to Video Only first.',
       running: 'Wait for the current download to finish before switching this channel between Videos and TV show.',
-      hasDownloads: 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.',
+      moveRequired: 'This channel has downloaded videos. Review the move to switch it.',
+      moveRequiredWhenSubscribing: 'This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.',
     });
   });
 
   describe('checkChannelSettingsChange', () => {
     const check = (overrides) => channelLayout.checkChannelSettingsChange({ channel, ...overrides });
     const tvChannel = { ...channel, sub_folder: 'TV Shows' };
+    const moveRequired = (subFolder, message = channelLayout.MESSAGES.moveRequired) => ({
+      status: 409,
+      code: 'REORGANIZE_REQUIRED',
+      message,
+      change: { kind: 'channel', channelId: 'UC1', subFolder },
+    });
 
     test('allows a channel without downloads to move from Videos to a TV folder', async () => {
       await expect(check({ newSubFolder: 'TV Shows', isDownloadRunning: () => false })).resolves.toEqual({
@@ -76,29 +83,39 @@ describe('channelLayout', () => {
       });
     });
 
-    test('refuses a channel with downloads moving from Videos to a TV folder', async () => {
+    test('asks for a move when a Videos channel with downloads switches to a TV folder', async () => {
       Video.count.mockResolvedValue(3);
-      await expect(check({ newSubFolder: 'TV Shows' }))
-        .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.hasDownloads });
+      await expect(check({ newSubFolder: 'TV Shows' })).rejects.toMatchObject(moveRequired('TV Shows'));
     });
 
-    test('refuses a TV channel with downloads moving to a Videos folder', async () => {
+    test('asks for a move when a TV channel with downloads switches to a Videos folder', async () => {
       Video.count.mockResolvedValue(3);
-      await expect(check({ channel: tvChannel, newSubFolder: 'Kids' }))
-        .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.hasDownloads });
+      await expect(check({ channel: tvChannel, newSubFolder: 'Kids' })).rejects.toMatchObject(moveRequired('Kids'));
     });
 
-    test('refuses a TV channel with downloads moving to another TV folder', async () => {
+    test('asks for a move when a TV channel with downloads switches to another TV folder', async () => {
       Video.count.mockResolvedValue(3);
-      await expect(check({ channel: tvChannel, newSubFolder: 'Kids TV' }))
-        .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.hasDownloads });
+      await expect(check({ channel: tvChannel, newSubFolder: 'Kids TV' })).rejects.toMatchObject(moveRequired('Kids TV'));
     });
 
     test('counts an owned episode classified to the channel as a download', async () => {
       Video.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
       VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'abc' }]);
-      await expect(check({ newSubFolder: 'TV Shows' }))
-        .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.hasDownloads });
+      await expect(check({ newSubFolder: 'TV Shows' })).rejects.toMatchObject(moveRequired('TV Shows'));
+    });
+
+    test('tells the subscribe path to subscribe first', async () => {
+      Video.count.mockResolvedValue(3);
+      await expect(check({ newSubFolder: 'TV Shows', subscribing: true }))
+        .rejects.toMatchObject(moveRequired('TV Shows', channelLayout.MESSAGES.moveRequiredWhenSubscribing));
+    });
+
+    test('lets the move itself save the folder of a channel with downloads', async () => {
+      Video.count.mockResolvedValue(3);
+      await expect(check({ newSubFolder: 'TV Shows', reorganizing: true })).resolves.toEqual({
+        oldTvFolder: null, newTvFolder: 'TV Shows', involvesTv: true, folderChanged: true,
+      });
+      expect(Video.count).not.toHaveBeenCalled();
     });
 
     test('refuses a switch while a download runs', async () => {
@@ -106,10 +123,10 @@ describe('channelLayout', () => {
         .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.running });
     });
 
-    test('reports downloads before a running download', async () => {
+    test('asks for a move before reporting a running download', async () => {
       Video.count.mockResolvedValue(3);
       await expect(check({ newSubFolder: 'TV Shows', isDownloadRunning: () => true }))
-        .rejects.toMatchObject({ status: 409, message: channelLayout.MESSAGES.hasDownloads });
+        .rejects.toMatchObject(moveRequired('TV Shows'));
     });
 
     test('leaves a move between Videos folders to the existing checks', async () => {
@@ -366,10 +383,23 @@ describe('channelLayout', () => {
       });
     });
 
-    test('reports a TV channel with downloads as unable to switch', async () => {
+    test('lets a TV channel with downloads switch (through a move)', async () => {
       Video.count.mockResolvedValue(2);
       const state = await channelLayout.getChannelTvState({ ...channel, sub_folder: 'TV Shows' });
-      expect(state).toMatchObject({ layout: 'tv', show: null, hasDownloads: true, canSwitch: false });
+      expect(state).toMatchObject({ layout: 'tv', show: null, hasDownloads: true, canSwitch: true });
+      expect(state).not.toHaveProperty('reorganize');
+    });
+
+    test('carries the channel\'s move state and cannot switch while a move covers it', async () => {
+      const reorganize = { running: true, runId: 4, unmoved: null };
+      const state = await channelLayout.getChannelTvState({ ...channel, sub_folder: 'TV Shows' }, { reorganize });
+      expect(state).toMatchObject({ reorganize, canSwitch: false });
+    });
+
+    test('can switch when its last move left nothing running', async () => {
+      const reorganize = { running: false, runId: null, unmoved: { runId: 3, moved: 5, failed: 2, status: 'partial' } };
+      const state = await channelLayout.getChannelTvState({ ...channel, sub_folder: 'TV Shows' }, { reorganize });
+      expect(state).toMatchObject({ reorganize, canSwitch: true });
     });
 
     test('describes a Videos channel on the default folder', async () => {

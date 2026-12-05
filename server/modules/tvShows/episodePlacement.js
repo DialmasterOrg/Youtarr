@@ -13,7 +13,7 @@ const path = require('path');
 const VideoClassification = require('../../models/videoclassification');
 const TvShow = require('../../models/tvshow');
 const logger = require('../../logger');
-const { isFileForVideo, replaceFileWithRetries, ensureDirWithRetries } = require('../filesystem');
+const { isFileForVideo, replaceFileWithRetries, moveFileNoClobber, pathExists, ensureDirWithRetries } = require('../filesystem');
 const showStore = require('./showStore');
 const { assignDateEpisode, STATUS_ASSIGNED } = require('./episodeAllocator');
 const { seasonFolderName, episodeFileName } = require('./episodeNaming');
@@ -64,6 +64,21 @@ async function planEpisode({ youtubeId, info, channelId, channelRecord, libraryF
   };
 }
 
+// Best effort: a file that cannot go back stays in the season folder, and the
+// original failure is still the one reported.
+async function moveBack(placed, youtubeId) {
+  for (const { from, to } of placed) {
+    try {
+      await moveFileNoClobber(to, from, MOVE_RETRY_OPTIONS);
+    } catch (err) {
+      logger.warn({ err, youtubeId, file: to, sourceFile: from }, '[Post-Process] Could not move an episode file back after a failed move');
+    }
+  }
+  if (placed.length > 0) {
+    logger.warn({ youtubeId, count: placed.length }, '[Post-Process] Moved episode files back to the download folder after a failed move');
+  }
+}
+
 /**
  * Move a video's files from sourceDir into seasonDir under the episode stem.
  * A file of the same name is replaced through a staging file, so the earlier
@@ -71,7 +86,10 @@ async function planEpisode({ youtubeId, info, channelId, channelRecord, libraryF
  * video's other files in the season folder removed: a re-download in another
  * container (.webm) would otherwise become a second version of the episode on
  * Plex and Jellyfin 12. With no file of the video in sourceDir it throws and
- * removes nothing: nothing would replace the earlier files.
+ * removes nothing: nothing would replace the earlier files. When a move fails,
+ * the files this call placed at a name that was free are moved back to
+ * sourceDir (a file that replaced an earlier copy stays) and the error is
+ * rethrown.
  *
  * @returns {Promise<string[]>} The moved files' new names
  */
@@ -83,10 +101,20 @@ async function moveEpisodeFiles({ sourceDir, youtubeId, seasonDir, stem }) {
   await ensureDirWithRetries(seasonDir, MOVE_RETRY_OPTIONS);
 
   const moved = [];
-  for (const file of sources) {
-    const target = episodeFileName(file, youtubeId, stem);
-    await replaceFileWithRetries(path.join(sourceDir, file), path.join(seasonDir, target), MOVE_RETRY_OPTIONS);
-    moved.push(target);
+  // Files that went to a name nothing held before: the only ones a failure puts back.
+  const placedNew = [];
+  try {
+    for (const file of sources) {
+      const target = episodeFileName(file, youtubeId, stem);
+      const targetPath = path.join(seasonDir, target);
+      const isNew = !(await pathExists(targetPath));
+      await replaceFileWithRetries(path.join(sourceDir, file), targetPath, MOVE_RETRY_OPTIONS);
+      moved.push(target);
+      if (isNew) placedNew.push({ from: path.join(sourceDir, file), to: targetPath });
+    }
+  } catch (err) {
+    await moveBack(placedNew, youtubeId);
+    throw err;
   }
 
   const movedNames = new Set(moved);

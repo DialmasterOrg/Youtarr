@@ -25,7 +25,7 @@ const renderDialog = (value: LibraryPageValue = makePageValue({ folders })) => {
 };
 
 describe('StartTvShowsDialog', () => {
-  test('explains TV shows folders and offers the two Youtarr steps, the limit as a note of the second', () => {
+  test('explains TV shows folders and offers the two Youtarr steps, the move as a note of the second', () => {
     renderDialog();
     expect(screen.getByText(/^TV shows folders save each channel as a show: Season folders by upload year/)).toBeInTheDocument();
     expect(screen.getByText('Add a TV shows folder.')).toBeInTheDocument();
@@ -33,7 +33,8 @@ describe('StartTvShowsDialog', () => {
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(items[1]).toHaveTextContent('Switch the channels you want as shows: Channel Settings > TV Show > TV show.');
-    expect(within(items[1]).getByText('A channel that already has downloaded videos cannot be switched yet.')).toHaveClass('text-muted-foreground');
+    expect(within(items[1]).getByText('A channel that already has downloaded videos moves them when it switches; you review the move first.'))
+      .toHaveClass('text-muted-foreground');
     expect(screen.getByText('2 Videos folders in use: __Kids, __Videos.')).toBeInTheDocument();
   });
 
@@ -44,16 +45,25 @@ describe('StartTvShowsDialog', () => {
     expect(value.openAddFolder).toHaveBeenCalledWith('tv');
   });
 
-  test('a used main folder gives the single interim step and no button', () => {
-    renderDialog(makePageValue({ folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })] }));
-    expect(screen.getByText(/^Videos are still saved directly in the downloads folder\./)).toHaveTextContent('Moving them is not available yet.');
-    expect(screen.queryByRole('button', { name: 'Add TV shows folder' })).not.toBeInTheDocument();
+  test('a used main folder gives the single step that starts with the move, with the Add TV shows folder button', async () => {
+    const { onClose, value } = renderDialog(makePageValue({ folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })] }));
+    const list = screen.getAllByRole('list').find((candidate) => within(candidate).queryByText(/^Videos are still saved/)) as HTMLElement;
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent('Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with '
+      + 'moving them into a Videos folder; you review the move first.');
     expect(screen.queryByText('Add a TV shows folder.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument();
+
+    await userEvent.click(within(items[0]).getByRole('button', { name: 'Add TV shows folder' }));
+
+    expect(onClose).toHaveBeenCalled();
+    expect(value.openAddFolder).toHaveBeenCalledWith('tv');
   });
 
   test('a used main folder lists no media server steps and says when they appear', () => {
     renderDialog(makePageValue({ folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })] }));
-    expect(screen.getByText('The steps for your media servers appear here once a TV shows folder can be added.')).toBeInTheDocument();
+    expect(screen.getByText('The steps for your media servers are shown when the move has finished.')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /^On / })).not.toBeInTheDocument();
     expect(screen.queryByText(/library for the new TV shows folder only/)).not.toBeInTheDocument();
   });

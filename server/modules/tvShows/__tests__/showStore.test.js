@@ -105,6 +105,112 @@ describe('showStore', () => {
       TvShow.create.mockRejectedValueOnce(new Error('connection lost'));
       await expect(create()).rejects.toThrow('connection lost');
     });
+
+    describe('for a channel whose show was retired', () => {
+      let retired;
+
+      beforeEach(() => {
+        retired = {
+          id: 9, channel_id: CHANNEL_ID, folder_name: 'Mark Rober', library_folder: 'Old TV',
+          retired_at: new Date('2026-12-01T00:00:00Z'), update: jest.fn(),
+        };
+        TvShow.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(retired);
+      });
+
+      it('brings the retired show back in the new folder instead of creating a second one', async () => {
+        const show = await create();
+        expect(show).toBe(retired);
+        expect(retired.update).toHaveBeenCalledWith({ retired_at: null, library_folder: 'TV Shows', folder_name: 'Mark Rober' });
+        expect(TvShow.create).not.toHaveBeenCalled();
+      });
+
+      it('looks the retired show up by channel and kind', async () => {
+        await create();
+        expect(TvShow.findOne).toHaveBeenLastCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ channel_id: CHANNEL_ID, kind: 'channel' }),
+        }));
+      });
+
+      it('adds the channel id when another show holds the folder name there', async () => {
+        retired.update.mockRejectedValueOnce(uniqueError()).mockResolvedValueOnce(undefined);
+        await create();
+        expect(retired.update).toHaveBeenLastCalledWith(expect.objectContaining({ folder_name: `Mark Rober (${CHANNEL_ID})` }));
+      });
+
+      it('records the Videos folder the channel left', async () => {
+        await create({ previousVideosFolder: 'Kids' });
+        expect(retired.update).toHaveBeenCalledWith(expect.objectContaining({ previous_videos_folder: 'Kids' }));
+      });
+    });
+  });
+
+  describe('planChannelShow', () => {
+    const channel = { channel_id: CHANNEL_ID, title: 'Mark Rober', uploader: 'Mark Rober', folder_name: 'Mark Rober' };
+    const plan = (libraryFolder = 'TV Shows') => showStore.planChannelShow({ channel, libraryFolder });
+    const activeShow = (overrides = {}) => ({
+      id: 3, channel_id: CHANNEL_ID, kind: 'channel', name: 'Mark Rober', folder_name: 'Mark Rober',
+      library_folder: 'TV Shows', retired_at: null, update: jest.fn(), ...overrides,
+    });
+
+    beforeEach(() => {
+      TvShow.findAll.mockResolvedValue([]);
+    });
+
+    it('keeps an active show that is already in the folder', async () => {
+      TvShow.findOne.mockResolvedValueOnce(activeShow({ library_folder: 'tv shows' }));
+      await expect(plan()).resolves.toEqual({
+        action: 'keep', id: 3, name: 'Mark Rober', libraryFolder: 'tv shows', folderName: 'Mark Rober', from: null,
+      });
+    });
+
+    it('moves an active show that is in another folder', async () => {
+      TvShow.findOne.mockResolvedValueOnce(activeShow({ library_folder: 'Kids TV' }));
+      await expect(plan()).resolves.toEqual({
+        action: 'move', id: 3, name: 'Mark Rober', libraryFolder: 'TV Shows', folderName: 'Mark Rober',
+        from: { libraryFolder: 'Kids TV', folderName: 'Mark Rober' },
+      });
+    });
+
+    it('brings back a retired show when the channel has no active one', async () => {
+      TvShow.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(activeShow({ id: 9, library_folder: 'Old TV', retired_at: new Date() }));
+      await expect(plan()).resolves.toEqual({
+        action: 'revive', id: 9, name: 'Mark Rober', libraryFolder: 'TV Shows', folderName: 'Mark Rober', from: null,
+      });
+    });
+
+    it('creates a show when the channel has none', async () => {
+      TvShow.findOne.mockResolvedValue(null);
+      await expect(plan()).resolves.toEqual({
+        action: 'create', id: null, name: 'Mark Rober', libraryFolder: 'TV Shows', folderName: 'Mark Rober', from: null,
+      });
+    });
+
+    it('names the show of a second channel whose name collides in the folder with its channel id', async () => {
+      TvShow.findOne.mockResolvedValue(null);
+      TvShow.findAll.mockResolvedValue([{ id: 4, folder_name: 'mark rober' }]);
+      const planned = await plan();
+      expect(planned.folderName).toBe(`Mark Rober (${CHANNEL_ID})`);
+      expect(TvShow.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { library_folder: 'TV Shows' } }));
+    });
+
+    it('does not count the show\'s own row as taking its name', async () => {
+      TvShow.findOne.mockResolvedValueOnce(activeShow({ library_folder: 'Kids TV' }));
+      TvShow.findAll.mockResolvedValue([{ id: 3, folder_name: 'Mark Rober' }]);
+      await expect(plan()).resolves.toMatchObject({ action: 'move', folderName: 'Mark Rober' });
+    });
+
+    it('writes nothing', async () => {
+      const moving = activeShow({ library_folder: 'Kids TV' });
+      const retired = activeShow({ id: 9, retired_at: new Date() });
+      TvShow.findOne.mockResolvedValueOnce(moving);
+      await plan();
+      TvShow.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(retired);
+      await plan();
+      TvShow.findOne.mockResolvedValue(null);
+      await plan();
+      expect(TvShow.create).not.toHaveBeenCalled();
+      expect([moving.update, retired.update].map((update) => update.mock.calls.length)).toEqual([0, 0]);
+    });
   });
 
   describe('relocateChannelShow', () => {

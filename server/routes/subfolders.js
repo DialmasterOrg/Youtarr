@@ -70,7 +70,7 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    *       200: { description: Already existed with that layout }
    *       201: { description: Created }
    *       400: { description: Invalid name or layout }
-   *       409: { description: "Layout fixed, folder not empty, downloads folder unavailable, or main folder in use (error code in the code field)" }
+   *       409: { description: "Layout fixed, folder not empty, downloads folder unavailable, or main folder in use, or a TV shows folder while a move of downloaded files runs (code REORGANIZE_RUNNING; error code in the code field)" }
    */
   router.post('/api/subfolders', verifyToken, async (req, res) => {
     try {
@@ -155,7 +155,7 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    *       400: { description: Invalid name }
    *       404: { description: "Not found: not registered, not in a Plex mapping, and not the default folder" }
    *       409:
-   *         description: "Blocked, also when a channel or playlist started using the folder during the delete (nothing is changed). error is the first reason; blockers names every one (code channels, playlists, default or files; channels and playlists list at most 20 items, files lists the first-level folders of the videos on record and the untracked entries on disk)"
+   *         description: "Blocked, also when a channel or playlist started using the folder during the delete (nothing is changed), and always while a move of downloaded files runs (then the body is error and code REORGANIZE_RUNNING, with no blockers). error is the first reason; blockers names every one (code channels, playlists, default or files; channels and playlists list at most 20 items, files lists the first-level folders of the videos on record and the untracked entries on disk)"
    *         content:
    *           application/json:
    *             schema:

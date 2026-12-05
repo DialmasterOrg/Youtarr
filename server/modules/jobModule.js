@@ -34,6 +34,7 @@ class JobModule {
     });
 
     jobQueue.listenForDownloadsResumed();
+    jobQueue.listenForReorganizeEnd();
 
     // Schedule a daily backfill from complete.list and run an initial backfill
     jobBackfill.scheduleDailyBackfill();
@@ -103,6 +104,10 @@ class JobModule {
 
   failUnstartedJob(jobId, err) {
     return jobQueue.failUnstartedJob(jobId, err);
+  }
+
+  hasPendingDownloadJobs() {
+    return jobQueue.hasPendingDownloadJobs();
   }
 }
 

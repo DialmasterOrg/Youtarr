@@ -79,7 +79,7 @@ A channel saved in a TV shows folder is stored as a TV show: a show folder, a `S
 ### Step 1: Create the folder and switch a channel
 
 1. In Youtarr, create a TV shows folder: Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show.
-2. Switch a channel to it in Channel Settings > TV Show. For now only a channel with no downloaded videos can be switched.
+2. Switch a channel to it in Channel Settings > TV Show. A channel that already has downloaded videos moves them when it switches; you review the move first (see [Moving Existing Downloads](../USAGE_GUIDE.md#moving-existing-downloads)).
 
 ### Step 2: Create the library in Plex
 
@@ -107,6 +107,21 @@ Once the library exists, Youtarr maps the folder to it, so new episodes refresh 
 Settings > Library folders checks each connected server and lists what is missing or wrong for every folder: no library yet, a library of the wrong type, an agent that matches shows online, or another library that covers the same folder. Channel Settings > TV Show shows the same checks for the channel's folder.
 
 **Note:** Avoid a library that includes a TV shows folder from a parent folder, such as a "YouTube - All" library on your whole downloads folder. Plex shows every episode there a second time.
+
+### After a main folder move
+
+If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). A Plex library on your whole downloads folder then has to show your Videos folders instead, or Plex shows every episode of the new TV shows folder a second time. Do these steps once the move has finished. The move's result lists them with your library's name and the paths as Plex sees them, each with a copy button:
+
+1. In Plex: Settings > Manage > Libraries, your library > Edit Library > Add folders. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
+2. Create the TV Shows library for the new TV shows folder, as in [Step 2](#step-2-create-the-library-in-plex).
+
+The result marks the library edit **To do** or **Done**; **Check again** asks Plex again.
+
+### Watch state after a move
+
+Plex keeps watch state when a file moves inside one library. The main folder move with one library on your whole downloads folder loses nothing on Plex (the review says "Plex keeps watch state through this move."), and narrowing that library afterwards keeps it too.
+
+A channel switched between Videos and TV show moves into another library, where Plex sees new items. Once Plex has scanned them, Youtarr restores the played state and resume position of the Plex owner account; other Plex accounts are not restored on Plex ("Only the Plex owner's watch state is restored on Plex."). Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync, and gives up after 14 days. See [Watch state after a move](../USAGE_GUIDE.md#watch-state-after-a-move).
 
 ### Plex TV Series filename preset
 
@@ -163,7 +178,7 @@ For how syncing, ordering, and playlist updates work across all servers, see [Me
 
 ## Watch Status Sync
 
-The same Plex connection you set up above also enables watch status sync: on a schedule (every 4 hours by default), Youtarr pulls per-video watch state from Plex and shows it as Watched chips and filters on its listing pages. The sync is one-way; Youtarr never marks anything watched on Plex.
+The same Plex connection you set up above also enables watch status sync: on a schedule (every 4 hours by default), Youtarr pulls per-video watch state from Plex and shows it as Watched chips and filters on its listing pages. Youtarr only reads it, except after a move of your downloads, when it restores the owner's watch state on the moved videos (see [Watch state after a move](#watch-state-after-a-move)).
 
 A couple of Plex-specific details:
 

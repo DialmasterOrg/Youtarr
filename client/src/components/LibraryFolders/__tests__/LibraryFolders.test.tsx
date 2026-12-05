@@ -1,9 +1,11 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import LibraryFolders from '..';
 import { DEFAULT_CONFIG } from '../../../config/configSchema';
+import WebSocketContext from '../../../contexts/WebSocketContext';
+import { createMockWebSocketContext, deliverSocketMessage } from '../../../test-utils';
 import { TooltipProvider } from '../../ui/tooltip';
 import type { LibraryFolder } from '../../../types/tvShows';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
@@ -14,6 +16,30 @@ import { useMediaServerStatus } from '../../../hooks/useMediaServerStatus';
 import { useContainerWidth } from '../../../hooks/useContainerWidth';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 
+jest.mock('axios', () => ({ get: jest.fn() }));
+const axios = require('axios');
+const SUMMARY_URL = '/api/tv/reorganize/summary';
+const mockMoveFinished = jest.fn();
+const mockClosedWhileRunning = jest.fn();
+const mockFinishedRun = {
+  id: 3, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 1, moved: 1, failed: 0, error: null,
+  startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: { target: 'Videos', tvFolder: 'Shows', tvFolderCreated: true },
+};
+
+jest.mock('../../shared/Reorganize', () => ({
+  ...jest.requireActual('../../shared/Reorganize'),
+  ReorganizeDialog: ({ change, initialRunId, onStarted, onFinished, onClose }: {
+    change: { tvFolder?: string } | null; initialRunId?: number | null; onStarted?: (runId: number, started: unknown) => void;
+    onFinished?: (run: unknown) => void; onClose: () => void;
+  }) => {
+    const React = require('react');
+    return React.createElement('div', null,
+      React.createElement('p', null, change ? `move review ${change.tvFolder}` : `move run ${initialRunId}`),
+      React.createElement('button', { type: 'button', onClick: () => onStarted?.(3, change) }, 'Start move'),
+      React.createElement('button', { type: 'button', onClick: () => onFinished?.(mockFinishedRun) }, 'Finish move'),
+      React.createElement('button', { type: 'button', onClick: onClose }, 'Close move'));
+  },
+}));
 jest.mock('../../../hooks/useLibraryFolders', () => ({ useLibraryFolders: jest.fn(), LIBRARY_FOLDERS_UPDATED_EVENT: 'library-folders-updated' }));
 jest.mock('../../../hooks/useLibraryCheck', () => ({ useLibraryCheck: jest.fn() }));
 jest.mock('../../../hooks/useMediaServerStatus', () => ({ useMediaServerStatus: jest.fn() }));
@@ -28,7 +54,14 @@ jest.mock('../components/FolderInspector', () => ({ FolderInspector: ({ folder: 
   return React.createElement('div', null,
     React.createElement('p', null, `inspector ${selected.name || 'main'}`),
     React.createElement('p', null, `focus target ${target}`),
-    React.createElement('button', { type: 'button', onClick: () => page.openDelete(selected) }, 'Open delete'));
+    React.createElement('button', { type: 'button', onClick: () => page.openDelete(selected) }, 'Open delete'),
+    React.createElement('button', { type: 'button', onClick: () => page.openRun(5) }, 'Open last move'),
+    React.createElement('button', {
+      type: 'button',
+      onClick: () => page.reviewMove({ kind: 'mainFolder', tvFolder: 'Shows' }, {
+        onFinished: mockMoveFinished, onClosedWhileRunning: mockClosedWhileRunning,
+      }),
+    }, 'Review a move'));
 } }));
 jest.mock('../components/dialogs/DeleteFolderDialog', () => ({
   DeleteFolderDialog: ({ folder: target, onDeleted }: { folder: LibraryFolder; onDeleted: (deleted: LibraryFolder, stepServers?: string[]) => void }) => {
@@ -52,17 +85,26 @@ const page = (
     deploymentEnvironment={{ isWsl: false, timezone: 'UTC' }} plexLibraries={[]} setSnackbar={setSnackbar} />
 );
 
+let socket = createMockWebSocketContext();
+
 function pageAt(path: string) {
   return (
     <MemoryRouter initialEntries={[path]}>
-      <TooltipProvider>
-        <Routes>
-          <Route path="/settings/library/*" element={page} />
-        </Routes>
-      </TooltipProvider>
+      <WebSocketContext.Provider value={socket}>
+        <TooltipProvider>
+          <Routes>
+            <Route path="/settings/library/*" element={page} />
+          </Routes>
+        </TooltipProvider>
+      </WebSocketContext.Provider>
     </MemoryRouter>
   );
 }
+
+const progress = (kind: string, status: string) => ({
+  type: 'reorganizeProgress',
+  payload: { runId: 3, kind, scope: kind === 'mainFolder' ? '' : 'UC1', label: 'x', status, total: 2, moved: 1, failed: 0 },
+});
 
 function HistoryBack() {
   const navigate = useNavigate();
@@ -86,6 +128,167 @@ describe('LibraryFolders page', () => {
     (useLibraryCheck as jest.Mock).mockReturnValue(checkResult({ servers: [], folders: [] }));
     (useMediaServerStatus as jest.Mock).mockReturnValue({ status: { plex: false, jellyfin: false, emby: false }, loading: false });
     (useMediaQuery as jest.Mock).mockReturnValue(false);
+    axios.get.mockReset();
+    // The summary never answers here: the request is what these tests check, and an answer after a test ends is an act warning.
+    axios.get.mockReturnValue(new Promise(() => undefined));
+    mockMoveFinished.mockReset();
+    mockClosedWhileRunning.mockReset();
+    socket = createMockWebSocketContext();
+  });
+
+  const summaryCalls = () => axios.get.mock.calls.filter(([url]: [string]) => url === SUMMARY_URL);
+
+  test('opening the page requests the move summary once', async () => {
+    renderAt('/settings/library', 1100);
+    await screen.findByText('inspector Kids');
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
+    expect(summaryCalls()[0]).toEqual([SUMMARY_URL, { headers: { 'x-access-token': 'token' } }]);
+  });
+
+  test('View the last move shows that move, and closing it closes it', async () => {
+    renderAt('/settings/library', 1100);
+    await userEvent.click(await screen.findByRole('button', { name: 'Open last move' }));
+    expect(screen.getByText('move run 5')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close move' }));
+    expect(screen.queryByText('move run 5')).not.toBeInTheDocument();
+  });
+
+  const listen = () => {
+    const folders = jest.fn();
+    const subfolders = jest.fn();
+    window.addEventListener('library-folders-updated', folders);
+    window.addEventListener('subfolders-updated', subfolders);
+    return {
+      folders, subfolders,
+      stop: () => {
+        window.removeEventListener('library-folders-updated', folders);
+        window.removeEventListener('subfolders-updated', subfolders);
+      },
+    };
+  };
+
+  describe('a move that finishes', () => {
+    test('reviewed on this page, it reloads the folders once and reports the run to the caller', async () => {
+      renderAt('/settings/library', 1100);
+      await userEvent.click(await screen.findByRole('button', { name: 'Review a move' }));
+      expect(screen.getByText('move review Shows')).toBeInTheDocument();
+      const events = listen();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Finish move' }));
+
+      expect(events.folders).toHaveBeenCalledTimes(1);
+      expect(events.subfolders).toHaveBeenCalledTimes(1);
+      expect(mockMoveFinished).toHaveBeenCalledWith(mockFinishedRun);
+      events.stop();
+    });
+
+    test('only viewed, it reloads nothing', async () => {
+      renderAt('/settings/library', 1100);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open last move' }));
+      const events = listen();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Finish move' }));
+
+      expect(events.folders).not.toHaveBeenCalled();
+      expect(events.subfolders).not.toHaveBeenCalled();
+      events.stop();
+    });
+  });
+
+  describe('progress messages', () => {
+    test.each(['completed', 'partial', 'failed'])('a %s main folder move reloads the folder list with the move dialog closed', async (status) => {
+      renderAt('/settings/library', 1100);
+      await screen.findByText('inspector Kids');
+      const events = listen();
+
+      act(() => deliverSocketMessage(socket, progress('mainFolder', status)));
+
+      expect(events.folders).toHaveBeenCalledTimes(1);
+      expect(events.subfolders).toHaveBeenCalledTimes(1);
+      events.stop();
+    });
+
+    test('a running main folder move reloads nothing', async () => {
+      renderAt('/settings/library', 1100);
+      await screen.findByText('inspector Kids');
+      const events = listen();
+
+      act(() => deliverSocketMessage(socket, progress('mainFolder', 'running')));
+
+      expect(events.folders).not.toHaveBeenCalled();
+      expect(events.subfolders).not.toHaveBeenCalled();
+      expect(summaryCalls()).toHaveLength(1);
+      events.stop();
+    });
+
+    test('a finished channel move does not reload the folder list', async () => {
+      renderAt('/settings/library', 1100);
+      await screen.findByText('inspector Kids');
+      const events = listen();
+
+      act(() => deliverSocketMessage(socket, progress('channel', 'completed')));
+
+      expect(events.folders).not.toHaveBeenCalled();
+      expect(events.subfolders).not.toHaveBeenCalled();
+      events.stop();
+    });
+
+    test('a reconnect reloads no folder list', async () => {
+      renderAt('/settings/library', 1100);
+      await screen.findByText('inspector Kids');
+      const events = listen();
+
+      act(() => deliverSocketMessage(socket, { type: 'connectionRestored' }));
+
+      expect(events.folders).not.toHaveBeenCalled();
+      events.stop();
+    });
+  });
+
+  describe('closing the move dialog', () => {
+    const openReview = async () => {
+      renderAt('/settings/library', 1100);
+      await userEvent.click(await screen.findByRole('button', { name: 'Review a move' }));
+    };
+    const click = (name: string) => userEvent.click(screen.getByRole('button', { name }));
+
+    test('while the move it started runs tells the caller', async () => {
+      await openReview();
+      await click('Start move');
+      await click('Close move');
+      expect(mockClosedWhileRunning).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('move review Shows')).not.toBeInTheDocument();
+    });
+
+    test('before the move starts (Cancel on the review) does not', async () => {
+      await openReview();
+      await click('Close move');
+      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
+    });
+
+    test('after the move finished does not', async () => {
+      await openReview();
+      await click('Start move');
+      await click('Finish move');
+      await click('Close move');
+      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
+    });
+
+    test('while a Retry of the finished move runs tells the caller', async () => {
+      await openReview();
+      await click('Start move');
+      await click('Finish move');
+      act(() => deliverSocketMessage(socket, progress('mainFolder', 'running')));
+      await click('Close move');
+      expect(mockClosedWhileRunning).toHaveBeenCalledTimes(1);
+    });
+
+    test('a main folder move running elsewhere while the review is open is not this one', async () => {
+      await openReview();
+      act(() => deliverSocketMessage(socket, progress('mainFolder', 'running')));
+      await click('Close move');
+      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
+    });
   });
 
   test('narrow: Back returns to the list and focuses the folder\'s row', async () => {

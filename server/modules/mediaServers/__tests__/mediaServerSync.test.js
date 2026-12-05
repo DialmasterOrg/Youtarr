@@ -1092,6 +1092,72 @@ describe('mediaServerSync', () => {
     });
   });
 
+  describe('while downloads are being moved', () => {
+    let reorganizeLock;
+    let token;
+
+    beforeEach(() => {
+      reorganizeLock = require('../../reorganize/reorganizeLock');
+      token = reorganizeLock.acquire({ label: 'Chan' });
+      Playlist.findByPk.mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+      reorganizeLock.release(token);
+    });
+
+    const settle = async () => {
+      for (let tick = 0; tick < 5; tick += 1) await new Promise(setImmediate);
+    };
+
+    test('a sync asked for resolves without contacting a server', async () => {
+      await mediaServerSync.syncPlaylist(7);
+
+      expect(Playlist.findByPk).not.toHaveBeenCalled();
+      expect(serverRegistry.getEnabledAdapters).not.toHaveBeenCalled();
+    });
+
+    test('the sync runs once the move ends', async () => {
+      await mediaServerSync.syncPlaylist(7);
+
+      reorganizeLock.release(token);
+      await settle();
+
+      expect(Playlist.findByPk).toHaveBeenCalledTimes(1);
+      expect(Playlist.findByPk).toHaveBeenCalledWith(7);
+    });
+
+    test('two requests for the same playlist run once after the move', async () => {
+      await Promise.all([mediaServerSync.syncPlaylist(7), mediaServerSync.syncPlaylist(7)]);
+      await mediaServerSync.syncPlaylist(7);
+
+      reorganizeLock.release(token);
+      await settle();
+
+      expect(Playlist.findByPk).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('isAnySyncInFlight', () => {
+    test('is true only while some playlist sync runs', async () => {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      Playlist.findByPk.mockImplementation(async () => {
+        await gate;
+        return null;
+      });
+
+      expect(mediaServerSync.isAnySyncInFlight()).toBe(false);
+      const run = mediaServerSync.syncPlaylist(7);
+      const during = mediaServerSync.isAnySyncInFlight();
+      release();
+      await run;
+
+      expect(during).toBe(true);
+      expect(mediaServerSync.isAnySyncInFlight()).toBe(false);
+    });
+  });
+
   describe('playlistSyncUpdated broadcast', () => {
     const broadcastFor = (id) => ['broadcast', null, 'playlists', 'playlistSyncUpdated', { playlistDbId: id }];
 

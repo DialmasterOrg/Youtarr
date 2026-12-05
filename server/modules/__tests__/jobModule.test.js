@@ -351,6 +351,7 @@ describe('JobModule', () => {
       ['addOrUpdateJob', 'jobQueue', 3],
       ['startNextJob', 'jobQueue', 0],
       ['failUnstartedJob', 'jobQueue', 2],
+      ['hasPendingDownloadJobs', 'jobQueue', 0],
     ])('%s is answered by %s', async (method, ownerName, argCount) => {
       // Let the startup load and queue scan finish before swapping methods.
       await new Promise(resolve => setTimeout(resolve, 10));

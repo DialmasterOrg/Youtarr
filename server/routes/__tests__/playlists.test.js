@@ -1291,6 +1291,87 @@ describe('PUT /api/playlists/:playlistId/settings', () => {
   });
 });
 
+describe('while a move covers every folder', () => {
+  const MOVING = { error: 'Downloads are being moved. Try again when that finishes.', code: 'REORGANIZE_RUNNING' };
+  const reorganizeLock = require('../../modules/reorganize/reorganizeLock');
+  let token;
+  let deps;
+  let playlist;
+
+  beforeEach(() => {
+    token = reorganizeLock.acquire({ label: 'the main folder' });
+    reorganizeLock.setScope(token, { everything: true });
+    deps = buildDeps();
+    playlist = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(playlist);
+  });
+
+  afterEach(() => {
+    reorganizeLock.release(token);
+  });
+
+  const call = async (method, path, req) => {
+    const res = createResponse();
+    await getHandler(method, path, deps)({ log: loggerMock, params: { playlistId: 'PLtest123' }, ...req }, res);
+    return res;
+  };
+
+  test('a settings save that writes default_sub_folder answers the lock\'s 409', async () => {
+    const res = await call('put', '/api/playlists/:playlistId/settings', { body: { default_sub_folder: 'Kids', video_quality: '720' } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('a settings save without default_sub_folder saves', async () => {
+    await call('put', '/api/playlists/:playlistId/settings', { body: { video_quality: '720' } });
+
+    expect(playlist.update).toHaveBeenCalledWith({ video_quality: '720' });
+  });
+
+  test('an unfollow answers the lock\'s 409', async () => {
+    const res = await call('delete', '/api/playlists/:playlistId', {});
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('turning a playlist off answers the lock\'s 409', async () => {
+    const res = await call('patch', '/api/playlists/:playlistId', { body: { enabled: false } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('other playlist flags still save', async () => {
+    await call('patch', '/api/playlists/:playlistId', { body: { sync_to_plex: true } });
+
+    expect(playlist.update).toHaveBeenCalledWith({ sync_to_plex: true });
+  });
+
+  test('subscribing answers the lock\'s 409 before asking YouTube', async () => {
+    const res = await call('post', '/api/playlists', { body: { url: 'https://youtube.com/playlist?list=PLtest' } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(deps.playlistModule.getPlaylistInfo).not.toHaveBeenCalled();
+    expect(deps.playlistModule.upsertPlaylist).not.toHaveBeenCalled();
+  });
+
+  test('a move that covers only a channel refuses none of them', async () => {
+    reorganizeLock.release(token);
+    token = reorganizeLock.acquire({ label: 'Chan' });
+    reorganizeLock.setScope(token, { channelIds: ['UC1'] });
+
+    await call('delete', '/api/playlists/:playlistId', {});
+
+    expect(playlist.update).toHaveBeenCalledWith({ enabled: false });
+  });
+});
+
 describe('GET /api/playlists/:playlistId/videos', () => {
   test('returns paginated videos for a playlist', async () => {
     const deps = buildDeps();

@@ -16,7 +16,9 @@ const infoJsonCachePruner = require('./infoJsonCachePruner');
 const { slimInfoJson } = require('./infoJsonSlimmer');
 const scheduledTaskRuns = require('./scheduledTaskRuns');
 const rescanRunSummary = require('./rescanRunSummary');
-const { AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, ARR_STAGING_DIR_NAME } = require('./filesystem/constants');
+const {
+  AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, ARR_STAGING_DIR_NAME, NO_CLOBBER_STAGING_SUFFIX,
+} = require('./filesystem/constants');
 const { probeVideoDimensions } = require('./resolutionTier');
 const createLimiter = require('./subscriptionImport/concurrencyLimiter');
 const { isRescanCandidate, resolveRescanUpdate } = require('./rescanRowUpdate');
@@ -27,6 +29,7 @@ const {
 } = require('./libraryRootCheck');
 const { loadMissingGate } = require('./rescanMissingGate');
 const storageGuard = require('./storageGuard');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const { REMOVAL_STATES, stateWhere, notStateWhere } = require('./videoRemovalState');
 
 const { EXISTENCE } = youtubeExistenceCheck;
@@ -534,6 +537,9 @@ class VideosModule {
         // Hardlinks staged for Sonarr and Radarr are not library files: a
         // row must never be repointed at one.
         if (entry.name === ARR_STAGING_DIR_NAME) continue;
+        // Nor is the staging copy of a folder a move copies across drives,
+        // left behind when recovery gave up.
+        if (entry.name.endsWith(NO_CLOBBER_STAGING_SUFFIX)) continue;
         await this.scanForVideoFiles(fullPath, fileMap, duplicates, problems, onFolderScanned);
         continue;
       }
@@ -690,6 +696,12 @@ class VideosModule {
     if (this._backfillRunning) {
       logger.info({ trigger }, 'Backfill already running, skipping');
       return { skipped: true, reason: 'already-running' };
+    }
+    // A move of downloaded files changes the paths the scan reads; the startup
+    // pass checks here, scheduled runs are refused by the task manager.
+    if (reorganizeLock.isActive()) {
+      logger.info({ trigger }, 'Downloads are being moved; skipping the rescan');
+      return { skipped: true, reason: reorganizeLock.REORGANIZE_BLOCK_REASON };
     }
     this._backfillRunning = true;
 

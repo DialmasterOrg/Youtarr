@@ -23,6 +23,8 @@ const ArrBridgeGrab = require('./arrbridgegrab');
 const ArrBridgeSearch = require('./arrbridgesearch');
 const TvShow = require('./tvshow');
 const VideoClassification = require('./videoclassification');
+const ReorganizeRun = require('./reorganizerun');
+const WatchStatusHold = require('./watchstatushold');
 
 Job.hasMany(JobVideo, { foreignKey: 'job_id', as: 'jobVideos' });
 Job.hasMany(JobVideoDownload, { foreignKey: 'job_id', as: 'jobVideoDownloads' });
@@ -83,4 +85,6 @@ module.exports = {
   ArrBridgeSearch,
   TvShow,
   VideoClassification,
+  ReorganizeRun,
+  WatchStatusHold,
 };

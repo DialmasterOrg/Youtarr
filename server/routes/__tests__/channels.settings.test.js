@@ -15,9 +15,9 @@ const { findRouteHandler } = require('../../__tests__/testUtils');
 
 const PATH = '/api/channels/:channelId/settings';
 const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
-const HAS_DOWNLOADS_MESSAGE = 'This channel already has downloaded videos. Moving them between Videos and TV shows is not available yet.';
+const DOWNLOAD_RUNNING_MESSAGE = 'Wait for the current download to finish before switching this channel between Videos and TV show.';
 
-const jobModule = { getInProgressJobId: jest.fn() };
+const jobModule = { getInProgressJobId: jest.fn(), hasPendingDownloadJobs: jest.fn().mockReturnValue(false) };
 
 const createResponse = () => {
   const res = {};
@@ -86,16 +86,55 @@ describe('PUT /api/channels/:channelId/settings', () => {
     expect(isDownloadRunning()).toBe(true);
   });
 
-  test('answers 409 with the message when the layout guard refuses the change', async () => {
+  test('counts a queued download job as a running download', async () => {
+    channelSettingsModule.updateChannelSettings.mockResolvedValue({ settings: {} });
+    jobModule.getInProgressJobId.mockReturnValue(null);
+    jobModule.hasPendingDownloadJobs.mockReturnValue(true);
+
+    await getHandler()(request({ sub_folder: 'TV Shows' }), createResponse());
+
+    const { isDownloadRunning } = channelSettingsModule.updateChannelSettings.mock.calls[0][2];
+    expect(isDownloadRunning()).toBe(true);
+    jobModule.hasPendingDownloadJobs.mockReturnValue(false);
+  });
+
+  test('answers 409 with the code and change when the change needs a move', async () => {
+    const message = 'This channel has downloaded videos. Review the move to switch it.';
+    const change = { kind: 'channel', channelId: 'UC123', subFolder: 'TV Shows' };
     channelSettingsModule.updateChannelSettings.mockRejectedValue(
-      Object.assign(new Error(HAS_DOWNLOADS_MESSAGE), { status: 409 })
+      Object.assign(new Error(message), { status: 409, code: 'REORGANIZE_REQUIRED', change })
     );
     const res = createResponse();
 
     await getHandler()(request({ sub_folder: 'TV Shows' }), res);
 
     expect(res.status).toHaveBeenCalledWith(409);
-    expect(res.json).toHaveBeenCalledWith({ error: HAS_DOWNLOADS_MESSAGE });
+    expect(res.json).toHaveBeenCalledWith({ error: message, code: 'REORGANIZE_REQUIRED', change });
+  });
+
+  test('answers 409 with the code while a move covers the channel', async () => {
+    const message = 'This channel\'s downloads are being moved. Try again when that finishes.';
+    channelSettingsModule.updateChannelSettings.mockRejectedValue(
+      Object.assign(new Error(message), { status: 409, code: 'REORGANIZE_RUNNING' })
+    );
+    const res = createResponse();
+
+    await getHandler()(request({ video_quality: '720' }), res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({ error: message, code: 'REORGANIZE_RUNNING' });
+  });
+
+  test('answers 409 with the message when the layout guard refuses the change', async () => {
+    channelSettingsModule.updateChannelSettings.mockRejectedValue(
+      Object.assign(new Error(DOWNLOAD_RUNNING_MESSAGE), { status: 409 })
+    );
+    const res = createResponse();
+
+    await getHandler()(request({ sub_folder: 'TV Shows' }), res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({ error: DOWNLOAD_RUNNING_MESSAGE });
   });
 
   test('still answers 409 while downloads for the channel are in progress', async () => {

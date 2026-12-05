@@ -7,8 +7,10 @@ const channelProvisioning = require('./channelProvisioning');
 const tabDownloadStats = require('./tabDownloadStats');
 const m3uGenerator = require('../m3uGenerator');
 const channelFolders = require('../tvShows/channelFolders');
+const channelLayout = require('../tvShows/channelLayout');
 const libraryLayouts = require('../tvShows/libraryLayouts');
 const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
+const reorganizeLock = require('../reorganize/reorganizeLock');
 
 const SUB_FOLDER_DEFAULT_KEY = '__default__';
 // The largest page size the client offers (ALLOWED_PAGE_SIZES in
@@ -27,6 +29,21 @@ function withoutUnchangedSubFolder(settings, channel) {
   const rest = { ...settings };
   delete rest.sub_folder;
   return rest;
+}
+
+/**
+ * Refuse an existing channel's add-item settings the way the save would: while
+ * a move covers the channel, or when the change needs a move (throws with .status).
+ */
+async function checkAddSettings(channel, settings) {
+  reorganizeLock.assertChannelFree(channel.channel_id);
+  const saved = withoutUnchangedSubFolder(settings, channel);
+  await channelLayout.checkChannelSettingsChange({
+    channel,
+    newSubFolder: saved.sub_folder === undefined ? undefined : (saved.sub_folder ? saved.sub_folder.trim() : null),
+    newAudioFormat: saved.audio_format,
+    subscribing: true,
+  });
 }
 
 class ChannelCatalog {
@@ -288,9 +305,11 @@ class ChannelCatalog {
       const toEnable = desiredUrls.filter((url) => existingMap.get(url) !== true);
 
       const desiredSet = new Set(desiredUrls);
-      const toDisable = existing
-        .filter((c) => c.enabled === true && !desiredSet.has(c.url))
-        .map((c) => c.url);
+      const disabling = existing.filter((c) => c.enabled === true && !desiredSet.has(c.url));
+      const toDisable = disabling.map((c) => c.url);
+
+      // Before any write, so a refused list changes nothing.
+      this._assertChangesFree(toEnable.length + toDisable.length, disabling.map((c) => c.channel_id));
 
       for (const url of toEnable) {
         // Pass enableChannel=true when getting channel info for new/disabled channels
@@ -307,8 +326,46 @@ class ChannelCatalog {
         await this._disableChannelsByUrl(toDisable);
       }
     } catch (err) {
+      // A move's refusal reaches the caller; any other failure is only logged.
+      if (err && err.code === reorganizeLock.REORGANIZE_RUNNING_CODE) throw err;
       logger.error({ err }, 'Error updating channels in database');
     }
+  }
+
+  /**
+   * While a move of downloaded files runs, refuse disabling a channel it
+   * covers, or any change while it covers everything. A synchronous lock read.
+   * @param {number} changeCount - Channels the call would enable or disable
+   * @param {string[]} disablingChannelIds - Channels the call would disable
+   * @throws {Error} The lock's 409 (status, code REORGANIZE_RUNNING)
+   */
+  _assertChangesFree(changeCount, disablingChannelIds) {
+    if (reorganizeLock.coversEverything() && changeCount > 0) reorganizeLock.assertInactive();
+    for (const channelId of disablingChannelIds) reorganizeLock.assertChannelFree(channelId);
+  }
+
+  /**
+   * _assertChangesFree for a delta, which names its disables by URL only.
+   * Reads nothing while no move runs.
+   */
+  async _assertDeltaFree(toEnable, toDisable) {
+    if (!reorganizeLock.isActive()) return;
+    const disabling = toDisable.length > 0 && !reorganizeLock.coversEverything()
+      ? await Channel.findAll({ where: { url: toDisable }, attributes: ['channel_id'] })
+      : [];
+    this._assertChangesFree(toEnable.length + toDisable.length, disabling.map((channel) => channel.channel_id));
+  }
+
+  /** The channel row an add item names, by URL and then by channel_id; null when neither is stored. */
+  async _findAddItemChannel({ url, channel_id }) {
+    let foundChannel = null;
+    if (url) {
+      foundChannel = await Channel.findOne({ where: { url } });
+    }
+    if (!foundChannel && channel_id) {
+      foundChannel = await Channel.findOne({ where: { channel_id } });
+    }
+    return foundChannel;
   }
 
   /**
@@ -319,11 +376,12 @@ class ChannelCatalog {
    * @param {Array<string>} [options.disableUrls=[]] - Channel URLs to disable
    * @param {Object} [options.channelSettingsModule] - Validates and applies add-item settings; passed at call time
    *   to keep channelSettingsModule (and its model graph) out of the channel module's require chain
-   * @param {() => boolean} [options.isDownloadRunning] - Refuses switching a channel between Videos and TV show while true
    * @returns {Promise<void>}
-   * @throws {Error} code INVALID_CHANNEL_SETTINGS when any add item's settings are invalid; nothing is changed
+   * @throws {Error} code INVALID_CHANNEL_SETTINGS when any add item's settings are invalid; nothing is changed.
+   *   A 409 (status, code) while a move covers a channel of the delta, or when an existing channel's settings
+   *   need a move; nothing is changed
    */
-  async updateChannelsByDelta({ enableUrls = [], disableUrls = [], channelSettingsModule, isDownloadRunning } = {}) {
+  async updateChannelsByDelta({ enableUrls = [], disableUrls = [], channelSettingsModule } = {}) {
     // Handle both string URLs and objects with url/channel_id/settings
     const toEnable = (enableUrls || []).map((item) => {
       if (typeof item === 'string') {
@@ -354,21 +412,19 @@ class ChannelCatalog {
       new Set((disableUrls || []).map((u) => (u || '').trim()).filter(Boolean))
     );
 
+    // Every refusal is found before the first write, so a refused delta
+    // changes nothing.
+    await this._assertDeltaFree(toEnable, toDisable);
+    const resolved = [];
+    for (const item of toEnable) {
+      const foundChannel = await this._findAddItemChannel(item);
+      if (foundChannel && item.settings) await checkAddSettings(foundChannel, item.settings);
+      resolved.push({ ...item, foundChannel });
+    }
+
     try {
-      for (const { url, channel_id, settings } of toEnable) {
-        let foundChannel = null;
-
-        // First try to find by URL
-        if (url) {
-          foundChannel = await Channel.findOne({ where: { url } });
-        }
-
-        // If not found by URL and we have a channel_id, try that
-        if (!foundChannel && channel_id) {
-          foundChannel = await Channel.findOne({ where: { channel_id } });
-        }
-
-        // If still not found, as a last resort fetch from YouTube
+      for (const { url, channel_id, settings, foundChannel } of resolved) {
+        // If not found, as a last resort fetch from YouTube
         // This should rarely happen - only if channel was somehow deleted or never added
         if (!foundChannel) {
           logger.warn({ url, channel_id }, 'Channel not found in database, fetching from YouTube');
@@ -381,7 +437,7 @@ class ChannelCatalog {
               await channelSettingsModule.updateChannelSettings(
                 channelInfo.id,
                 withoutUnchangedSubFolder(settings, provisioned),
-                { isDownloadRunning }
+                { subscribing: true }
               );
             }
             await Channel.update({ enabled: true }, { where: { channel_id: channelInfo.id } });
@@ -394,7 +450,7 @@ class ChannelCatalog {
             await channelSettingsModule.updateChannelSettings(
               foundChannel.channel_id,
               withoutUnchangedSubFolder(settings, foundChannel),
-              { isDownloadRunning }
+              { subscribing: true }
             );
           }
           await foundChannel.update({ enabled: true });

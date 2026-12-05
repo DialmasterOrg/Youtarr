@@ -12,7 +12,7 @@ export const NO_SERVERS_INTRO = "No media server is connected, so Youtarr can't 
   + 'by hand keep working; connecting Plex, Jellyfin or Emby lets Youtarr check them.';
 export const MAIN_ACTIVE_WITH_SUBFOLDERS = 'Channels save straight into the main folder, and you also use subfolders. That works while every '
   + 'folder is a Videos folder: one library on the whole downloads folder shows them all. Before a TV shows folder can be added, '
-  + 'what is saved here has to move into a Videos folder. Moving it is not available yet.';
+  + 'what is saved here moves into a Videos folder. Adding a TV shows folder starts that move, and you review it first.';
 
 export type IntroLink = { kind: 'startTv' } | { kind: 'folder'; folder: string };
 
@@ -148,16 +148,8 @@ export function statusDescription(status: ServerStatus): string {
     : `${status.name}: OK, ${holder.name}.`;
 }
 
-const OVERLAP_EDIT_STEPS: Record<MediaServerType, (libraryName: string, location: string) => string> = {
-  plex: (libraryName, location) => `In Plex: Settings > Manage > Libraries, ${libraryName} > Edit Library > Add folders. Remove ${location}.`,
-  jellyfin: (libraryName, location) => `In Jellyfin: Dashboard > Libraries, ${libraryName} > Manage library. Under Folders, remove ${location}.`,
-  emby: (libraryName, location) => `In Emby: Settings > Library, ${libraryName} > Edit. Under Folders, remove ${location}.`,
-};
-
-/** The overlap fix's first step: where the library's folders are edited on this server, and which folder goes. */
-export function overlapEditStep(serverType: MediaServerType, libraryName: string, location: string): string {
-  return OVERLAP_EDIT_STEPS[serverType](libraryName, location);
-}
+// The library edit menus moved to shared/LibraryCheck/serverMenus, which the move review shares.
+export { overlapEditStep } from '../shared/LibraryCheck/serverMenus';
 
 /** What a fine, checking or unchecked server says about a folder, and the retry it offers. */
 export function serverLineText(status: ServerStatus, folder: LibraryFolder, checkFailed: boolean): { text: string; action: string | null } {
