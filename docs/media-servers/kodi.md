@@ -59,6 +59,8 @@ Youtarr does not set up Kodi, so this step is yours. To add a TV shows folder to
 
 Keep your Videos folders in a separate Movies source.
 
+[Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the same TV shows folder, with numbers of at least two digits such as `Season 10/S10E05 - Episode title [id].mp4`, so the same source picks them up. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder; whether Kodi shows those names was not tested.
+
 **Note:** Youtarr's library check does not cover Kodi. Kodi takes the season and episode from the file name and scans the rest of the name for a second `SxxEyy`, so a video titled "Breaking Bad S05E14 Reaction" may show up as an extra, phantom episode. Kodi was not part of Youtarr's media server tests.
 
 ## Metadata Configuration

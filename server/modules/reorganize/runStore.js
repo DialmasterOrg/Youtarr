@@ -135,6 +135,9 @@ function describeRun(row) {
  * it ended partial or failed with videos that did not move. A later run of
  * the scope that completes clears it. A run whose settings save was refused
  * switched nothing and is passed over.
+ * @param {string|string[]} kind - One kind, or several (a channel's moves and its title show moves):
+ *   the latest run of any of them decides
+ * @param {string} scope
  * @returns {Promise<{runId: number, moved: number, failed: number, status: string}|null>}
  */
 async function unmovedFor(kind, scope) {

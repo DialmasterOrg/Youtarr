@@ -1,7 +1,7 @@
 import React from 'react';
 import { Chip, CircularProgress, Typography } from '../../ui';
 import type {
-  ChannelReorganizePreview, MainFolderPlan, MainFolderReorganizePreview, ReorganizePreview,
+  ChannelReorganizePreview, MainFolderPlan, MainFolderReorganizePreview, ReorganizePreview, TitleShowsReorganizePreview,
 } from '../../../types/reorganize';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
 import type { LibraryFolder } from '../../../types/tvShows';
@@ -16,7 +16,7 @@ import { ServerSetup, detectSetup, tvFolderSteps } from '../LibraryCheck/tvSetup
 import { FolderPathsStep, OwnPathsEditStep } from './CopyPathButton';
 import {
   DOWNLOADS_WAIT, NO_UNDO, OWN_PATH_CAVEAT, STEPS_AFTER_MOVE, STEPS_HEADING, cannotMoveHeading, channelLines, libraryEditLine,
-  mainFolderLines, moreLine, problemLine, staysLine, staysNote, watchStateLines,
+  mainFolderLines, moreLine, problemLine, staysLine, staysNote, titleShowLines, watchStateLines,
 } from './reorganizeText';
 
 const SHOWN_ITEMS = 20;
@@ -44,13 +44,13 @@ function distinctFolders(names: string[]): string[] {
 // The library folders the check covers: where a channel's videos go, or the
 // main folder and the Videos folders a main folder move fills.
 function checkedFolders(preview: ReorganizePreview): string[] {
-  if (preview.kind === 'channel') return [preview.channel.to.libraryFolder];
+  if (preview.kind !== 'mainFolder') return [preview.channel.to.libraryFolder];
   const plan = preview.mainFolder;
   return distinctFolders(['', plan.target, ...plan.joins.map((join) => join.destination)]);
 }
 
 const destinationOf = (preview: ReorganizePreview): string => (
-  preview.kind === 'channel' ? preview.channel.to.libraryFolder : preview.mainFolder.target
+  preview.kind === 'mainFolder' ? preview.mainFolder.target : preview.channel.to.libraryFolder
 );
 
 // The folders as they will be once the move finishes: an empty main folder and the Videos folders.
@@ -59,13 +59,14 @@ function foldersAfterMove(videosFolders: string[]): LibraryFolder[] {
   return [folder('', false), ...distinctFolders(videosFolders).map((name) => folder(name, true))];
 }
 
-function ChannelSummary({ preview }: { preview: ChannelReorganizePreview }) {
+/** A channel's switch or a change to its shows: the lines, what cannot move, then the moves themselves. */
+function ChannelSummary({ preview, lines }: { preview: ChannelReorganizePreview | TitleShowsReorganizePreview; lines: string[] }) {
   const shown = preview.items.slice(0, SHOWN_ITEMS);
   const moreItems = preview.items.length - shown.length + preview.itemsMore;
   return (
     <>
       <div className="flex flex-col gap-1">
-        {channelLines(preview).map((line, index) => <Line key={line} text={line} muted={index > 0} />)}
+        {lines.map((line, index) => <Line key={`${index}-${line}`} text={line} muted={index > 0} />)}
       </div>
       {preview.problems.length > 0 && (
         <div className="flex flex-col gap-0.5">
@@ -196,9 +197,9 @@ function ReorganizePreviewBody({ preview, token }: ReorganizePreviewBodyProps) {
   const noServerToAsk = data ? data.servers.length === 0 : Boolean(check.error);
   return (
     <div className="flex flex-col gap-3">
-      {preview.kind === 'mainFolder'
-        ? <MainFolderSummary preview={preview} serverNames={wholeFolderServerNames(data)} />
-        : <ChannelSummary preview={preview} />}
+      {preview.kind === 'mainFolder' && <MainFolderSummary preview={preview} serverNames={wholeFolderServerNames(data)} />}
+      {preview.kind === 'channel' && <ChannelSummary preview={preview} lines={channelLines(preview)} />}
+      {preview.kind === 'titleShows' && <ChannelSummary preview={preview} lines={titleShowLines(preview)} />}
       {preview.watchState.length > 0 && (
         <div className="flex flex-col gap-0.5">{watchStateLines(preview).map((line) => <Line key={line} text={line} />)}</div>
       )}

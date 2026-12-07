@@ -23,6 +23,7 @@ const { buildChannelPath, isFileForVideo, cleanupEmptyParents, moveWithRetries, 
 const libraryLayouts = require('./tvShows/libraryLayouts');
 const routing = require('./tvShows/routing');
 const episodePlacement = require('./tvShows/episodePlacement');
+const episodeConflicts = require('./tvShows/episodeConflicts');
 const { episodeFileName } = require('./tvShows/episodeNaming');
 const { LAYOUT_TV } = require('./tvShows/constants');
 
@@ -670,6 +671,17 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
       layoutsLoaded = await libraryLayouts.load();
       if (!layoutsLoaded) {
         logger.error('[Post-Process] Could not load folder layouts; saving this video by its folder settings');
+      }
+    }
+
+    // A duplicate episode downloaded after all keeps the download's archive
+    // line and loses Youtarr's ignore, wherever it is saved. Duplicates exist
+    // only on installs with a TV shows folder.
+    if (libraryLayouts.hasTvFolders()) {
+      try {
+        await episodeConflicts.noteDownloaded(id);
+      } catch (err) {
+        logger.warn({ err, id }, '[Post-Process] Could not update the duplicate record of a downloaded episode');
       }
     }
 

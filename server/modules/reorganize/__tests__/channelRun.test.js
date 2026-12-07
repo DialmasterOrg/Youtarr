@@ -8,6 +8,8 @@ jest.mock('../../../models/reorganizerun', () => require('./fixtures/reorganizeR
 jest.mock('../../../models/channel', () => ({ findOne: jest.fn() }));
 jest.mock('../../../models/videowatchstatus', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/video', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
+jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
+jest.mock('../../tvShows/titleShowStore', () => ({ listTitleShows: jest.fn().mockResolvedValue([]) }));
 jest.mock('../../sidecarWriter', () => ({ POSTER_FILE: 'poster.jpg', BACKDROP_FILE: 'backdrop.jpg' }));
 jest.mock('../../mediaServers/serverRegistry', () => ({ getEnabledAdapters: jest.fn(() => []) }));
 jest.mock('../../mediaServers/watchStatusHolds', () => ({
@@ -30,7 +32,7 @@ jest.mock('../../tvShows/routing', () => ({
     ? { layout: 'tv', libraryFolder: channelRecord.sub_folder }
     : { layout: 'videos', subfolder: channelRecord.sub_folder || null, redirectedFrom: null })),
 }));
-jest.mock('../channelPlan', () => ({ planChannel: jest.fn(), scopeOf: jest.fn() }));
+jest.mock('../channelPlan', () => ({ planChannel: jest.fn(), scopeOf: jest.fn(), titleEpisodesInPlace: jest.fn() }));
 jest.mock('../videoMover', () => ({ moveVideo: jest.fn() }));
 jest.mock('../relocate', () => ({ relocateDirectory: jest.fn(), rebaseRows: jest.fn() }));
 jest.mock('../followUp', () => ({ finishFiles: jest.fn() }));
@@ -252,6 +254,250 @@ describe('reorganize channelRun', () => {
       expect(preview.channel.showFolderMove).toEqual({ from: path.join('__TV', 'Chan'), to: path.join('__TV2', 'Chan'), videos: 2 });
       expect(VideoWatchStatus.findAll.mock.calls[0][0].where.video_id).toEqual([1]);
       expect(preview.watchState).toEqual([{ serverType: 'jellyfin', videos: 1, users: 1, restores: 'push' }]);
+    });
+  });
+
+  describe('a channel with title shows', () => {
+    const titles = { shows: [], rows: new Map(), patterns: new Map(), highWater: new Map() };
+    let titlesOf;
+    let run;
+
+    beforeEach(async () => {
+      titlesOf = jest.fn().mockResolvedValue(titles);
+      channelPlan.planChannel.mockResolvedValue(plan([item(1)]));
+      run = await runStore.createRun({ kind: 'titleShows', scope: 'UC1', detail: { label: 'Chan' } });
+    });
+
+    test('the review of a switch to a TV shows folder plans the title shows as they will be after the save', async () => {
+      channelRow.sub_folder = 'Kids';
+
+      await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', layout: 'tv' }, { titlesOf });
+
+      expect(titlesOf).toHaveBeenCalledWith({ ...channelRow, sub_folder: 'TV' });
+      expect(channelRow.sub_folder).toBe('Kids');
+      expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'TV', titles });
+    });
+
+    test('the review of a switch to a Videos folder asks for no title rows', async () => {
+      channelRow.sub_folder = 'TV';
+
+      await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' }, { titlesOf });
+
+      expect(titlesOf).not.toHaveBeenCalled();
+      expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'Kids' });
+    });
+
+    describe('the shows the review names (titleShows)', () => {
+      let titleShowStore;
+      let VideoClassification;
+      const titleShow = (id, name, position) => ({ id, key: `title:${id}`, name, position, retired: false, patterns: [] });
+
+      beforeEach(() => {
+        titleShowStore = require('../../tvShows/titleShowStore');
+        VideoClassification = require('../../../models/videoclassification');
+      });
+
+      test('a switch to a TV shows folder lists each show that receives videos, in the shows\' order', async () => {
+        channelRow.sub_folder = 'Kids';
+        const shows = [
+          { key: 'title:9', id: 9, name: 'Series', folderName: 'Series', libraryFolder: 'TV', active: true },
+          { key: 'title:11', id: 11, name: 'Quiet', folderName: 'Quiet', libraryFolder: 'TV', active: true },
+          { key: 'title:10', id: 10, name: 'Other', folderName: 'Other', libraryFolder: 'TV', active: true },
+          { key: 'title:8', id: 8, name: 'Removed', folderName: 'Removed', libraryFolder: 'TV', active: false },
+        ];
+        titlesOf.mockResolvedValue({ ...titles, shows });
+        const intoShow = (n, key) => item(n, { episode: { code: 'S01E01', titleNumbered: true, show: { key } } });
+        channelPlan.planChannel.mockResolvedValue(plan([
+          intoShow(1, 'title:10'), intoShow(2, 'title:9'), intoShow(3, 'title:9'), item(4, { episode: { code: 'S2024E04', show: { key: 'channel:UC1' } } }),
+        ], { titleShows: [], totals: { videos: 4, toTv: 4, toShows: 3 } }));
+
+        const preview = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', layout: 'tv' }, { titlesOf });
+
+        expect(preview.titleShows).toEqual([{ name: 'Series', items: 2 }, { name: 'Other', items: 1 }]);
+        expect(preview.titleShows.reduce((sum, show) => sum + show.items, 0)).toBe(preview.totals.toShows);
+        expect(titleShowStore.listTitleShows).not.toHaveBeenCalled();
+        expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      });
+
+      test('a switch to a Videos folder lists the shows whose episodes are among the moving videos', async () => {
+        channelRow.sub_folder = 'TV';
+        titleShowStore.listTitleShows.mockResolvedValue([titleShow(9, 'Series', 0), titleShow(10, 'Quiet', 1)]);
+        const toVideos = (n) => item(n, { layout: 'videos', episode: null });
+        channelPlan.planChannel.mockResolvedValue(plan([toVideos(1), toVideos(2), toVideos(3), toVideos(4)], {
+          to: { layout: 'videos', libraryFolder: 'Kids' },
+        }));
+        VideoClassification.findAll.mockResolvedValue([
+          { youtube_id: id(1), show_id: 9, status: 'assigned' },
+          { youtube_id: id(2), show_id: 9, status: 'assigned' },
+          { youtube_id: id(3), show_id: 9, status: 'pending_number' },
+          // An episode of the channel's own show.
+          { youtube_id: id(4), show_id: 5, status: 'assigned' },
+        ]);
+
+        const preview = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' }, { titlesOf });
+
+        expect(preview.titleShows).toEqual([{ name: 'Series', items: 3 }]);
+        expect(titleShowStore.listTitleShows).toHaveBeenCalledWith('UC1');
+        expect(VideoClassification.findAll).toHaveBeenCalledTimes(1);
+        expect(VideoClassification.findAll.mock.calls[0][0].where).toEqual({ youtube_id: [id(1), id(2), id(3), id(4)] });
+      });
+
+      test('a duplicate or opted-out row in a show is not one of its episodes', async () => {
+        channelRow.sub_folder = 'TV';
+        titleShowStore.listTitleShows.mockResolvedValue([titleShow(9, 'Series', 0)]);
+        channelPlan.planChannel.mockResolvedValue(plan([item(1, { layout: 'videos' }), item(2, { layout: 'videos' })], {
+          to: { layout: 'videos', libraryFolder: 'Kids' },
+        }));
+        VideoClassification.findAll.mockResolvedValue([
+          { youtube_id: id(1), show_id: 9, status: 'duplicate' },
+          { youtube_id: id(2), show_id: 9, status: 'opted_out' },
+        ]);
+
+        const preview = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' }, { titlesOf });
+
+        expect(preview.titleShows).toEqual([]);
+      });
+
+      test('a channel without title shows gets none, both ways, with one show read to Videos and no row read', async () => {
+        channelRow.sub_folder = 'Kids';
+        const noShows = jest.fn().mockResolvedValue(null);
+
+        const toTv = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', layout: 'tv' }, { titlesOf: noShows });
+        channelRow.sub_folder = 'TV';
+        channelPlan.planChannel.mockResolvedValue(plan([item(1, { layout: 'videos' })], { to: { layout: 'videos', libraryFolder: 'Kids' } }));
+        const toVideos = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' }, { titlesOf: noShows });
+
+        expect([toTv.titleShows, toVideos.titleShows]).toEqual([[], []]);
+        expect(titleShowStore.listTitleShows).toHaveBeenCalledTimes(1);
+        expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      });
+
+      test('a review to Videos with nothing moving reads no classification row', async () => {
+        channelRow.sub_folder = 'TV';
+        titleShowStore.listTitleShows.mockResolvedValue([titleShow(9, 'Series', 0)]);
+        channelPlan.planChannel.mockResolvedValue(plan([], { to: { layout: 'videos', libraryFolder: 'Kids' } }));
+
+        const preview = await channelRun.previewChannel({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' }, { titlesOf });
+
+        expect(preview.titleShows).toEqual([]);
+        expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      });
+
+      test('a run to a Videos folder reads no title show and no classification row', async () => {
+        channelRow.sub_folder = 'Kids';
+        channelPlan.planChannel.mockResolvedValue(plan([item(1, { layout: 'videos' })], { to: { layout: 'videos', libraryFolder: 'Kids' } }));
+
+        await channelRun.runChannel({ run, channel: channelRow, titlesOf });
+        await channelRun.videosLeftToMove('UC1', { titlesOf });
+
+        expect(titleShowStore.listTitleShows).not.toHaveBeenCalled();
+        expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      });
+    });
+
+    test('a run plans with the title rows of the channel as saved', async () => {
+      channelRow.sub_folder = 'TV';
+
+      await channelRun.runChannel({ run, channel: { ...channelRow, sub_folder: 'Stale' }, titlesOf });
+
+      expect(titlesOf).toHaveBeenCalledWith(channelRow);
+      expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'TV', titles });
+    });
+
+    test('a title show run writes every active title show; a channel run does not ask for that', async () => {
+      channelRow.sub_folder = 'TV';
+      const channelRunRow = await runStore.createRun({ kind: 'channel', scope: 'UC1', detail: { label: 'Chan' } });
+
+      await channelRun.runChannel({ run, channel: channelRow, titlesOf });
+      await channelRun.runChannel({ run: channelRunRow, channel: channelRow, titlesOf });
+
+      expect(followUp.finishFiles.mock.calls[0][0]).toEqual(expect.objectContaining({ allTitleShows: true }));
+      expect(followUp.finishFiles.mock.calls[1][0]).not.toHaveProperty('allTitleShows');
+    });
+
+    test('title rows that cannot be planned stop the run before anything moves', async () => {
+      channelRow.sub_folder = 'TV';
+      titlesOf.mockRejectedValue(new Error('python: /usr/src/app/server/utils/title-filter-regex.py crashed'));
+
+      await expect(channelRun.runChannel({ run, channel: channelRow, titlesOf })).rejects.toThrow(/crashed/);
+
+      expect(channelPlan.planChannel).not.toHaveBeenCalled();
+      expect(videoMover.moveVideo).not.toHaveBeenCalled();
+    });
+
+    test('a channel saved to a Videos folder asks for no title rows', async () => {
+      channelRow.sub_folder = 'Kids';
+      channelPlan.planChannel.mockResolvedValue(plan([], { to: { layout: 'videos', libraryFolder: 'Kids' } }));
+
+      await channelRun.runChannel({ run, channel: channelRow, titlesOf });
+
+      expect(titlesOf).not.toHaveBeenCalled();
+      expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'Kids' });
+    });
+
+    test('the videos left to move are counted with the title rows', async () => {
+      channelRow.sub_folder = 'TV';
+
+      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [1], fromPlan: true });
+      expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'TV', titles });
+    });
+
+    test('a retry to another TV shows folder holds only what moves, never title episodes in place', async () => {
+      const fromDir = path.join(root, '__TV', 'Chan');
+      fs.mkdirSync(fromDir, { recursive: true });
+      channelRow.sub_folder = 'TV2';
+      const channelRunRow = await runStore.createRun({
+        kind: 'channel', scope: 'UC1', detail: { label: 'Chan', showFrom: { libraryFolder: 'TV', folderName: 'Chan' } },
+      });
+      showStore.findChannelShow.mockResolvedValue({ ...show, library_folder: 'TV2' });
+      const scope = [
+        rowOf(1, path.join(fromDir, 'Season 2024')),
+        rowOf(2, path.join(root, '__TV2', 'Series', 'Season 01')),
+        rowOf(3, path.join(root, '__TV2', 'Series', 'Season 01')),
+        rowOf(4, path.join(root, 'Chan', 'Old')),
+        // A title show's episode whose file sits in the channel show's new folder: it moves.
+        rowOf(5, path.join(root, '__TV2', 'Chan', 'Season 01')),
+      ];
+      channelPlan.scopeOf.mockResolvedValue(scope);
+      channelPlan.titleEpisodesInPlace.mockResolvedValue({ inPlace: new Set([2, 3]), moving: new Set([5]) });
+      const intoSeries = item(5, { newVideoPath: path.join(root, '__TV2', 'Series', 'Season 01', `S01E05 - T [${id(5)}].mp4`) });
+      channelPlan.planChannel.mockResolvedValue(plan([item(4), intoSeries], { to: { layout: 'tv', libraryFolder: 'TV2' } }));
+      const hooks = { holdWatchState: jest.fn().mockResolvedValue(undefined), coverVideos: jest.fn(), onProgress: jest.fn() };
+
+      const result = await channelRun.runChannel({ run: channelRunRow, channel: channelRow, titlesOf, ...hooks });
+
+      expect(hooks.holdWatchState).toHaveBeenCalledWith([1, 4, 5]);
+      expect(hooks.coverVideos.mock.calls[0][0]).toEqual([
+        { id: 1, youtubeId: id(1) }, { id: 4, youtubeId: id(4) }, { id: 5, youtubeId: id(5) },
+      ]);
+      expect(videoMover.moveVideo).toHaveBeenCalledWith(intoSeries, expect.anything());
+      expect(watchStatusHolds.releaseUnmovedHolds).not.toHaveBeenCalled();
+      expect(result).toEqual(expect.objectContaining({ total: 3, moved: 3, failed: 0 }));
+      expect(channelPlan.titleEpisodesInPlace).toHaveBeenCalledWith('UC1', scope, titles);
+    });
+
+    test('a move to another TV shows folder of a channel without title shows asks nothing about title episodes', async () => {
+      const fromDir = path.join(root, '__TV', 'Chan');
+      fs.mkdirSync(fromDir, { recursive: true });
+      channelRow.sub_folder = 'TV2';
+      const channelRunRow = await runStore.createRun({
+        kind: 'channel', scope: 'UC1', detail: { label: 'Chan', showFrom: { libraryFolder: 'TV', folderName: 'Chan' } },
+      });
+      showStore.findChannelShow.mockResolvedValue({ ...show, library_folder: 'TV2' });
+      channelPlan.scopeOf.mockResolvedValue([rowOf(1, path.join(fromDir, 'Season 2024'))]);
+      channelPlan.planChannel.mockResolvedValue(plan([], { to: { layout: 'tv', libraryFolder: 'TV2' } }));
+
+      await channelRun.runChannel({ run: channelRunRow, channel: channelRow });
+
+      expect(channelPlan.titleEpisodesInPlace).not.toHaveBeenCalled();
+    });
+
+    test('title rows that cannot be planned count every downloaded video as left', async () => {
+      channelRow.sub_folder = 'TV';
+      titlesOf.mockRejectedValue(new Error('python failed'));
+      channelPlan.scopeOf.mockResolvedValue([rowOf(4, root)]);
+
+      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [4], fromPlan: false });
     });
   });
 

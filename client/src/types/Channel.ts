@@ -41,4 +41,6 @@ export interface Channel {
   auto_removal_keep_recent_count?: number | null;
   // Only on /getchannels entries.
   tab_download_stats?: TabDownloadStatsByTab;
+  // Active title shows, when the channel has any. Only on /getchannels entries.
+  titleShows?: number;
 }

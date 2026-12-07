@@ -1,9 +1,9 @@
 import type { LibraryLayout } from '../../../types/tvShows';
 import type { MediaServerType } from '../../../types/libraryCheck';
 import type {
-  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeDestination, ReorganizeFailure, ReorganizeKind,
+  ChannelReorganizePreview, ChannelReorganizeTotals, MainFolderReorganizePreview, ReorganizeDestination, ReorganizeFailure, ReorganizeKind,
   ReorganizeLibraryEdit, ReorganizePreview, ReorganizeProblem, ReorganizeProblemKind, ReorganizeProgressMessage, ReorganizeRun,
-  ReorganizeScan, WatchRestoreProgress,
+  ReorganizeScan, ReorganizeTitleShowPlan, TitleShowsReorganizePreview, WatchRestoreProgress,
 } from '../../../types/reorganize';
 import { SERVER_NAMES, joinNames } from '../../../utils/libraryAttention';
 import { folderKey } from '../../../utils/libraryLayouts';
@@ -57,6 +57,7 @@ export const MAIN_FOLDER_TITLE = 'Move videos out of the main folder?';
 
 export function dialogTitle(preview: ReorganizePreview): string {
   if (preview.kind === 'mainFolder') return MAIN_FOLDER_TITLE;
+  if (preview.kind === 'titleShows') return `Move ${preview.channel.name}'s videos to match its shows?`;
   const { name, from, to } = preview.channel;
   if (from.layout === 'videos' && to.layout === 'tv') return `Move ${name} to TV show?`;
   if (from.layout === 'tv' && to.layout === 'videos') return `Move ${name} back to Videos?`;
@@ -66,9 +67,16 @@ export function dialogTitle(preview: ReorganizePreview): string {
 // What a channel move moves: the videos moved one by one and those inside a show folder that moves as it is.
 const movingCount = (preview: ChannelReorganizePreview): number => preview.totals.moving + (preview.channel.showFolderMove?.videos ?? 0);
 
-/** A main folder move always moves: it ends by creating the TV shows folder. */
+/** A change to a channel's shows in which no video can move: the start still saves the shows. */
+export const SAVE_SHOWS_LABEL = 'Save the shows';
+
+/**
+ * A main folder move always moves: it ends by creating the TV shows folder. A
+ * change to a channel's shows always runs too: the run is what saves it.
+ */
 export function applyLabel(preview: ReorganizePreview): string {
   if (preview.kind === 'mainFolder') return `Move and add ${folderLabel(preview.change.tvFolder)}`;
+  if (preview.kind === 'titleShows') return preview.totals.moving > 0 ? `Move ${countOf(preview.totals.moving, 'video')}` : SAVE_SHOWS_LABEL;
   if (!preview.needed) return 'Switch';
   return `Move ${countOf(movingCount(preview), 'video')}`;
 }
@@ -105,30 +113,120 @@ function channelLead(preview: ChannelReorganizePreview): string {
 
 export const NOTHING_TO_MOVE = 'Nothing has to move.';
 
+/** Downloaded videos whose title episode another video holds: they move into the channel's own show. */
+export function duplicatesLine(count: number, channelName: string): string {
+  return `${countOf(count, 'downloaded video')} ${agree(count, 'holds', 'hold')} an episode number another video already has. `
+    + `${agree(count, 'It goes', 'They go')} to ${channelName}'s own show and ${agree(count, 'is listed as a duplicate', 'are listed as duplicates')}.`;
+}
+
+const otherFoldersLine = (count: number): string => (count === 1
+  ? '1 of them is saved in another folder today and moves too.'
+  : `${count} of them are saved in other folders today and move too.`);
+
+const inPlaceLine = (count: number): string => `${count} ${agree(count, 'is', 'are')} already in place.`;
+
+const adoptedLine = (count: number): string => (count === 1
+  ? '1 keeps the episode number in its file name.'
+  : `${count} keep the episode number in their file name.`);
+
+const audioToTvLine = (count: number): string => (count === 1
+  ? '1 MP3 file moves too; TV libraries do not show it.'
+  : `${count} MP3 files move too; TV libraries do not show them.`);
+
+const downloadTimeLine = (count: number): string => (count === 1
+  ? '1 has no upload time and is numbered by download time.'
+  : `${count} have no upload time and are numbered by download time.`);
+
+const uploadDateOnlyLine = (count: number): string => (count === 1
+  ? '1 has only an upload day on record and is numbered from it.'
+  : `${count} have only an upload day on record and are numbered from it.`);
+
+/**
+ * A channel with title shows switching layout: its show episodes among the moves, named after the lead.
+ * Only a channel leaving a TV shows folder turns them into regular videos.
+ */
+function channelShowsLine(preview: ChannelReorganizePreview): string | null {
+  const shows = (preview.titleShows ?? []).filter((show) => show.items > 0);
+  const n = shows.reduce((sum, show) => sum + show.items, 0);
+  if (n === 0) return null;
+  const names = shows.map((show) => show.name).join(', ');
+  const { from, to } = preview.channel;
+  if (to.layout === 'tv') {
+    return n === 1
+      ? `1 downloaded video goes into this channel's shows (${names}). An episode that already had a number keeps it.`
+      : `${n} downloaded videos go into this channel's shows (${names}). Episodes that already had a number keep it.`;
+  }
+  if (from.layout !== 'tv') return null;
+  return `${n} of them ${agree(n, 'is an episode of one', 'are episodes')} of this channel's shows (${names}). `
+    + `${agree(n, 'It becomes a regular video', 'They become regular videos')} too. `
+    + 'The shows and their episode numbers are kept for when the channel is a TV show again.';
+}
+
+// The notes a channel move and a change to a channel's shows share, for the totals they share.
+function noteLines(totals: ChannelReorganizeTotals, channelName: string): string[] {
+  const { otherFolders, unchanged, adopted, audioToTv, downloadTime, uploadDateOnly = 0, duplicates = 0 } = totals;
+  const lines: string[] = [];
+  if (otherFolders > 0) lines.push(otherFoldersLine(otherFolders));
+  if (unchanged > 0) lines.push(inPlaceLine(unchanged));
+  if (adopted > 0) lines.push(adoptedLine(adopted));
+  if (audioToTv > 0) lines.push(audioToTvLine(audioToTv));
+  if (downloadTime > 0) lines.push(downloadTimeLine(downloadTime));
+  if (uploadDateOnly > 0) lines.push(uploadDateOnlyLine(uploadDateOnly));
+  if (duplicates > 0) lines.push(duplicatesLine(duplicates, channelName));
+  return lines;
+}
+
 /** A channel move: where its videos go, then the notes that apply. */
 export function channelLines(preview: ChannelReorganizePreview): string[] {
-  const { otherFolders, unchanged, adopted, audioToTv, downloadTime } = preview.totals;
   const lines = [preview.needed ? channelLead(preview) : NOTHING_TO_MOVE];
-  if (otherFolders > 0) {
-    lines.push(otherFolders === 1
-      ? '1 of them is saved in another folder today and moves too.'
-      : `${otherFolders} of them are saved in other folders today and move too.`);
+  const shows = channelShowsLine(preview);
+  if (shows) lines.push(shows);
+  return [...lines, ...noteLines(preview.totals, preview.channel.name)];
+}
+
+// One show of a change to a channel's shows: its own episodes that move (with its folder, or renumbered),
+// the videos that join it, and its episodes going back to the channel's own show. A removed show only loses episodes.
+function titleShowPlanLines(show: ReorganizeTitleShowPlan, tvFolder: string, channelName: string): string[] {
+  const { name, folderName, action, renumbered = 0, arriving = 0, leaving = 0, folderChanged = false } = show;
+  const lines: string[] = [];
+  const folder = `${tvFolder}/${folderName}/`;
+  if (action !== 'remove' && renumbered > 0) {
+    lines.push(folderChanged
+      ? `${name}'s folder becomes ${folder}; its ${countOf(renumbered, 'downloaded episode')} ${agree(renumbered, 'moves', 'move')} there.`
+      : `${countOf(renumbered, 'downloaded episode')} of ${name} ${agree(renumbered, 'gets a new episode number and file name', 'get new episode numbers and file names')}.`);
   }
-  if (unchanged > 0) lines.push(`${unchanged} ${agree(unchanged, 'is', 'are')} already in place.`);
-  if (adopted > 0) {
-    lines.push(adopted === 1 ? '1 keeps the episode number in its file name.' : `${adopted} keep the episode number in their file name.`);
+  if (action !== 'remove' && arriving > 0) {
+    lines.push(`${countOf(arriving, 'downloaded video')} ${agree(arriving, 'moves', 'move')} into ${name} (${folder}) and `
+      + `${agree(arriving, 'is renamed as its episode', 'are renamed as its episodes')}.`);
   }
-  if (audioToTv > 0) {
-    lines.push(audioToTv === 1
-      ? '1 MP3 file moves too; TV libraries do not show it.'
-      : `${audioToTv} MP3 files move too; TV libraries do not show them.`);
-  }
-  if (downloadTime > 0) {
-    lines.push(downloadTime === 1
-      ? '1 has no upload time and is numbered by download time.'
-      : `${downloadTime} have no upload time and are numbered by download time.`);
+  if (leaving > 0) {
+    lines.push(`${countOf(leaving, 'downloaded episode')} of ${name} ${agree(leaving, 'goes', 'go')} back to ${channelName}'s own show, `
+      + 'numbered by upload time.');
   }
   return lines;
+}
+
+// The moves of a show's own lines: a removed show only loses episodes.
+const showLineMoves = ({ action, arriving = 0, renumbered = 0, leaving = 0 }: ReorganizeTitleShowPlan): number => (
+  action === 'remove' ? leaving : arriving + renumbered + leaving
+);
+
+/** Moves into the channel's own show that no show line names. */
+export function otherMovesLine(count: number, channelName: string): string {
+  return `${countOf(count, 'more downloaded video')} ${agree(count, 'moves', 'move')} into ${channelName}'s own show.`;
+}
+
+/**
+ * A change to a channel's shows: what moves into and out of each show, the other moves (the button counts every
+ * video that is not in place), then the notes that apply.
+ */
+export function titleShowLines(preview: TitleShowsReorganizePreview): string[] {
+  const { totals, shows, channel } = preview;
+  const tvFolder = folderLabel(channel.to.libraryFolder);
+  const lines = shows.flatMap((show) => titleShowPlanLines(show, tvFolder, channel.name));
+  const others = totals.moving - shows.reduce((sum, show) => sum + showLineMoves(show), 0) - totals.duplicates;
+  if (others > 0) lines.push(otherMovesLine(others, channel.name));
+  return [...lines, ...noteLines(totals, channel.name)];
 }
 
 export const MAIN_FOLDER_FIRST_STEP = 'This is a required first step. A TV shows folder cannot sit beside videos saved directly in the '
@@ -199,7 +297,7 @@ export function watchStateLines(preview: ReorganizePreview): string[] {
     return `${countOf(n, 'watched or in-progress video')} on ${server}: ${server} will show the moved ${agree(n, 'file', 'files')} as new. `
       + `Youtarr restores ${agree(n, 'its', 'their')} watch state after ${server} scans ${agree(n, 'it', 'them')}; this can take a few minutes.`;
   });
-  if (preview.kind === 'channel' && preview.watchState.some((entry) => entry.serverType === 'plex')) lines.push(PLEX_OWNER_ONLY);
+  if (preview.kind !== 'mainFolder' && preview.watchState.some((entry) => entry.serverType === 'plex')) lines.push(PLEX_OWNER_ONLY);
   return lines;
 }
 
@@ -231,6 +329,15 @@ export function nothingMovedLine(layout: LibraryLayout, folder: string): string 
     ? `This channel is set to TV show, but its existing videos are still in ${folderLabel(folder)}. Retry, or switch it back to Videos.`
     : `This channel is set to Videos, but its existing videos are still in ${folderLabel(folder)}. Retry, or switch it back to TV show.`;
 }
+
+/** A change to a channel's shows that moved nothing: switching anything back would not help. */
+export function titleShowsNothingMovedLine(count: number): string {
+  return `The shows are saved, but ${countOf(count, 'video')} ${agree(count, 'is still where it was', 'are still where they were')}. `
+    + `Retry to move ${agree(count, 'it', 'them')}.`;
+}
+
+/** A completed change to a channel's shows in which no video had to move. */
+export const SHOWS_SAVED_NOTHING_MOVED = 'The shows are saved. No video moved.';
 
 const total = (destinations: ReorganizeDestination[], count: 'folders' | 'videos'): number =>
   destinations.reduce((sum, destination) => sum + destination[count], 0);
@@ -284,12 +391,15 @@ function mainFolderResult(run: ReorganizeRun): string[] {
 export function resultLines(run: ReorganizeRun): string[] {
   if (run.status === 'running') return [];
   if (run.kind === 'mainFolder') return mainFolderResult(run);
+  if (run.status === 'completed' && run.kind === 'titleShows' && run.moved === 0 && run.failed === 0) return [SHOWS_SAVED_NOTHING_MOVED];
   if (run.status === 'completed') return [`Youtarr moved ${countOf(run.moved, 'video')}.`];
   // An older run does not say where the channel moved from and to; between two
   // TV shows folders there is no type to switch back to. A Retry that moved
   // nothing after earlier runs of the move moved videos counts what is left.
+  // A refused save of a channel's shows saved nothing and counts no video.
   const { from, to, movedBefore } = run.detail;
   const nothingEverMoved = run.moved === 0 && !((movedBefore ?? 0) > 0);
+  if (nothingEverMoved && run.kind === 'titleShows' && run.failed > 0) return [titleShowsNothingMovedLine(run.failed)];
   if (nothingEverMoved && from && to && from.layout !== to.layout) return [nothingMovedLine(to.layout, from.libraryFolder)];
   return run.failed > 0 ? [notMovedLine(run.failed)] : [];
 }

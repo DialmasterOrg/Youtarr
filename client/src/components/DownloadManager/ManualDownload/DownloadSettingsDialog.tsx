@@ -393,15 +393,17 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
             </Box>
           )}
 
-          {tvShowName && (
+          {tvShowName && chosenFolder === null && (
             <Box className="flex items-center gap-2 mb-4">
               <TvIcon size={16} className="shrink-0 text-muted-foreground" />
-              <Typography variant="body2">
-                {chosenFolder === null
-                  ? `Saves as an episode of ${tvShowName}.`
-                  : `Saves as a regular video in ${describeOverrideFolder(chosenFolder)}, not as an episode.`}
-              </Typography>
+              <Typography variant="body2">{`Saves as an episode of ${tvShowName}.`}</Typography>
             </Box>
+          )}
+          {tvShowName && chosenFolder !== null && (
+            <Alert severity="warning" className="mb-4">
+              {`Saves as a regular video in ${describeOverrideFolder(chosenFolder)}, not as an episode. `
+                + `It will not appear in ${tvShowName} on your media server until this channel's videos are next moved.`}
+            </Alert>
           )}
 
           {/* Settings card: the switch is the header, the body swaps between the summary and the override fields. */}

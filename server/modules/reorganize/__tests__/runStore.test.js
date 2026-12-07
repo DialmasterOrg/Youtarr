@@ -151,6 +151,35 @@ describe('reorganize runStore', () => {
       expect(await runStore.unmovedFor('channel', 'UC1')).toBeNull();
     });
 
+    test('reads a title show run of the channel when asked for both channel kinds', async () => {
+      const run = await runStore.createRun({ kind: 'titleShows', scope: 'UC1' });
+      await runStore.updateProgress(run, { total: 3, moved: 1, failed: 2 });
+      await runStore.finishRun(run, { status: 'partial', failures: [failure(1)] });
+
+      expect(await runStore.unmovedFor(['channel', 'titleShows'], 'UC1')).toEqual({ runId: run.id, moved: 1, failed: 2, status: 'partial' });
+      expect(await runStore.unmovedFor('channel', 'UC1')).toBeNull();
+    });
+
+    test('lets the latest run of either kind decide', async () => {
+      const partial = await runStore.createRun({ kind: 'titleShows', scope: 'UC1' });
+      await runStore.updateProgress(partial, { total: 3, moved: 1, failed: 2 });
+      await runStore.finishRun(partial, { status: 'partial', failures: [failure(1)] });
+      const later = await runStore.createRun({ kind: 'channel', scope: 'UC1' });
+      await runStore.finishRun(later, { status: 'completed' });
+
+      expect(await runStore.unmovedFor(['channel', 'titleShows'], 'UC1')).toBeNull();
+    });
+
+    test('looks past a refused title show save to the channel run before it', async () => {
+      const partial = await runStore.createRun({ kind: 'channel', scope: 'UC1' });
+      await runStore.updateProgress(partial, { total: 3, moved: 2, failed: 1 });
+      await runStore.finishRun(partial, { status: 'partial', failures: [failure(1)] });
+      const refused = await runStore.createRun({ kind: 'titleShows', scope: 'UC1' });
+      await runStore.finishRun(refused, { status: 'failed', error: 'Refused.', detail: { saveRefused: true } });
+
+      expect(await runStore.unmovedFor(['channel', 'titleShows'], 'UC1')).toEqual({ runId: partial.id, moved: 2, failed: 1, status: 'partial' });
+    });
+
     test('is null for a scope with no run, and ignores other scopes', async () => {
       const run = await runStore.createRun({ kind: 'channel', scope: 'UC2' });
       await runStore.updateProgress(run, { total: 1, moved: 0, failed: 1 });

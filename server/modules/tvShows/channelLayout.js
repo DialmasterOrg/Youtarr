@@ -13,6 +13,7 @@ const { validateSubFolderName } = require('../filesystem/subfolderValidation');
 const { LAYOUT_TV, LAYOUT_VIDEOS, LAYOUTS, folderKey, isMp3Format } = require('./constants');
 const libraryLayouts = require('./libraryLayouts');
 const showStore = require('./showStore');
+const titleShowStore = require('./titleShowStore');
 const channelFolders = require('./channelFolders');
 const { videosFolderProblem } = require('./folderChoice');
 const { KIND_CHANNEL, REORGANIZE_REQUIRED_CODE } = require('../reorganize/constants');
@@ -96,7 +97,8 @@ async function checkChannelSettingsChange({
  * After a checked folder change is saved, give a channel that is now TV its
  * show in the new TV folder (created, or pointed there; a channel with files
  * gets here only through the move, which moves them). The Videos folder it came from is kept
- * so switching back returns there. A channel leaving TV keeps its show row
+ * so switching back returns there. Its title shows, retired ones included,
+ * follow it to the new TV folder. A channel leaving TV keeps its show row
  * (its location and numbering) but not the show folder it leaves behind,
  * which holds nothing but tvshow.nfo and art once its episodes are gone.
  *
@@ -119,15 +121,24 @@ async function applyChannelFolderChange({ channel, previousSubFolder, change }) 
     ? (previousSubFolder === null || previousSubFolder === '' ? ROOT_SENTINEL : previousSubFolder)
     : undefined;
 
+  const followTitleShows = () => titleShowStore.followChannel({
+    channelId: channel.channel_id, libraryFolder: change.newTvFolder,
+  });
+
   let show = await showStore.findChannelShow(channel.channel_id);
   if (!show) {
-    return showStore.createChannelShow({
+    const created = await showStore.createChannelShow({
       channelId: channel.channel_id,
       name: channel.title || channel.uploader || channel.folder_name,
       folderName: channel.folder_name || channel.title || channel.uploader,
       libraryFolder: change.newTvFolder,
       previousVideosFolder: previousVideosFolder === undefined ? null : previousVideosFolder,
     });
+    // Only a channel that had a channel show can have title shows: here, one
+    // whose deleted TV folder retired it. The cached answer spares every new
+    // TV channel a query.
+    if (titleShowStore.hasActiveShows(channel.channel_id)) await followTitleShows();
+    return created;
   }
   if (folderKey(show.library_folder) !== folderKey(change.newTvFolder)) {
     show = await showStore.relocateChannelShow(show, change.newTvFolder);
@@ -135,6 +146,7 @@ async function applyChannelFolderChange({ channel, previousSubFolder, change }) 
   if (previousVideosFolder !== undefined) {
     await show.update({ previous_videos_folder: previousVideosFolder });
   }
+  await followTitleShows();
   return show;
 }
 

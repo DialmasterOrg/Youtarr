@@ -178,6 +178,8 @@ module.exports = {
   showFolderNameProblem,
   sanitizeShowFolderName,
   folderNameKey,
+  folderNameCandidates,
+  firstFreeFolderName,
   findChannelShow,
   createChannelShow,
   relocateChannelShow,

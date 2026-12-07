@@ -14,6 +14,10 @@ const subfolderModule = require('./subfolderModule');
 const folderChoice = require('./tvShows/folderChoice');
 const channelLayout = require('./tvShows/channelLayout');
 const channelFolders = require('./tvShows/channelFolders');
+const titleShowStore = require('./tvShows/titleShowStore');
+const titleShowSaver = require('./tvShows/titleShowSaver');
+const ChannelVideo = require('../models/channelvideo');
+const VideoClassification = require('../models/videoclassification');
 const { isMp3Format } = require('./tvShows/constants');
 const m3uGenerator = require('./m3uGenerator');
 const reorganizeLock = require('./reorganize/reorganizeLock');
@@ -998,6 +1002,11 @@ class ChannelSettingsModule {
       }
     }
 
+    // A move classifies after its own folder save (the runner); a direct switch does it here.
+    if (subFolderChanged && layoutChange.folderChanged && layoutChange.newTvFolder !== null && !options.reorganizing) {
+      await this.classifyFoundWhileResting(updatedChannel);
+    }
+
     // Keep the channel .m3u in sync without ever failing the save. Audio format
     // changes the mp3-vs-video entry preference, so it regenerates too. Compare
     // values, not payload presence: the dialog always sends every field.
@@ -1046,6 +1055,28 @@ class ChannelSettingsModule {
       folderMoved: subFolderChanged,
       moveResult
     };
+  }
+
+  /**
+   * A channel just saved into a TV shows folder classifies the listed videos
+   * that have no classification row yet: a listing refresh classifies nothing
+   * while a channel rests as Videos. classifyNew leaves out any video whose
+   * file would have to move. Best effort: the switch is already saved.
+   * @param {Object} channel - channels row as saved
+   */
+  async classifyFoundWhileResting(channel) {
+    const channelId = channel.channel_id;
+    if (!titleShowStore.hasActiveShows(channelId)) return;
+    try {
+      const listed = await ChannelVideo.findAll({ where: { channel_id: channelId }, attributes: ['youtube_id'], raw: true });
+      const classified = new Set((await VideoClassification.findAll({
+        where: { channel_id: channelId }, attributes: ['youtube_id'], raw: true,
+      })).map((row) => row.youtube_id));
+      const youtubeIds = listed.map((row) => row.youtube_id).filter((youtubeId) => !classified.has(youtubeId));
+      await titleShowSaver.classifyNew({ channel, youtubeIds });
+    } catch (err) {
+      logger.warn({ err, channelId }, 'Could not classify the channel\'s videos for its title shows after switching it to TV show');
+    }
   }
 
   /**

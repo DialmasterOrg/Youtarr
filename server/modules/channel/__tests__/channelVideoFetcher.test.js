@@ -9,6 +9,8 @@ jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoMo
 jest.mock('../../configModule', () => mockFactories.mockConfigModule());
 jest.mock('../../../db', () => mockFactories.mockDb());
 jest.mock('../../youtubeApi', () => mockFactories.mockYoutubeApi());
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
+jest.mock('../../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
 
 describe('channelVideoFetcher', () => {
   let channelVideoFetcher;

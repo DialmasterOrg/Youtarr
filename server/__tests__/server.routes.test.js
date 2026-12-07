@@ -223,6 +223,7 @@ const createServerModule = ({
         const jobModuleMock = {
           onJobAbandoned: jest.fn(),
           onJobEnded: jest.fn(),
+          onBeforeNextJob: jest.fn(),
           getJob: jest.fn((jobId) => {
             if (jobId === 'existing-job') {
               return { id: jobId, status: 'In Progress' };
@@ -1265,6 +1266,38 @@ describe('server routes - channels', () => {
 
       expect(res.statusCode).toBe(400);
       expect(res.body).toEqual({ error: 'Invalid maxRating' });
+      expect(channelModuleMock.getChannelVideos).not.toHaveBeenCalled();
+    });
+
+    test('passes a showId to channel module as the last argument', async () => {
+      const { app, channelModuleMock } = await createServerModule();
+
+      const handlers = findRouteHandlers(app, 'get', '/getchannelvideos/:channelId');
+      const getVideosHandler = handlers[handlers.length - 1];
+
+      const req = createMockRequest({ params: { channelId: 'channel-1' }, query: { showId: '7', deletedFilter: 'exclude' } });
+      const res = createMockResponse();
+
+      await getVideosHandler(req, res);
+
+      const args = channelModuleMock.getChannelVideos.mock.calls[0];
+      expect([args.length, args[17], args[18]]).toEqual([19, 'exclude', 7]);
+      expect(res.statusCode).toBe(200);
+    });
+
+    test.each(['abc', '0', '-2', '1.5'])('rejects the showId %s with 400', async (showId) => {
+      const { app, channelModuleMock } = await createServerModule();
+
+      const handlers = findRouteHandlers(app, 'get', '/getchannelvideos/:channelId');
+      const getVideosHandler = handlers[handlers.length - 1];
+
+      const req = createMockRequest({ params: { channelId: 'channel-1' }, query: { showId } });
+      const res = createMockResponse();
+
+      await getVideosHandler(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({ error: 'Invalid showId' });
       expect(channelModuleMock.getChannelVideos).not.toHaveBeenCalled();
     });
 

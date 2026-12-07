@@ -21,6 +21,7 @@ jest.mock('../tempPathManager', () => ({
 
 jest.mock('../../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
+const path = require('path');
 const YtdlpCommandBuilder = require('../ytdlpCommandBuilder');
 const configModule = require('../../configModule');
 const tempPathManager = require('../tempPathManager');
@@ -759,6 +760,171 @@ describe('YtdlpCommandBuilder', () => {
       };
       const result = YtdlpCommandBuilder.buildMatchFilters(filterConfig);
       expect(result).toBe('availability!=subscriber_only & !is_live & live_status!=is_upcoming & duration >= 60');
+    });
+  });
+
+  describe('escapeMatchFilterValue', () => {
+    it('escapes quotes and ampersands and passes backslashes through', () => {
+      expect(YtdlpCommandBuilder.escapeMatchFilterValue('(?i:Tom\'s\\s+&\\s+Jerry\\d)'))
+        .toBe('(?i:Tom\\\'s\\s+\\&\\s+Jerry\\d)');
+    });
+  });
+
+  describe('buildMatchFilterList', () => {
+    const BASE = 'availability!=subscriber_only & !is_live & live_status!=is_upcoming';
+
+    it('holds the one channel filter when the channel downloads every video', () => {
+      expect(YtdlpCommandBuilder.buildMatchFilterList({ hasGroupingCriteria: () => true, minDuration: 60 }))
+        .toEqual([`${BASE} & duration >= 60`]);
+    });
+
+    it('holds the base filter without a filter config', () => {
+      expect(YtdlpCommandBuilder.buildMatchFilterList(null)).toEqual([BASE]);
+    });
+
+    it('holds one filter per title show, each with the channel\'s own filters', () => {
+      const filterConfig = {
+        hasGroupingCriteria: () => true,
+        minDuration: 60,
+        titleFilterRegex: 'EN',
+        showFilters: [
+          { filterRegex: '(?i:BEYBLADE\\s+EN\\s+Episode\\s+(?:[0-9]+))', excludeRegexes: ['(?i:Official\\s+Clip)'] },
+          { filterRegex: '(?i:Clip)', excludeRegexes: [] },
+        ],
+      };
+      expect(YtdlpCommandBuilder.buildMatchFilterList(filterConfig)).toEqual([
+        `${BASE} & duration >= 60 & title ~= 'EN' & title ~= '(?i:BEYBLADE\\s+EN\\s+Episode\\s+(?:[0-9]+))' & title !~= '(?i:Official\\s+Clip)'`,
+        `${BASE} & duration >= 60 & title ~= 'EN' & title ~= '(?i:Clip)'`,
+      ]);
+    });
+
+    it('escapes quotes and ampersands in show filters and exclude terms', () => {
+      const filterConfig = {
+        hasGroupingCriteria: () => true,
+        showFilters: [{ filterRegex: '(?i:Rock\\s+&\\s+Roll\'s)', excludeRegexes: ['(?i:Q&A\'s)'] }],
+      };
+      expect(YtdlpCommandBuilder.buildMatchFilterList(filterConfig)).toEqual([
+        `${BASE} & title ~= '(?i:Rock\\s+\\&\\s+Roll\\'s)' & title !~= '(?i:Q\\&A\\'s)'`,
+      ]);
+    });
+  });
+
+  describe('getBaseCommandArgs with title shows', () => {
+    const BASE = 'availability!=subscriber_only & !is_live & live_status!=is_upcoming';
+    const matchFiltersOf = (args) => args.filter((arg, index) => args[index - 1] === '--match-filter');
+
+    it('passes one --match-filter per title show', () => {
+      const filterConfig = {
+        hasGroupingCriteria: () => true,
+        showFilters: [{ filterRegex: '(?i:a)', excludeRegexes: [] }, { filterRegex: '(?i:b)', excludeRegexes: [] }],
+      };
+      const result = YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, filterConfig);
+      expect(matchFiltersOf(result)).toEqual([
+        'availability!=subscriber_only & !is_live & live_status!=is_upcoming & title ~= \'(?i:a)\'',
+        'availability!=subscriber_only & !is_live & live_status!=is_upcoming & title ~= \'(?i:b)\'',
+      ]);
+    });
+
+    it('gives every title show filter the members-only clause it was handed', () => {
+      const filterConfig = {
+        hasGroupingCriteria: () => true,
+        showFilters: [{ filterRegex: '(?i:a)', excludeRegexes: [] }, { filterRegex: '(?i:b)', excludeRegexes: [] }],
+      };
+      const result = YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, filterConfig, null, false, { membersFilter: null });
+      expect(matchFiltersOf(result)).toEqual([
+        '!is_live & live_status!=is_upcoming & title ~= \'(?i:a)\'',
+        '!is_live & live_status!=is_upcoming & title ~= \'(?i:b)\'',
+      ]);
+    });
+
+    it('gives two shows two entries, each with the channel\'s duration and title filters and only its own exclude terms', () => {
+      const filterConfig = {
+        hasGroupingCriteria: () => true,
+        minDuration: 60,
+        maxDuration: 600,
+        titleFilterRegex: 'EN',
+        showFilters: [
+          { filterRegex: '(?i:Cartoon\\s+Hour\\s+(?:[0-9]+))', excludeRegexes: ['(?i:Tom\'s\\s+&\\s+Jerry)'] },
+          { filterRegex: '(?i:Bob\'s\\s+Show)', excludeRegexes: [] },
+        ],
+      };
+      const result = YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, filterConfig);
+      expect(matchFiltersOf(result)).toEqual([
+        `${BASE} & duration >= 60 & duration <= 659 & title ~= 'EN' & title ~= '(?i:Cartoon\\s+Hour\\s+(?:[0-9]+))' & title !~= '(?i:Tom\\'s\\s+\\&\\s+Jerry)'`,
+        `${BASE} & duration >= 60 & duration <= 659 & title ~= 'EN' & title ~= '(?i:Bob\\'s\\s+Show)'`,
+      ]);
+    });
+
+    it('keeps the rest of the command as it is without show filters', () => {
+      const channelFilters = { hasGroupingCriteria: () => true, minDuration: 60 };
+      const withShows = YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, {
+        ...channelFilters,
+        showFilters: [{ filterRegex: '(?i:a)', excludeRegexes: [] }, { filterRegex: '(?i:b)', excludeRegexes: [] }],
+      });
+      const withoutShows = YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, channelFilters);
+      const filterIndex = withoutShows.indexOf('--match-filter');
+      expect(withShows).toEqual([
+        ...withoutShows.slice(0, filterIndex),
+        '--match-filter', `${BASE} & duration >= 60 & title ~= '(?i:a)'`,
+        '--match-filter', `${BASE} & duration >= 60 & title ~= '(?i:b)'`,
+        ...withoutShows.slice(filterIndex + 2),
+      ]);
+    });
+  });
+
+  describe('channel download command without show filters', () => {
+    const BASE = 'availability!=subscriber_only & !is_live & live_status!=is_upcoming';
+    const VIDEO_DIR = '/mock/youtube/output/.youtarr_tmp/%(uploader,channel,uploader_id).80B/%(uploader,channel,uploader_id).80B - %(title).64B - %(id)s';
+    // The full command as built at 9699d922, before title shows existed.
+    const commandWith = (matchFilter) => [
+      '-4',
+      '--sleep-requests', '1',
+      '--paths', 'temp:/mock/youtube/output/.youtarr_tmp',
+      '--cache-dir', '/app/config/.yt-dlp-cache',
+      '--windows-filenames',
+      '--ffmpeg-location', '/usr/bin/ffmpeg',
+      '--socket-timeout', '30',
+      '--throttled-rate', '100K',
+      '--retries', '2',
+      '--fragment-retries', '2',
+      '--extractor-retries', '3',
+      '--retry-sleep', 'http:5',
+      '--newline',
+      '--progress',
+      '--progress-template',
+      '{"percent":"%(progress._percent_str)s","downloaded":"%(progress.downloaded_bytes|0)s","total":"%(progress.total_bytes|0)s","speed":"%(progress.speed|0)s","eta":"%(progress.eta|0)s"}',
+      '--output-na-placeholder', 'Unknown Channel',
+      '--replace-in-metadata', 'uploader_id', '^@', '',
+      '-f', 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+      '-S', 'res,vcodec:avc',
+      '--write-thumbnail',
+      '--convert-thumbnails', 'jpg',
+      '--download-archive', '/app/config/complete.list',
+      '--ignore-errors',
+      '--embed-metadata',
+      '--write-info-json',
+      '--no-write-playlist-metafiles',
+      '--extractor-args', 'youtubetab:tab=videos;sort=dd',
+      '--match-filter', matchFilter,
+      '-o', `${VIDEO_DIR}/%(uploader,channel,uploader_id).80B - %(title).64B [%(id)s].%(ext)s`,
+      '--datebefore', 'now',
+      '-o', `thumbnail:${VIDEO_DIR}/%(uploader,channel,uploader_id).80B - %(title).64B [%(id)s]`,
+      '-o', 'pl_thumbnail:',
+      '--exec', `node ${path.resolve(__dirname, '../../videoDownloadPostProcessFiles.js')} {}`,
+    ];
+
+    it('builds a channel group\'s command with its filters in one --match-filter', () => {
+      const filterConfig = { hasGroupingCriteria: () => true, minDuration: 60, titleFilterRegex: 'EN', showFilters: null };
+      expect(YtdlpCommandBuilder.getBaseCommandArgs('1080', false, null, filterConfig))
+        .toEqual(commandWith(`${BASE} & duration >= 60 & title ~= 'EN'`));
+    });
+
+    it('builds the ungrouped channel command with the base filter', () => {
+      expect(YtdlpCommandBuilder.getBaseCommandArgs()).toEqual(commandWith(BASE));
+    });
+
+    it('keeps a manual download to its one --match-filter', () => {
+      expect(YtdlpCommandBuilder.getBaseCommandArgsForManualDownload()).toEqual(commandWith(BASE));
     });
   });
 

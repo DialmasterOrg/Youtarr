@@ -6,6 +6,8 @@ jest.mock('../../subfolderModule', () => ({ getAll: jest.fn(), describeDeletion:
 jest.mock('../folderVideos', () => ({ videosInFolder: jest.fn() }));
 jest.mock('../episodeInfo', () => ({ getEpisodeInfoMap: jest.fn() }));
 jest.mock('../libraryLayouts', () => ({ layoutOf: jest.fn() }));
+jest.mock('../titleShowQueries', () => ({ countActiveByChannel: jest.fn() }));
+jest.mock('../titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
 jest.mock('../../../logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn(), debug: jest.fn() }));
 
 const Channel = require('../../../models/channel');
@@ -16,6 +18,7 @@ const subfolderModule = require('../../subfolderModule');
 const folderVideos = require('../folderVideos');
 const episodeInfo = require('../episodeInfo');
 const libraryLayouts = require('../libraryLayouts');
+const titleShowQueries = require('../titleShowQueries');
 const logger = require('../../../logger');
 const { getFolderDetail } = require('../folderDetail');
 
@@ -43,6 +46,7 @@ describe('folderDetail', () => {
       video(2, '/data/__Kids/Blippi/Blippi - Title 2 [yt2].mp4', { last_downloaded_at: new Date('2026-09-30') }),
     ]);
     episodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map());
+    titleShowQueries.countActiveByChannel.mockResolvedValue(new Map());
   });
 
   test('404s an unknown folder', async () => {
@@ -134,5 +138,62 @@ describe('folderDetail', () => {
 
   test('reads the layout of the folder', async () => {
     await expect(getFolderDetail('TV')).resolves.toMatchObject({ layout: 'tv' });
+  });
+
+  describe('title shows', () => {
+    let titleShowStore;
+
+    beforeEach(() => {
+      titleShowStore = require('../titleShowStore');
+      titleShowStore.hasActiveShows.mockReturnValue(false);
+      Channel.findAll.mockResolvedValue([
+        { channel_id: 'UC4', uploader: 'Beyblade', title: 'Beyblade', sub_folder: 'TV' },
+        { channel_id: 'UC5', uploader: 'Maker', title: 'Maker', sub_folder: 'TV' },
+      ]);
+      folderVideos.videosInFolder.mockResolvedValue([]);
+    });
+
+    test('a TV shows folder counts only the channels that have an active show, in one query', async () => {
+      titleShowStore.hasActiveShows.mockImplementation((channelId) => channelId === 'UC4');
+      titleShowQueries.countActiveByChannel.mockResolvedValue(new Map([['UC4', 2], ['UC5', 3]]));
+
+      const detail = await getFolderDetail('TV');
+
+      expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledTimes(1);
+      expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledWith(['UC4']);
+      expect(detail.channels).toEqual([
+        { channelId: 'UC4', name: 'Beyblade', videoCount: 0, titleShows: 2 },
+        { channelId: 'UC5', name: 'Maker', videoCount: 0, titleShows: 0 },
+      ]);
+    });
+
+    test('a TV shows folder whose channels have no active show makes no count query', async () => {
+      const detail = await getFolderDetail('TV');
+
+      expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith('UC4');
+      expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+      expect(detail.channels.map((channel) => channel.titleShows)).toEqual([0, 0]);
+    });
+
+    test('a Videos folder runs no show query and adds no count', async () => {
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+
+      const detail = await getFolderDetail('Kids');
+
+      expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+      expect(detail.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+    });
+
+    test('a failed count logs a warning and still answers, without counts', async () => {
+      const error = new Error('db down');
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      titleShowQueries.countActiveByChannel.mockRejectedValue(error);
+
+      const detail = await getFolderDetail('TV');
+
+      expect(detail.channels.map((channel) => channel.channelId)).toEqual(['UC4', 'UC5']);
+      expect(detail.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith({ err: error, folder: 'TV' }, expect.any(String));
+    });
   });
 });

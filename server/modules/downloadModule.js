@@ -10,6 +10,7 @@ const tempPathManager = require('./download/tempPathManager');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
 const channelFolders = require('./tvShows/channelFolders');
 const { coerceAudioFormat } = require('./tvShows/routing');
+const episodeConflicts = require('./tvShows/episodeConflicts');
 const {
   MANUAL_DOWNLOAD_LABEL, EXTERNAL_REQUEST_JOB_LABEL, playlistJobLabel, playlistRetryJobLabel, autoRetryJobLabel,
   isArrBridgeJob,
@@ -50,6 +51,15 @@ function describeStartError(err) {
 // The shape run summaries and notifications receive.
 function toStoppedGroup(stopped) {
   return { group: stopped.group, reason: stopped.reason, terminated: stopped.status === 'Terminated' };
+}
+
+// Whether resolved groups keep show-only channels to their title shows (a
+// group with show filters, or show-only channels left out of the run), which
+// the single unfiltered channel job would undo.
+function limitsShowOnlyChannels(groups) {
+  if (!groups) return false;
+  if (groups.channelsLeftOut && groups.channelsLeftOut.length > 0) return true;
+  return groups.some((group) => Boolean(group.filterConfig && group.filterConfig.showFilters));
 }
 
 class DownloadModule {
@@ -281,8 +291,16 @@ class DownloadModule {
       }
     }
 
+    let groups = null;
     try {
-      const groups = await channelDownloadGrouper.generateDownloadGroups(overrideResolution);
+      groups = await channelDownloadGrouper.generateDownloadGroups(overrideResolution);
+
+      // Show-only channels the grouper left out (their show filters could not
+      // be read) are kept out only by the grouped path: the single job below
+      // downloads every enabled channel. With no group left it ends at once.
+      if (groups && groups.channelsLeftOut && groups.channelsLeftOut.length > 0) {
+        return await this.doGroupedChannelDownloads(jobData, groups, isNextJob);
+      }
 
       if (!groups || groups.length === 0) {
         // No enabled channels or failed to resolve groups - fall back to single job behavior
@@ -319,6 +337,13 @@ class DownloadModule {
 
       return await this.doSingleChannelDownloadJob(jobDataWithQuality, isNextJob);
     } catch (err) {
+      // The single job downloads every enabled channel unfiltered, so it never
+      // stands in for groups that limit show-only channels: the caller ends
+      // the run and logs the error.
+      if (limitsShowOnlyChannels(groups)) {
+        logger.warn({ channelsLeftOut: groups.channelsLeftOut || [] }, 'Grouped channel download failed; not falling back to the unfiltered single job');
+        throw err;
+      }
       console.error('Error generating channel download groups, falling back to single job:', err);
       return await this.doSingleChannelDownloadJob(jobData, isNextJob);
     }
@@ -978,6 +1003,9 @@ class DownloadModule {
                 await archiveModule.removeVideoFromArchive(video.youtube_id);
                 logger.info({ youtubeId: video.youtube_id }, 'Removed ignored video from archive for manual download');
               }
+              // A title-show duplicate Youtarr suppressed gets its line back
+              // after the job unless it downloads.
+              await episodeConflicts.noteArchiveLinesRemoved(ignoredVideos.map((video) => video.youtube_id));
             }
           } catch (err) {
             logger.error({ err }, 'Error removing ignored videos from archive');

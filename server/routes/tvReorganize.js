@@ -1,22 +1,30 @@
 const express = require('express');
 const logger = require('../logger');
+const { createClassificationLimiter } = require('../middleware/rateLimiter');
 
 const MAX_CHANNEL_ID_LENGTH = 64;
 const MAX_FOLDER_NAME_LENGTH = 100;
-const CHANGE_KINDS = ['channel', 'mainFolder'];
+const MAX_TITLE_SHOWS = 50;
+const MAX_TITLE_OVERRIDES = 100;
+const CHANGE_KINDS = ['channel', 'mainFolder', 'titleShows'];
 const LAYOUTS = ['videos', 'tv'];
 const KIND_MAIN_FOLDER = 'mainFolder';
 const RUN_STATUS_RUNNING = 'running';
 
 const isFolderName = (value) => typeof value === 'string' && value.length <= MAX_FOLDER_NAME_LENGTH;
+const isListOfAtMost = (max) => (value) => Array.isArray(value) && value.length <= max;
 
-// The fields a change may carry, each with its check; subFolder alone may be null.
+// The fields a change may carry, each with its check; subFolder alone may be
+// null. A title show change's shows and overrides are checked in full by the
+// runner (the same rules as a direct save).
 const CHANGE_FIELDS = {
   channelId: (value) => typeof value === 'string' && value.length <= MAX_CHANNEL_ID_LENGTH,
   layout: (value) => LAYOUTS.includes(value),
   folder: isFolderName,
   tvFolder: isFolderName,
   subFolder: (value) => value === null || isFolderName(value),
+  shows: isListOfAtMost(MAX_TITLE_SHOWS),
+  overrides: isListOfAtMost(MAX_TITLE_OVERRIDES),
 };
 
 /**
@@ -28,7 +36,7 @@ function cleanChange(change) {
     return { error: 'change must be an object' };
   }
   if (!CHANGE_KINDS.includes(change.kind)) {
-    return { error: 'change.kind must be "channel" or "mainFolder"' };
+    return { error: 'change.kind must be "channel", "mainFolder" or "titleShows"' };
   }
   const clean = { kind: change.kind };
   for (const [key, isValid] of Object.entries(CHANGE_FIELDS)) {
@@ -53,6 +61,9 @@ function parseRunId(value) {
  */
 function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHolds }) {
   const router = express.Router();
+  // A preview of a title show change, or of a channel going into a TV shows
+  // folder, starts a Python classification like the show preview.
+  const previewLimiter = createClassificationLimiter();
 
   // A refusal (status below 500) is written for the user; anything else is
   // logged and answered plainly.
@@ -87,7 +98,7 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    * /api/tv/reorganize/preview:
    *   post:
    *     summary: Preview a move of downloaded files
-   *     description: What a change would move, without moving anything. The change is a channel switching between Videos and TV show (channelId with layout and optional folder, or with subFolder) or the main folder move (tvFolder). The answer's change is the resolved change to send when starting the move.
+   *     description: What a change would move, without moving anything. The change is a channel switching between Videos and TV show (channelId with layout and optional folder, or with subFolder), a change to a TV channel's title shows (channelId with shows, the channel's whole list of shows after the change, and optional overrides, its episode assignments) or the main folder move (tvFolder). The answer's change is the resolved change to send when starting the move. Limited to 60 requests a minute.
    *     tags: [TV Shows]
    *     requestBody:
    *       required: true
@@ -101,19 +112,23 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    *                 type: object
    *                 required: [kind]
    *                 properties:
-   *                   kind: { type: string, enum: [channel, mainFolder] }
+   *                   kind: { type: string, enum: [channel, mainFolder, titleShows] }
    *                   channelId: { type: string, maxLength: 64 }
    *                   layout: { type: string, enum: [videos, tv] }
    *                   folder: { type: string, maxLength: 100 }
    *                   tvFolder: { type: string, maxLength: 100 }
    *                   subFolder: { type: string, nullable: true, maxLength: 100 }
+   *                   shows: { type: array, maxItems: 50, items: { type: object } }
+   *                   overrides: { type: array, maxItems: 100, items: { type: object } }
    *     responses:
-   *       200: { description: 'The preview: what moves, what cannot, and blocked (why a move cannot start now, or null)' }
+   *       200: { description: 'The preview: what moves, what cannot, and blocked (why a move cannot start now, or null); a title show change also lists what happens to each show' }
    *       400: { description: Invalid change }
    *       404: { description: Channel not found }
+   *       409: { description: 'A title show change for a channel that is not a TV show (code NOT_A_TV_CHANNEL), or a folder name another show uses' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to preview the move }
    */
-  router.post('/api/tv/reorganize/preview', verifyToken, async (req, res) => {
+  router.post('/api/tv/reorganize/preview', verifyToken, previewLimiter, async (req, res) => {
     const change = readChange(req, res);
     if (!change) return undefined;
     try {
@@ -128,7 +143,7 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    * /api/tv/reorganize:
    *   post:
    *     summary: Start a move of downloaded files
-   *     description: Starts the move and answers once a channel's folder is saved; the files move in the background. Refused while a move runs, a download runs or is queued, a task that uses downloaded files runs, or the downloads folder looks unavailable.
+   *     description: Starts the move and answers once a channel's folder (or its title shows) is saved; the files move in the background. Refused while a move runs, a download runs or is queued, a task that uses downloaded files runs, or the downloads folder looks unavailable.
    *     tags: [TV Shows]
    *     requestBody:
    *       required: true
@@ -143,12 +158,14 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    *                 description: The change from a preview
    *                 required: [kind]
    *                 properties:
-   *                   kind: { type: string, enum: [channel, mainFolder] }
+   *                   kind: { type: string, enum: [channel, mainFolder, titleShows] }
    *                   channelId: { type: string, maxLength: 64 }
    *                   layout: { type: string, enum: [videos, tv] }
    *                   folder: { type: string, maxLength: 100 }
    *                   tvFolder: { type: string, maxLength: 100 }
    *                   subFolder: { type: string, nullable: true, maxLength: 100 }
+   *                   shows: { type: array, maxItems: 50, items: { type: object } }
+   *                   overrides: { type: array, maxItems: 100, items: { type: object } }
    *     responses:
    *       202:
    *         description: The move started

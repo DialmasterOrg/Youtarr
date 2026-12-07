@@ -64,6 +64,25 @@ describe('episodeAllocator.assignDateEpisode', () => {
     expect(result.episode).toBe(3151202);
   });
 
+  // A move stores the number its review listed: uploads sharing a minute are
+  // numbered by upload second there, whatever order the run moves them in.
+  describe('with the number a move planned', () => {
+    const planned = { season: 2024, episode: 3151202 };
+
+    it('stores the planned number, by date, when it is free', async () => {
+      const result = await assign(undefined, { planned });
+      expect([result.episode, VideoClassification.create.mock.calls[0][0]]).toEqual([
+        3151202, expect.objectContaining({ season: 2024, episode: 3151202, source: 'date', timestamp_source: 'timestamp' }),
+      ]);
+    });
+
+    it('takes the next free number after it when another video took it meanwhile', async () => {
+      VideoClassification.findAll.mockResolvedValue([{ episode: 3151202 }]);
+      const result = await assign(undefined, { planned });
+      expect(result.episode).toBe(3151203);
+    });
+  });
+
   it('falls back to upload_date and records it', async () => {
     await assign({ upload_date: '20240315', title: 'Big Build' });
     expect(VideoClassification.create).toHaveBeenCalledWith(expect.objectContaining({

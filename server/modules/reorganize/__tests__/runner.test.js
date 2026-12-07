@@ -46,10 +46,15 @@ jest.mock('../videoMover', () => ({ moveVideo: jest.fn() }));
 jest.mock('../relocate', () => ({ relocateDirectory: jest.fn(), rebaseRows: jest.fn() }));
 jest.mock('../followUp', () => ({ finishFiles: jest.fn(), finishServers: jest.fn() }));
 jest.mock('../mainFolderMove', () => ({ chooseTarget: jest.fn(), planMainFolderMove: jest.fn(), runMainFolderMove: jest.fn() }));
+jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
+jest.mock('../../tvShows/titleShowStore', () => ({ listTitleShows: jest.fn().mockResolvedValue([]) }));
+jest.mock('../../tvShows/titlePlanner', () => ({ planChannel: jest.fn() }));
+jest.mock('../../tvShows/titleShowSaver', () => ({ prepare: jest.fn(), saveForMove: jest.fn(), reclassify: jest.fn() }));
 
 const INTERRUPTED = 'A restart interrupted this move and Youtarr was still busy when the server came up. Retry to finish it.';
 const STOPPED = 'The move stopped before it finished. See Youtarr\'s log for the cause, then use Retry.';
 const SAVE_FAILED = 'Youtarr could not save the channel\'s folder. See Youtarr\'s log.';
+const SHOWS_SAVE_FAILED = 'Youtarr could not save the shows. See Youtarr\'s log.';
 
 describe('reorganize runner', () => {
   let root;
@@ -283,9 +288,15 @@ describe('reorganize runner', () => {
     test.each([
       ['an array', []],
       ['no change', null],
-      ['an unknown kind', { kind: 'titleShows', channelId: 'UC1' }],
+      ['an unknown kind', { kind: 'folderLayout', channelId: 'UC1' }],
     ])('refuses %s with 400', async (label, change) => {
       await expect(runner.preview(change)).rejects.toMatchObject({ status: 400 });
+    });
+
+    test('names the three kinds when the kind is unknown', async () => {
+      await expect(runner.preview({ kind: 'folderLayout' })).rejects.toMatchObject({
+        status: 400, message: 'change.kind must be "channel", "mainFolder" or "titleShows"',
+      });
     });
 
     describe('main folder', () => {
@@ -931,6 +942,256 @@ describe('reorganize runner', () => {
 
     test('retry of an unknown run is a 404', async () => {
       await expect(runner.retry(99)).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('title shows', () => {
+    const shows = [{ id: 9, name: 'Series', patterns: [{ text: 'Ep {episode}', kind: 'simple' }] }];
+    const titleChange = { kind: 'titleShows', channelId: 'UC1', shows };
+    let titleShowSaver;
+    let titleShowStore;
+    let titlePlanner;
+
+    const storedShow = {
+      id: 9, key: 'title:9', name: 'Series', folderName: 'Series', libraryFolder: 'TV', retired: false,
+      patterns: [{ id: 21, key: 'title:9#0', seasonSource: 'fixed', episodeSource: 'title' }],
+    };
+
+    beforeEach(() => {
+      channelRow.sub_folder = 'TV';
+      titleShowSaver = require('../../tvShows/titleShowSaver');
+      titleShowStore = require('../../tvShows/titleShowStore');
+      titlePlanner = require('../../tvShows/titlePlanner');
+      titleShowSaver.saveForMove.mockResolvedValue(undefined);
+      titleShowSaver.reclassify.mockResolvedValue(undefined);
+      titlePlanner.planChannel.mockResolvedValue({ entries: [], storedShows: new Map(), highWater: new Map() });
+    });
+
+    describe('start (Review Focus 4)', () => {
+      test('takes the lock, saves the shows, holds, moves, records the end and releases, in that order', async () => {
+        const acquire = jest.spyOn(lock, 'acquire');
+        const release = jest.spyOn(lock, 'release');
+        const finishRun = jest.spyOn(runStore, 'finishRun');
+
+        const { runId } = await runner.start(titleChange);
+        await finished(runId);
+
+        const calls = [acquire, titleShowSaver.saveForMove, watchStatusHolds.createHolds, videoMover.moveVideo, finishRun, release].map(order);
+        expect(calls).toEqual([...calls].sort((a, b) => a - b));
+        expect(acquire).toHaveBeenCalledWith({ label: 'Chan', kind: 'titleShows' });
+        expect(titleShowSaver.saveForMove).toHaveBeenCalledWith({ channel: channelRow, rawShows: shows, rawOverrides: [] });
+        expect(deps.channelSettingsModule.updateChannelSettings).not.toHaveBeenCalled();
+        expect(titleShowSaver.reclassify).not.toHaveBeenCalled();
+        expect(rowOf(runId)).toEqual(expect.objectContaining({ kind: 'titleShows', scope: 'UC1', status: 'completed', moved: 3 }));
+        expect(runStore.detailOf(rowOf(runId))).toEqual(expect.objectContaining({
+          label: 'Chan', from: { layout: 'tv', libraryFolder: 'TV' }, to: { layout: 'tv', libraryFolder: 'TV' },
+        }));
+      });
+
+      test('the lock covers the channel and its videos, not everything', async () => {
+        channelPlan.scopeOf.mockResolvedValue([4].map((n) => ({ id: n, youtubeId: id(n) })));
+        let covered = null;
+        titleShowSaver.saveForMove.mockImplementation(async () => {
+          covered = { channel: lock.coversChannel('UC1'), video: lock.coversAnyVideo({ ids: [4] }), everything: lock.coversEverything() };
+        });
+
+        const { runId } = await runner.start(titleChange);
+        await finished(runId);
+
+        expect(covered).toEqual({ channel: true, video: true, everything: false });
+      });
+
+      test('a refused save ends the run failed, frees the lock and rejects the start with its status, code and message', async () => {
+        titleShowSaver.saveForMove.mockRejectedValue(Object.assign(
+          new Error('Shows need this channel to be a TV show. Switch it in Channel Settings > TV Show first.'),
+          { status: 409, code: 'NOT_A_TV_CHANNEL' },
+        ));
+
+        await expect(runner.start(titleChange)).rejects.toMatchObject({
+          status: 409, code: 'NOT_A_TV_CHANNEL', message: 'Shows need this channel to be a TV show. Switch it in Channel Settings > TV Show first.',
+        });
+
+        expect(ReorganizeRun.rows[0]).toEqual(expect.objectContaining({ kind: 'titleShows', status: 'failed' }));
+        expect(runStore.detailOf(ReorganizeRun.rows[0]).saveRefused).toBe(true);
+        expect(lock.isActive()).toBe(false);
+        expect(videoMover.moveVideo).not.toHaveBeenCalled();
+      });
+
+      test('a save that fails without a status stores the fixed sentence, never the error\'s own text', async () => {
+        titleShowSaver.saveForMove.mockRejectedValue(new Error('Traceback (most recent call last): /usr/src/app/server/utils/x.py'));
+
+        await expect(runner.start(titleChange)).rejects.toMatchObject({ status: 500, message: SHOWS_SAVE_FAILED });
+        expect(ReorganizeRun.rows[0]).toEqual(expect.objectContaining({ status: 'failed', error: SHOWS_SAVE_FAILED }));
+        expect(JSON.stringify(ReorganizeRun.rows[0])).not.toMatch(/Traceback|usr\/src\/app/);
+        expect(lock.isActive()).toBe(false);
+      });
+
+      test('one failed video among three ends partial with the shows saved once', async () => {
+        videoMover.moveVideo.mockImplementation(async (moving) => {
+          if (moving.videoId === 2) throw Object.assign(new Error('Retry in a minute.'), { filesMoved: false });
+        });
+
+        const { runId } = await runner.start(titleChange);
+        await finished(runId);
+
+        expect(rowOf(runId)).toEqual(expect.objectContaining({ status: 'partial', total: 3, moved: 2, failed: 1 }));
+        expect(titleShowSaver.saveForMove).toHaveBeenCalledTimes(1);
+        expect(await runner.channelState('UC1')).toEqual({ running: false, runId: null, unmoved: { runId, moved: 2, failed: 1, status: 'partial' } });
+      });
+
+      test('a retry saves nothing and plans from the stored rows', async () => {
+        videoMover.moveVideo.mockRejectedValueOnce(Object.assign(new Error('Retry in a minute.'), { filesMoved: false }));
+        const first = await runner.start(titleChange);
+        await finished(first.runId);
+        titleShowStore.listTitleShows.mockResolvedValue([storedShow]);
+        channelPlan.planChannel.mockClear();
+
+        const second = await runner.retry(first.runId);
+        await finished(second.runId);
+
+        expect(titleShowSaver.saveForMove).toHaveBeenCalledTimes(1);
+        expect(rowOf(second.runId)).toEqual(expect.objectContaining({ kind: 'titleShows', status: 'completed' }));
+        expect(titlePlanner.planChannel).toHaveBeenCalledWith(expect.objectContaining({ drafts: [storedShow] }));
+        expect(titlePlanner.planChannel.mock.calls[0][0].onlyIds).toEqual(new Set());
+        expect(channelPlan.planChannel).toHaveBeenCalledWith(expect.objectContaining({ subFolder: 'TV', titles: expect.any(Object) }));
+        expect(runStore.detailOf(rowOf(second.runId))).toEqual(expect.objectContaining({
+          movedBefore: 2, from: { layout: 'tv', libraryFolder: 'TV' }, to: { layout: 'tv', libraryFolder: 'TV' },
+        }));
+      });
+
+      test('title rows that cannot be planned end the run failed with the fixed sentence', async () => {
+        titleShowStore.listTitleShows.mockResolvedValue([storedShow]);
+        titlePlanner.planChannel.mockRejectedValue(new Error('Traceback: /usr/src/app/server/utils/title-filter-regex.py'));
+
+        const { runId } = await runner.start(titleChange);
+        await finished(runId);
+
+        expect(rowOf(runId)).toEqual(expect.objectContaining({ status: 'failed', error: STOPPED }));
+        expect(videoMover.moveVideo).not.toHaveBeenCalled();
+      });
+
+      test('a later completed channel move of the same channel clears the unmoved count', async () => {
+        videoMover.moveVideo.mockRejectedValueOnce(Object.assign(new Error('Retry in a minute.'), { filesMoved: false }));
+        const first = await runner.start(titleChange);
+        await finished(first.runId);
+        expect((await runner.channelState('UC1')).unmoved).toEqual(expect.objectContaining({ runId: first.runId }));
+
+        const second = await runner.start(tvChange);
+        await finished(second.runId);
+
+        expect((await runner.channelState('UC1')).unmoved).toBeNull();
+      });
+
+      test('a malformed change is a 400 before the lock is taken', async () => {
+        await expect(runner.start({ kind: 'titleShows', channelId: 'UC1', shows: 'x' })).rejects.toMatchObject({ status: 400 });
+        expect(lock.isActive()).toBe(false);
+        expect(ReorganizeRun.rows).toHaveLength(0);
+      });
+    });
+
+    test('a running title show move is resumed by recovery without a save', async () => {
+      const row = await runStore.createRun({
+        kind: 'titleShows', scope: 'UC1', detail: { label: 'Chan', from: { layout: 'tv', libraryFolder: 'TV' } },
+      });
+
+      await runner.recover();
+
+      expect(titleShowSaver.saveForMove).not.toHaveBeenCalled();
+      expect(videoMover.moveVideo).toHaveBeenCalledTimes(3);
+      expect(rowOf(row.id).status).toBe('completed');
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('a main folder move reads no title show', async () => {
+      mainFolderMove.runMainFolderMove.mockResolvedValue({
+        total: 0, moved: 0, failed: 0, failures: [], stays: [], tvFolderCreated: true, tvFolderError: null,
+      });
+      mainFolderMove.planMainFolderMove.mockResolvedValue({ target: 'Videos', directories: [], joins: [] });
+
+      await runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows' }).catch(() => {});
+      const { runId } = await runner.start({ kind: 'mainFolder', tvFolder: 'TV Shows' });
+      await finished(runId);
+
+      expect(titleShowStore.listTitleShows).not.toHaveBeenCalled();
+      expect(titlePlanner.planChannel).not.toHaveBeenCalled();
+      expect(titleShowSaver.reclassify).not.toHaveBeenCalled();
+    });
+
+    test('a channel switch to a Videos folder reads no title show', async () => {
+      const { runId } = await runner.start({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' });
+      await finished(runId);
+
+      expect(titleShowStore.listTitleShows).not.toHaveBeenCalled();
+    });
+
+    test('preview answers the title show review with the blocker', async () => {
+      titleShowSaver.prepare.mockResolvedValue({
+        drafts: [], overrides: new Map(), plan: { entries: [], storedShows: new Map(), highWater: new Map() },
+      });
+      channelPlan.planChannel.mockResolvedValue({ ...plan([]), titleShows: [] });
+
+      const preview = await runner.preview(titleChange);
+
+      expect(titleShowSaver.prepare).toHaveBeenCalledWith({ channel: channelRow, rawShows: shows, rawOverrides: [] });
+      expect(preview).toEqual(expect.objectContaining({ kind: 'titleShows', needed: false, blocked: null }));
+    });
+
+    test('the channel review plans the channel\'s title shows in the folder it switches to', async () => {
+      channelRow.sub_folder = 'Kids';
+      titleShowStore.listTitleShows.mockResolvedValue([storedShow]);
+
+      await runner.preview(tvChange);
+
+      expect(titlePlanner.planChannel).toHaveBeenCalledWith(expect.objectContaining({
+        channel: expect.objectContaining({ sub_folder: 'TV' }), onlyIds: null,
+      }));
+      expect(channelPlan.planChannel).toHaveBeenCalledWith(expect.objectContaining({ subFolder: 'TV', titles: expect.any(Object) }));
+    });
+
+    describe('a channel switch (Review Focus 5)', () => {
+      test('to a TV shows folder classifies again after the folder save and before the plan', async () => {
+        channelRow.sub_folder = 'Kids';
+
+        const { runId } = await runner.start(tvChange);
+        await finished(runId);
+
+        expect(titleShowSaver.reclassify).toHaveBeenCalledWith({ channel: expect.objectContaining({ sub_folder: 'TV' }) });
+        expect(order(deps.channelSettingsModule.updateChannelSettings)).toBeLessThan(order(titleShowSaver.reclassify));
+        expect(order(titleShowSaver.reclassify)).toBeLessThan(order(channelPlan.planChannel));
+      });
+
+      test('to a Videos folder classifies nothing', async () => {
+        const { runId } = await runner.start({ kind: 'channel', channelId: 'UC1', subFolder: 'Kids' });
+        await finished(runId);
+
+        expect(titleShowSaver.reclassify).not.toHaveBeenCalled();
+      });
+
+      test('a classification that fails is logged and the move goes on from the stored rows', async () => {
+        channelRow.sub_folder = 'Kids';
+        titleShowSaver.reclassify.mockRejectedValue(new Error('python crashed'));
+
+        const { runId } = await runner.start(tvChange);
+        await finished(runId);
+
+        expect(rowOf(runId)).toEqual(expect.objectContaining({ status: 'completed', moved: 3 }));
+        expect(require('../../../logger').warn).toHaveBeenCalledWith(
+          expect.objectContaining({ channelId: 'UC1' }), expect.stringContaining('title shows'),
+        );
+      });
+
+      test('a retry classifies nothing', async () => {
+        videoMover.moveVideo.mockRejectedValueOnce(Object.assign(new Error('Retry in a minute.'), { filesMoved: false }));
+        channelRow.sub_folder = 'Kids';
+        const first = await runner.start(tvChange);
+        await finished(first.runId);
+        titleShowSaver.reclassify.mockClear();
+
+        const second = await runner.retry(first.runId);
+        await finished(second.runId);
+
+        expect(titleShowSaver.reclassify).not.toHaveBeenCalled();
+      });
     });
   });
 

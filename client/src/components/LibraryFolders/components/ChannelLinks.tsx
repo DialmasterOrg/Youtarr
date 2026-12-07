@@ -2,7 +2,7 @@ import React, { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '../../../lib/cn';
 import { useLibraryPage } from '../LibraryFoldersContext';
-import { countOf, SEP } from '../folderText';
+import { countOf, SEP, showsCount } from '../folderText';
 
 const VISIBLE = 8;
 
@@ -10,6 +10,8 @@ export interface ChannelLink {
   channelId: string;
   name: string;
   videoCount?: number;
+  /** A TV channel's active title shows */
+  titleShows?: number;
 }
 
 /** Channel page links, the first eight (or `limit`) then "and N more" (UI 5.7.2, 5.7.4). Phones get 44px rows. */
@@ -17,8 +19,13 @@ export function ChannelLinks({ channels, unit, limit = VISIBLE }: { channels: Ch
   const { phone } = useLibraryPage();
   const [all, setAll] = useState(false);
   const shown = all ? channels : channels.slice(0, limit);
-  const count = (channel: ChannelLink) => (unit && channel.videoCount !== undefined
-    ? <span className="text-xs text-muted-foreground"> {countOf(channel.videoCount, unit.one, unit.many)}</span> : null);
+  const count = (channel: ChannelLink) => {
+    const parts = [
+      unit && channel.videoCount !== undefined ? countOf(channel.videoCount, unit.one, unit.many) : null,
+      showsCount(channel.titleShows ?? 0),
+    ].filter((part): part is string => Boolean(part));
+    return parts.length > 0 ? <span className="text-xs text-muted-foreground"> {parts.join(SEP)}</span> : null;
+  };
   const more = !all && channels.length > limit
     ? <button type="button" onClick={() => setAll(true)} className={cn('text-primary underline', phone && 'min-h-[44px]')}>and {channels.length - limit} more</button>
     : null;

@@ -10,6 +10,11 @@ const jobRegistry = require('./jobRegistry');
 const jobLifecycle = require('./jobLifecycle');
 
 class JobQueue {
+  constructor() {
+    // Awaited before the queue starts its next job; see onBeforeNextJob.
+    this.beforeNextJobListeners = new Set();
+  }
+
   // Jobs held while downloads were paused for storage start once it clears.
   listenForDownloadsResumed() {
     storageGuard.on('resumed', () => {
@@ -68,6 +73,7 @@ class JobQueue {
       logger.info('Downloads are being moved; holding queued jobs');
       return;
     }
+    if (this.beforeNextJobListeners.size > 0) await this.runBeforeNextJob();
     const jobs = jobRegistry.getAllJobs();
     for (let id in jobs) {
       if (jobs[id].status !== 'Pending') continue;
@@ -123,7 +129,36 @@ class JobQueue {
       .some((job) => job.status === 'Pending' && isDownloadJob(job.jobType));
   }
 
+  /**
+   * Run work that must happen between download jobs (title shows write
+   * complete.list only while no job runs). Awaited before any job starts,
+   * queued or new; a failing listener never holds the queue. With no
+   * listener nothing is awaited.
+   * @param {Function} listener - async, called with no arguments
+   * @returns {Function} unsubscribe
+   */
+  onBeforeNextJob(listener) {
+    this.beforeNextJobListeners.add(listener);
+    return () => this.beforeNextJobListeners.delete(listener);
+  }
+
+  async runBeforeNextJob() {
+    for (const listener of this.beforeNextJobListeners) {
+      try {
+        await listener();
+      } catch (err) {
+        logger.warn({ err }, 'Before-next-job listener failed');
+      }
+    }
+  }
+
   async addOrUpdateJob(jobData, isNextJob = false, preferredJobId = null) {
+    // Work that must happen between jobs finishes before a job starts here
+    // too, and the queue state is read after it. The check-and-set below
+    // stays synchronous (addJob records the job before its first await).
+    if (this.beforeNextJobListeners.size > 0 && !jobRegistry.getInProgressJobId()) {
+      await this.runBeforeNextJob();
+    }
     let jobId;
     const inProgressJobId = jobRegistry.getInProgressJobId();
     // A move of downloaded files touches what the download would write next

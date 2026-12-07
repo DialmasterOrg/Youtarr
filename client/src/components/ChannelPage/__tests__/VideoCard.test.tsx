@@ -908,6 +908,12 @@ describe('VideoCard Component', () => {
       renderWithProviders(<VideoCard {...defaultProps} />);
       expect(screen.queryByTestId('episode-chip')).not.toBeInTheDocument();
     });
+
+    test('renders the planned episode of a video not downloaded yet', () => {
+      const plannedVideo = { ...mockVideo, plannedEpisode: { showName: 'Beyblade', season: 1, episode: 20, code: 'S01E20' } };
+      renderWithProviders(<VideoCard {...defaultProps} video={plannedVideo} />);
+      expect(screen.getByLabelText('Planned TV episode Beyblade, S01E20, once downloaded')).toBeInTheDocument();
+    });
   });
   describe('Members-only access', () => {
     test('shows the access chip and a checkbox for a video the cookies can open', () => {

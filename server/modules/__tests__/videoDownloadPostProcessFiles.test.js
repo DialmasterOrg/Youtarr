@@ -127,6 +127,12 @@ const mockEpisodePlacement = {
 
 jest.mock('../tvShows/episodePlacement', () => mockEpisodePlacement);
 
+const mockEpisodeConflicts = {
+  noteDownloaded: jest.fn(() => Promise.resolve()),
+};
+
+jest.mock('../tvShows/episodeConflicts', () => mockEpisodeConflicts);
+
 // Loaded by the real routing (through channelFolders), never queried by it.
 jest.mock('../../models/video', () => ({}));
 jest.mock('../../models/videoclassification', () => ({}));
@@ -2498,6 +2504,73 @@ describe('videoDownloadPostProcessFiles', () => {
           { status: 'completed', file_path: expect.stringContaining('/library/__Entertainment/Channel/Video Title [abc123]') },
           expect.any(Object)
         );
+      });
+    });
+
+    describe('the duplicate record of a downloaded video', () => {
+      beforeEach(() => {
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.startsWith('/library/Channel'));
+        mockEpisodeConflicts.noteDownloaded.mockResolvedValue();
+      });
+
+      afterEach(() => {
+        mockLibraryLayouts.hasTvFolders.mockReturnValue(false);
+      });
+
+      it('notes the download before routing when a TV shows folder exists', async () => {
+        mockLibraryLayouts.hasTvFolders.mockReturnValue(true);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodeConflicts.noteDownloaded).toHaveBeenCalledTimes(1);
+        expect(mockEpisodeConflicts.noteDownloaded).toHaveBeenCalledWith('abc123');
+        expect(mockEpisodeConflicts.noteDownloaded.mock.invocationCallOrder[0])
+          .toBeLessThan(mockRouting.resolveDestination.mock.invocationCallOrder[0]);
+      });
+
+      it('makes no call about it without a TV shows folder', async () => {
+        mockLibraryLayouts.hasTvFolders.mockReturnValue(false);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockRouting.resolveDestination).toHaveBeenCalled();
+        expect(mockEpisodeConflicts.noteDownloaded).not.toHaveBeenCalled();
+      });
+
+      it('still saves the video, and logs the error, when the record cannot be updated', async () => {
+        const failure = new Error('db down');
+        mockLibraryLayouts.hasTvFolders.mockReturnValue(true);
+        mockEpisodeConflicts.noteDownloaded.mockRejectedValue(failure);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(logger.warn).toHaveBeenCalledWith({ err: failure, id: 'abc123' }, expect.any(String));
+        expect(JobVideoDownload.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }), expect.any(Object));
+        expect(process.exit).not.toHaveBeenCalled();
+      });
+
+      it('still saves a TV channel\'s video as a regular video in the folder chosen in the download dialog', async () => {
+        process.env.YOUTARR_SUBFOLDER_OVERRIDE = 'Kids';
+        mockLibraryLayouts.hasTvFolders.mockReturnValue(true);
+        mockLibraryLayouts.tvFolderName.mockImplementation((name) => (name === 'TV Shows' ? 'TV Shows' : null));
+        Channel.findOne.mockResolvedValue({
+          id: 1, channel_id: 'channel123', sub_folder: 'TV Shows', title: 'Channel', uploader: 'Channel', folder_name: 'Channel', enabled: true
+        });
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.includes('/library/__Kids/Channel'));
+
+        try {
+          await loadModule();
+          await settleAsync();
+        } finally {
+          delete process.env.YOUTARR_SUBFOLDER_OVERRIDE;
+        }
+
+        expect(mockEpisodeConflicts.noteDownloaded).toHaveBeenCalledWith('abc123');
+        expect(mockEpisodePlacement.planEpisode).not.toHaveBeenCalled();
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Kids/Channel/Video Title [abc123]');
       });
     });
 

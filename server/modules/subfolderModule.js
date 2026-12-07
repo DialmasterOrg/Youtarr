@@ -18,7 +18,7 @@ const {
   isIgnorableEntry,
 } = require('./filesystem');
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('./filesystem/constants');
-const { LAYOUT_VIDEOS, LAYOUT_TV, LAYOUTS, KIND_CHANNEL_SHOW, folderKey } = require('./tvShows/constants');
+const { LAYOUT_VIDEOS, LAYOUT_TV, LAYOUTS, KIND_CHANNEL_SHOW, KIND_TITLE_SHOW, folderKey } = require('./tvShows/constants');
 const libraryLayouts = require('./tvShows/libraryLayouts');
 const { describeMainFolderUse } = require('./tvShows/mainFolder');
 const { videosInFolder } = require('./tvShows/folderVideos');
@@ -256,9 +256,10 @@ class SubfolderModule {
       Playlist.findAll({
         where: { default_sub_folder: clean }, attributes: ['playlist_id', 'title', 'enabled'], raw: true,
       }),
+      // Title shows only name their folders on disk; resting ones are not retired.
       TvShow.findAll({
-        where: { kind: KIND_CHANNEL_SHOW, library_folder: clean },
-        attributes: ['channel_id', 'folder_name', 'retired_at'],
+        where: { kind: [KIND_CHANNEL_SHOW, KIND_TITLE_SHOW], library_folder: clean },
+        attributes: ['channel_id', 'kind', 'folder_name', 'retired_at'],
         raw: true,
       }),
       videosInFolder(clean),
@@ -289,7 +290,9 @@ class SubfolderModule {
       }
     }
 
-    const activeShowChannels = new Set(shows.filter((show) => show.retired_at === null).map((show) => show.channel_id));
+    const activeShowChannels = new Set(shows
+      .filter((show) => show.kind === KIND_CHANNEL_SHOW && show.retired_at === null)
+      .map((show) => show.channel_id));
     const resets = {
       channels: channels
         .filter((channel) => !channel.enabled)

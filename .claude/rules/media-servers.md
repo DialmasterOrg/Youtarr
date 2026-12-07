@@ -20,6 +20,7 @@ Plex, Jellyfin and Emby: library refresh, native playlist sync, and watch status
 - `serverRegistry` + `adapters/` (`plexAdapter`, `jellyfinAdapter`, `embyAdapter`, `baseAdapter`) wrap each server's REST API; `mediaServerSync` decides which adapters apply to a playlist and updates `playlist_sync_state`.
 - `jellyfinAdapter` and `embyAdapter` extend `mediaBrowserAdapter`, which holds everything the two servers share. A subclass keeps only its settings, auth header, `createPlaylist` and query hooks, so a fix for both servers goes in the shared class.
 - The watch state restore after a move uses `resolveItemMatchesByPaths`, `getWatchState` and `setWatchState`, which live in `mediaBrowserAdapter` for both servers; Jellyfin only puts its 10.9+ endpoints ahead of the legacy ones Emby uses (`_watchStateEndpoints`).
+- Only when every named Plex id answers 404 (a recreated library has a new id) does `libraryScanRequest` refresh what a fresh check finds holding the folders, never inside libraries (part of a folder); mixed results stay real failures.
 - `triggerLibraryScan` and plexModule's `refreshLibrary` and `refreshLibrariesForSubfolders` take `strict` (off by default) to reject failed or skipped requests; `libraryScanRequest` uses it for the move and the scan route, so both say truthfully whether a server was asked.
 
 ## Playlist sync

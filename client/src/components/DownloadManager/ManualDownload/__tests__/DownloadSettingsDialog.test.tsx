@@ -1419,7 +1419,8 @@ describe('DownloadSettingsDialog', () => {
 
   describe('TV show channel', () => {
     const EPISODE_LINE = 'Saves as an episode of My Show.';
-    const REGULAR_LINE = 'Saves as a regular video in __Kids, not as an episode.';
+    const REGULAR_LINE = 'Saves as a regular video in __Kids, not as an episode. It will not appear in My Show '
+      + 'on your media server until this channel\'s videos are next moved.';
 
     beforeEach(() => {
       mockSubfolders = ['__Kids'];
@@ -1468,6 +1469,23 @@ describe('DownloadSettingsDialog', () => {
       const { videoAndMp3, mp3Only } = await openDownloadTypeOptions(user);
       expect(videoAndMp3).not.toHaveAttribute('aria-disabled', 'true');
       expect(mp3Only).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('warns that a video saved in a chosen folder is not an episode', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getAllByRole('alert').find((alert) => alert.textContent === REGULAR_LINE)).toBeDefined();
+    });
+
+    test('keeps the episode line a plain line, not a warning', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+
+      expect(screen.queryAllByRole('alert').filter((alert) => alert.textContent?.includes(EPISODE_LINE))).toHaveLength(0);
     });
 
     test('shows neither line without a show name', () => {

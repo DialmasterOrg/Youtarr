@@ -7,15 +7,34 @@ jest.mock('../../plexModule', () => ({
   REFRESH_SKIPPED_CODE: jest.requireActual('../../plexModule').REFRESH_SKIPPED_CODE,
 }));
 jest.mock('../serverRegistry', () => ({ getEnabledAdapters: jest.fn(() => []) }));
+jest.mock('../libraryCheck', () => ({ check: jest.fn() }));
 
 describe('libraryScanRequest', () => {
   let libraryScanRequest;
   let plexModule;
   let serverRegistry;
   let configModule;
+  let libraryCheck;
   let logger;
 
   const failing = (serverType, error) => ({ serverType, triggerLibraryScan: jest.fn().mockRejectedValue(error) });
+  const httpError = (status) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+  // A library as libraryCheck's folder reports list it (libraryView).
+  const library = (id, relation, location = '/media/youtube/__Videos') => ({ id, name: `Library ${id}`, type: 'videos', location, relation });
+  // libraryCheck.check's answer for one Plex server and the given folders.
+  const checkResult = (folders) => ({
+    servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: null }],
+    folders: folders.map(({ name, layout = 'videos', libraries }) => ({
+      name,
+      layout,
+      hasFiles: true,
+      channels: 1,
+      servers: [{ serverType: 'plex', status: libraries.length > 0 ? 'ok' : 'missing', libraries, issues: [] }],
+    })),
+  });
+  const refreshAnswers = (answers) => plexModule.refreshLibrary.mockImplementation(async (id) => {
+    if (answers[id]) throw answers[id];
+  });
 
   beforeEach(() => {
     jest.resetModules();
@@ -23,6 +42,7 @@ describe('libraryScanRequest', () => {
     plexModule = require('../../plexModule');
     serverRegistry = require('../serverRegistry');
     configModule = require('../../configModule');
+    libraryCheck = require('../libraryCheck');
     logger = require('../../../logger');
     libraryScanRequest = require('../libraryScanRequest');
   });
@@ -121,6 +141,110 @@ describe('libraryScanRequest', () => {
         'Could not ask a media server to scan'
       );
       expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('SECRETKEY');
+    });
+
+    describe('when every named Plex library answers 404', () => {
+      test('refreshes the Plex library that holds the folder now', async () => {
+        refreshAnswers({ 7: httpError(404), 9: httpError(404) });
+        libraryCheck.check.mockResolvedValue(checkResult([{ name: 'Videos', libraries: [library('61', 'exact')] }]));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'move', libraryIds: ['7', '9'] });
+
+        expect(libraryCheck.check).toHaveBeenCalledWith({ folders: ['Videos'], serverTypes: ['plex'] });
+        expect(plexModule.refreshLibrary).toHaveBeenCalledWith('61', { strict: true });
+        expect(plexModule.refreshLibrary).toHaveBeenCalledTimes(3);
+        expect(scan).toEqual({ serverType: 'plex', ok: true, error: null });
+      });
+
+      test('refreshes each library holding a folder once, never one inside a folder', async () => {
+        refreshAnswers({ 7: httpError(404) });
+        libraryCheck.check.mockResolvedValue(checkResult([
+          { name: 'TV', layout: 'tv', libraries: [library('61', 'exact', '/media/__TV'), library('62', 'covers', '/media'), library('63', 'inside', '/media/__TV/Chan')] },
+          { name: 'Videos', libraries: [library('62', 'covers', '/media')] },
+        ]));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['TV', 'Videos'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+        expect(plexModule.refreshLibrary.mock.calls.map(([id]) => id)).toEqual(['7', '61', '62']);
+        expect(scan).toEqual({ serverType: 'plex', ok: true, error: null });
+      });
+
+      test('answers the 404 when no library holds the folders now', async () => {
+        refreshAnswers({ 7: httpError(404), 9: httpError(404) });
+        libraryCheck.check.mockResolvedValue(checkResult([{ name: 'Videos', libraries: [] }]));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'move', libraryIds: ['7', '9'] });
+
+        expect(plexModule.refreshLibrary).toHaveBeenCalledTimes(2);
+        expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 404' });
+      });
+
+      test('answers the 404 when the only library found is inside the folder', async () => {
+        refreshAnswers({ 7: httpError(404) });
+        libraryCheck.check.mockResolvedValue(checkResult([
+          { name: 'TV', layout: 'tv', libraries: [library('63', 'inside', '/media/__TV/Chan')] },
+        ]));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['TV'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+        expect(plexModule.refreshLibrary).toHaveBeenCalledTimes(1);
+        expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 404' });
+      });
+
+      test('answers the 404, without the check\'s error, when the check fails', async () => {
+        refreshAnswers({ 7: httpError(404) });
+        libraryCheck.check.mockRejectedValue(new Error('connect ECONNREFUSED /run/mysqld/mysqld.sock'));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+        expect(plexModule.refreshLibrary).toHaveBeenCalledTimes(1);
+        expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 404' });
+        expect(JSON.stringify(scan)).not.toContain('mysqld');
+      });
+
+      test('answers the reason the library found now could not be refreshed', async () => {
+        refreshAnswers({ 7: httpError(404), 61: Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }) });
+        libraryCheck.check.mockResolvedValue(checkResult([{ name: 'Videos', libraries: [library('61', 'exact')] }]));
+
+        const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+        expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'timed out' });
+      });
+    });
+
+    test('one named Plex library refreshed and another 404 fails as before, without a check', async () => {
+      refreshAnswers({ 9: httpError(404) });
+
+      const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'library check', libraryIds: ['7', '9'] });
+
+      expect(libraryCheck.check).not.toHaveBeenCalled();
+      expect(plexModule.refreshLibrary).toHaveBeenCalledTimes(2);
+      expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 404' });
+    });
+
+    test('a named Plex library answering 500 fails as before, without a check', async () => {
+      refreshAnswers({ 7: httpError(500) });
+
+      const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+      expect(libraryCheck.check).not.toHaveBeenCalled();
+      expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 500' });
+    });
+
+    test('a 404 for the folders\' mapped Plex libraries fails as before, without a check', async () => {
+      plexModule.refreshLibrariesForSubfolders.mockRejectedValue(httpError(404));
+
+      const scan = await libraryScanRequest.requestScan({ serverType: 'plex' }, ['Videos'], { requestedBy: 'move' });
+
+      expect(libraryCheck.check).not.toHaveBeenCalled();
+      expect(scan).toEqual({ serverType: 'plex', ok: false, error: 'HTTP 404' });
+    });
+
+    test.each(['jellyfin', 'emby'])('a 404 from %s never runs a check', async (serverType) => {
+      const scan = await libraryScanRequest.requestScan(failing(serverType, httpError(404)), ['Videos'], { requestedBy: 'library check', libraryIds: ['7'] });
+
+      expect(libraryCheck.check).not.toHaveBeenCalled();
+      expect(scan).toEqual({ serverType, ok: false, error: 'HTTP 404' });
     });
   });
 

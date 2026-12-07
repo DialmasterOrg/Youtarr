@@ -94,6 +94,10 @@ class JobModule {
     return jobLifecycle.onJobAbandoned(listener);
   }
 
+  onBeforeNextJob(listener) {
+    return jobQueue.onBeforeNextJob(listener);
+  }
+
   addOrUpdateJob(jobData, isNextJob = false, preferredJobId = null) {
     return jobQueue.addOrUpdateJob(jobData, isNextJob, preferredJobId);
   }

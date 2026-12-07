@@ -15,6 +15,21 @@ describe('reorganizeErrors', () => {
     expect(err?.message).toBe('This channel has downloaded videos. Review the move to switch it.');
   });
 
+  test("carries a change to a channel's shows as the server sent it", () => {
+    const titleChange = {
+      kind: 'titleShows' as const,
+      channelId: 'UC2',
+      shows: [{ id: 4, name: 'Recaps', patterns: [{ text: 'Recap {episode}', kind: 'simple' as const, seasonSource: 'fixed' as const, seasonFixed: 1, episodeSource: 'title' as const }] }],
+      overrides: [{ youtubeId: 'abc123def45', showId: 4, season: 1, episode: 3 }],
+    };
+    const err = toReorganizeRequired(axiosError(409, {
+      error: 'Downloaded videos of this channel move with this change. Review the move first.', code: 'REORGANIZE_REQUIRED', change: titleChange,
+    }));
+
+    expect(err?.change).toEqual(titleChange);
+    expect(err?.message).toBe('Downloaded videos of this channel move with this change. Review the move first.');
+  });
+
   test('finds nothing in a 409 with another code', () => {
     expect(toReorganizeRequired(axiosError(409, { error: 'Busy', code: 'REORGANIZE_RUNNING' }))).toBeNull();
   });

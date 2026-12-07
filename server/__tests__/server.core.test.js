@@ -178,6 +178,7 @@ const createServerModule = ({
         const jobModuleMock = {
           onJobAbandoned: jest.fn(),
           onJobEnded: jest.fn(),
+          onBeforeNextJob: jest.fn(),
           getJob: jest.fn(),
           getRunningJobs: jest.fn(() => []),
           getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([]),
@@ -512,6 +513,56 @@ describe('server initialization', () => {
     listener({ jobId: 'job-1' });
 
     expect(downloadRunTrackerMock.handleJobEnded).toHaveBeenCalledWith({ jobId: 'job-1' });
+  });
+
+  test('writes duplicate episodes\' complete.list changes only between download jobs, hooked in before the startup flush', async () => {
+    const { jobModuleMock } = await createServerModule();
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    const { isDownloadRunning } = archiveSuppressor.initialize.mock.calls[0][0];
+
+    expect(isDownloadRunning()).toBe(false);
+    jobModuleMock.getInProgressJobId.mockReturnValue('job-1');
+    expect(isDownloadRunning()).toBe(true);
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+    expect(archiveSuppressor.initialize.mock.invocationCallOrder[0])
+      .toBeLessThan(jobModuleMock.onBeforeNextJob.mock.invocationCallOrder[0]);
+    expect(jobModuleMock.onBeforeNextJob.mock.invocationCallOrder[0])
+      .toBeLessThan(archiveSuppressor.flush.mock.invocationCallOrder[0]);
+  });
+
+  // Only a TV shows folder can hold title shows, so an install without one
+  // runs no conflict query per job; the startup flush always runs.
+  test('runs the startup flush but no flush before a job while no TV shows folder exists', async () => {
+    const { jobModuleMock } = await createServerModule();
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+
+    await jobModuleMock.onBeforeNextJob.mock.calls[0][0]();
+
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+  });
+
+  test('runs the startup flush and a flush before each job when a TV shows folder exists', async () => {
+    const { serverModule, jobModuleMock } = await createServerModule({ skipInitialize: true });
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    const { libraryLayouts } = require('../modules/tvShows');
+    libraryLayouts.hasTvFolders.mockReturnValue(true);
+    await serverModule.initialize();
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+
+    await jobModuleMock.onBeforeNextJob.mock.calls[0][0]();
+
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(2);
+  });
+
+  test('starts loading the channels with title shows without waiting for the load', async () => {
+    const { serverModule } = await createServerModule({ skipInitialize: true });
+    const { titleShowStore } = require('../modules/tvShows');
+    titleShowStore.loadChannelsWithShows.mockReturnValue(new Promise(() => {}));
+
+    await serverModule.initialize();
+
+    expect(titleShowStore.loadChannelsWithShows).toHaveBeenCalledTimes(1);
   });
 
   test('initializes database and exposes health route', async () => {

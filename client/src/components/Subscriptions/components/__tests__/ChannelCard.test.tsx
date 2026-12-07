@@ -87,6 +87,11 @@ jest.mock('../chips', () => ({
     const React = require('react');
     return React.createElement('div', { 'data-testid': 'tv-chip' }, 'TV');
   },
+  ShowsChip: function MockShowsChip({ count }: { count: number }) {
+    const React = require('react');
+    if (!count) return null;
+    return React.createElement('div', { 'data-testid': 'shows-chip' }, `${count} shows`);
+  },
 }));
 
 describe('ChannelCard Component', () => {
@@ -285,6 +290,20 @@ describe('ChannelCard Component', () => {
         <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'videos' }} />
       );
       expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+
+    test('counts the shows of a TV channel with shows', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'tv', titleShows: 2 }} />
+      );
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+    });
+
+    test('renders no shows chip for a channel without shows', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'tv' }} />
+      );
+      expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
     });
   });
 

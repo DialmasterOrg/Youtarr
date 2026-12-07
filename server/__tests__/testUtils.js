@@ -165,12 +165,43 @@ const mockTvShowsModules = () => {
     getFolderDetail: jest.fn().mockResolvedValue({}),
   };
   const libraryFolders = { listLibraryFolders: jest.fn().mockResolvedValue([]) };
+  const titleShowStore = {
+    loadChannelsWithShows: jest.fn().mockResolvedValue(true),
+    hasActiveShows: jest.fn().mockReturnValue(false),
+  };
+  const archiveSuppressor = { initialize: jest.fn(), flush: jest.fn().mockResolvedValue(undefined) };
+  const titleShowQueries = {
+    showEpisodeIds: jest.fn().mockResolvedValue(null),
+    countActiveByChannel: jest.fn().mockResolvedValue(new Map()),
+    youtubeIdsForShow: jest.fn().mockResolvedValue(new Set()),
+    plannedEpisodes: jest.fn().mockResolvedValue(new Map()),
+  };
+  const titleShowService = {
+    getChannelShows: jest.fn(),
+    createShow: jest.fn(),
+    updateShow: jest.fn(),
+    retireShow: jest.fn(),
+    restoreShow: jest.fn(),
+    reorderShows: jest.fn(),
+    recheck: jest.fn(),
+    setShowOnly: jest.fn(),
+    preview: jest.fn(),
+    useDuplicateCopy: jest.fn(),
+    missingEpisodes: jest.fn(),
+    getVideoEpisode: jest.fn(),
+    assignEpisode: jest.fn(),
+  };
   jest.doMock('../modules/tvShows/folderVideos', () => folderVideos);
   jest.doMock('../modules/tvShows/folderUsage', () => folderUsage);
   jest.doMock('../modules/tvShows/folderDetail', () => folderDetail);
   jest.doMock('../modules/tvShows/libraryFolders', () => libraryFolders);
+  jest.doMock('../modules/tvShows/titleShowStore', () => titleShowStore);
+  jest.doMock('../modules/tvShows/titleShowQueries', () => titleShowQueries);
+  jest.doMock('../modules/tvShows/titleShowService', () => titleShowService);
+  jest.doMock('../modules/tvShows/archiveSuppressor', () => archiveSuppressor);
   jest.doMock('../modules/tvShows', () => ({
     libraryLayouts, folderChoice, mainFolder, channelLayout, folderVideos, folderUsage, folderDetail, libraryFolders,
+    titleShowStore, titleShowQueries, titleShowService,
   }));
 };
 

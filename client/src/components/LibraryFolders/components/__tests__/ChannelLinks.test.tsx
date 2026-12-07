@@ -22,4 +22,19 @@ describe('ChannelLinks', () => {
     expect(within(wrapper).getByRole('link', { name: 'Comedy Central' })).toBeInTheDocument();
     expect(within(screen.getByRole('listitem')).getByText('2 episodes')).toBeInTheDocument();
   });
+
+  test('names how many shows a TV channel has after its count', () => {
+    renderInPage(
+      <ChannelLinks channels={[{ channelId: 'UC1', name: 'Hermitcraft', videoCount: 12, titleShows: 2 }]} unit={{ one: 'episode', many: 'episodes' }} />,
+    );
+    expect(screen.getByText('12 episodes - 2 shows')).toBeInTheDocument();
+  });
+
+  test('says nothing about shows for a channel without any', () => {
+    renderInPage(
+      <ChannelLinks channels={[{ channelId: 'UC1', name: 'Hermitcraft', videoCount: 12, titleShows: 0 }]} unit={{ one: 'episode', many: 'episodes' }} />,
+    );
+    expect(screen.getByText('12 episodes')).toBeInTheDocument();
+    expect(screen.queryByText(/show/)).not.toBeInTheDocument();
+  });
 });

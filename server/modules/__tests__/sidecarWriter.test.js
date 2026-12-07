@@ -1,6 +1,7 @@
 jest.mock('../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../configModule', () => ({ getConfig: jest.fn(), getImagePath: jest.fn() }));
 jest.mock('../tvShows/episodePlacement', () => ({ earliestEpisodeDate: jest.fn() }));
+jest.mock('../../models/tvshowseason', () => ({ findAll: jest.fn() }));
 
 const fs = require('fs');
 const os = require('os');
@@ -162,6 +163,76 @@ describe('sidecarWriter', () => {
       expect(nfo).toContain('<premiered>2024-03-15</premiered>');
       expect(nfo).toContain('<uniqueid type="custom">UC1</uniqueid>');
       expect(fs.existsSync(path.join(showDir, 'poster.jpg'))).toBe(true);
+    });
+
+    describe('a title show', () => {
+      const titleShow = { id: 9, kind: 'title', name: 'Beyblade', channel_id: 'UC1', external_key: 'key-9' };
+      let TvShowSeason;
+      let showDir;
+
+      beforeEach(() => {
+        TvShowSeason = require('../../models/tvshowseason');
+        TvShowSeason.findAll.mockResolvedValue([
+          { season: 2, name: 'V-Force' }, { season: 3, name: null }, { season: 4, name: 'Metal' },
+        ]);
+        showDir = path.join(root, 'Beyblade');
+        fs.mkdirSync(path.join(showDir, 'Season 02'), { recursive: true });
+        fs.mkdirSync(path.join(showDir, 'Season 03'), { recursive: true });
+      });
+
+      it('writes tvshow.nfo with its own key and its named seasons', async () => {
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir, plot: 'About the channel' });
+
+        const nfo = fs.readFileSync(path.join(showDir, 'tvshow.nfo'), 'utf8');
+        expect(nfo).toContain('<uniqueid type="youtarr" default="true">key-9</uniqueid>');
+        expect(nfo).toContain('<namedseason number="2">V-Force</namedseason>');
+        expect(nfo).toContain('<namedseason number="4">Metal</namedseason>');
+        expect(nfo).not.toContain('<namedseason number="3">');
+        expect(nfo).not.toContain('About the channel');
+        expect(episodePlacement.earliestEpisodeDate).not.toHaveBeenCalled();
+        expect(TvShowSeason.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { show_id: 9 } }));
+      });
+
+      it('writes a season.nfo in each existing season folder that has a name, and no folder for the others', async () => {
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+
+        expect(fs.readFileSync(path.join(showDir, 'Season 02', 'season.nfo'), 'utf8')).toContain('<title>V-Force</title>');
+        expect(fs.existsSync(path.join(showDir, 'Season 03', 'season.nfo'))).toBe(false);
+        expect(fs.existsSync(path.join(showDir, 'Season 04'))).toBe(false);
+      });
+
+      it('removes the season.nfo Youtarr wrote for a season whose name was removed', async () => {
+        TvShowSeason.findAll.mockResolvedValueOnce([{ season: 3, name: 'Old name' }]);
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+        expect(fs.existsSync(path.join(showDir, 'Season 03', 'season.nfo'))).toBe(true);
+
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+
+        expect(fs.existsSync(path.join(showDir, 'Season 03', 'season.nfo'))).toBe(false);
+      });
+
+      it('copies the channel art into the show folder', async () => {
+        fs.writeFileSync(path.join(imageDir, 'channelthumb-UC1.jpg'), 'avatar');
+
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+
+        expect(fs.readFileSync(path.join(showDir, 'poster.jpg'), 'utf8')).toBe('avatar');
+      });
+
+      it('writes nothing into a show folder that does not exist', async () => {
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir: path.join(root, 'Missing') });
+
+        expect(fs.existsSync(path.join(root, 'Missing'))).toBe(false);
+        expect(TvShowSeason.findAll).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('seasonNamesOf', () => {
+    it('reads a show\'s season names by season number, leaving out unnamed seasons', async () => {
+      require('../../models/tvshowseason').findAll.mockResolvedValue([{ season: 1, name: 'Start' }, { season: 2, name: null }]);
+
+      expect(await sidecarWriter.seasonNamesOf({ id: 9 })).toEqual({ 1: 'Start' });
     });
   });
 });

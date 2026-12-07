@@ -64,6 +64,27 @@ describe('jobQueue', () => {
 
     });
 
+    test('runs the before-next-job listeners before starting the next job', async () => {
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', action: () => { order.push('job'); } } });
+
+      await jobQueue.startNextJob();
+
+      expect(order).toEqual(['listener', 'job']);
+    });
+
+    test('starts the next job when a before-next-job listener fails', async () => {
+      const mockAction = jest.fn();
+      jobQueue.onBeforeNextJob(async () => { throw new Error('archive busy'); });
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', action: mockAction } });
+
+      await jobQueue.startNextJob();
+
+      expect(mockAction).toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith({ err: expect.any(Error) }, 'Before-next-job listener failed');
+    });
+
     test('starts nothing and changes no job when none is pending', async () => {
       jobLifecycle.updateJob = jest.fn();
       jobRegistry.replaceAll({
@@ -338,6 +359,73 @@ describe('jobQueue', () => {
         'jobsUpdated',
         { jobId: 'next-job', status: 'In Progress' }
       );
+    });
+
+    // Title shows write complete.list between jobs, and a channel job counts
+    // archive lines from its start: pending writes land first.
+    test('finishes the before-next-job work before a new job starts In Progress', async () => {
+      jobRegistry.replaceAll({});
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobLifecycle.addJob.mockImplementation(async (job) => { order.push(job.status); return 'new-job-id'; });
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(order).toEqual(['listener', 'In Progress']);
+    });
+
+    test('finishes the before-next-job work before a queued job flips to In Progress', async () => {
+      jobRegistry.replaceAll({});
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobLifecycle.updateJob.mockImplementation(async (id, values) => { order.push(values.status); });
+
+      await jobQueue.addOrUpdateJob({ id: 'next-job', jobType: 'download' }, true);
+
+      expect(order).toEqual(['listener', 'In Progress']);
+    });
+
+    test('queues a new job when another started while the before-next-job work ran', async () => {
+      jobRegistry.replaceAll({});
+      jobQueue.onBeforeNextJob(async () => { jobRegistry.replaceAll({ other: { status: 'In Progress' } }); });
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending' }));
+    });
+
+    test('adds the job when a before-next-job listener fails', async () => {
+      jobRegistry.replaceAll({});
+      jobQueue.onBeforeNextJob(async () => { throw new Error('archive busy'); });
+
+      const result = await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'In Progress' }));
+      expect(result).toBe('new-job-id');
+    });
+
+    test('queues a job behind one In Progress without running the before-next-job work', async () => {
+      jobRegistry.replaceAll({ 'existing-job': { status: 'In Progress' } });
+      const listener = jest.fn().mockResolvedValue();
+      jobQueue.onBeforeNextJob(listener);
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending' }));
+    });
+
+    // Without a listener nothing is awaited before the check-and-set, so two
+    // callers can never both read an idle queue.
+    test('with no before-next-job listener, marks a new job In Progress before it first yields', async () => {
+      jobRegistry.replaceAll({});
+      const jobData = { jobType: 'download' };
+
+      const added = jobQueue.addOrUpdateJob(jobData);
+      const statusBeforeYield = jobData.status;
+      await added;
+
+      expect(statusBeforeYield).toBe('In Progress');
     });
 
     test('should not emit jobsUpdated when next job cannot start', async () => {

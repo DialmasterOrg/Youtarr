@@ -15,9 +15,16 @@ const path = require('path');
 const configModule = require('./configModule');
 const nfoGenerator = require('./nfoGenerator');
 const logger = require('../logger');
+const TvShowSeason = require('../models/tvshowseason');
 const { copySyncWithFallback } = require('./filesystem/fileOperations');
-const { buildEpisodeNfo, writeTvShowNfoIfChanged, ID_TYPE_YOUTUBE } = require('./tvShows/tvNfo');
+const {
+  buildEpisodeNfo, writeTvShowNfoIfChanged, writeSeasonNfo, ID_TYPE_YOUTUBE, ID_TYPE_YOUTARR,
+} = require('./tvShows/tvNfo');
 const { earliestEpisodeDate } = require('./tvShows/episodePlacement');
+const { seasonFolderName } = require('./tvShows/episodeNaming');
+const { KIND_TITLE_SHOW } = require('./tvShows/constants');
+
+const SEASON_FOLDER = /^Season (\d+)$/;
 
 const POSTER_FILE = 'poster.jpg';
 const BACKDROP_FILE = 'backdrop.jpg';
@@ -120,23 +127,56 @@ function writeFolderArt({ channelId, folderPath }) {
 }
 
 /**
- * Write a show folder's tvshow.nfo (when its content changes) and art.
+ * A title show's season names, by season number (unnamed seasons left out).
+ * @param {{id: number}} show - tv_shows row
+ * @returns {Promise<Object<string, string>>}
+ */
+async function seasonNamesOf(show) {
+  const rows = await TvShowSeason.findAll({ where: { show_id: show.id }, attributes: ['season', 'name'] });
+  const names = {};
+  for (const row of rows) if (row.name) names[row.season] = row.name;
+  return names;
+}
+
+// A title show is identified by its own key and has the season names the
+// user gave it, in tvshow.nfo and each season folder's season.nfo.
+async function writeTitleShowMetadata(show, showDir) {
+  const namedSeasons = await seasonNamesOf(show);
+  await writeTvShowNfoIfChanged(showDir, {
+    title: show.name, externalKey: show.external_key, idType: ID_TYPE_YOUTARR, namedSeasons,
+  });
+  for (const entry of await fs.promises.readdir(showDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const match = SEASON_FOLDER.exec(entry.name);
+    if (!match || seasonFolderName(Number(match[1])) !== entry.name) continue;
+    const season = Number(match[1]);
+    await writeSeasonNfo(path.join(showDir, entry.name), { season, name: namedSeasons[season] || null });
+  }
+}
+
+/**
+ * Write a show folder's tvshow.nfo (when its content changes) and art; for a
+ * title show also each season folder's season.nfo.
  *
  * @param {Object} params
  * @param {Object} params.show - tv_shows row
  * @param {string} params.showDir
- * @param {string|null} [params.plot] - Show description (the channel description)
+ * @param {string|null} [params.plot] - Show description (the channel description; channel shows only)
  * @returns {Promise<void>}
  */
 async function writeShowMetadata({ show, showDir, plot = null }) {
   if (!fs.existsSync(showDir)) return;
-  await writeTvShowNfoIfChanged(showDir, {
-    title: show.name,
-    plot,
-    premiered: await earliestEpisodeDate(show.id),
-    externalKey: show.external_key,
-    idType: ID_TYPE_YOUTUBE,
-  });
+  if (show.kind === KIND_TITLE_SHOW) {
+    await writeTitleShowMetadata(show, showDir);
+  } else {
+    await writeTvShowNfoIfChanged(showDir, {
+      title: show.name,
+      plot,
+      premiered: await earliestEpisodeDate(show.id),
+      externalKey: show.external_key,
+      idType: ID_TYPE_YOUTUBE,
+    });
+  }
   writeFolderArt({ channelId: show.channel_id, folderPath: showDir });
 }
 
@@ -145,5 +185,6 @@ module.exports = {
   BACKDROP_FILE,
   writeVideoSidecars,
   writeFolderArt,
-  writeShowMetadata
+  writeShowMetadata,
+  seasonNamesOf
 };

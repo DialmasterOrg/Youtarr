@@ -1,6 +1,7 @@
 /**
- * The post-processor's TV branch: where an episode of a channel show goes and
- * under which name. Routing has already decided that the video is an episode.
+ * The post-processor's TV branch: where an episode goes (one of the channel's
+ * title shows, else the channel's own show) and under which name. Routing has
+ * already decided that the video is an episode.
  *
  *   <TV folder>/<show folder>/Season NN/<stem>.<ext>
  *
@@ -15,16 +16,62 @@ const TvShow = require('../../models/tvshow');
 const logger = require('../../logger');
 const { isFileForVideo, replaceFileWithRetries, moveFileNoClobber, pathExists, ensureDirWithRetries } = require('../filesystem');
 const showStore = require('./showStore');
+const titleEpisodeAssigner = require('./titleEpisodeAssigner');
 const { assignDateEpisode, STATUS_ASSIGNED } = require('./episodeAllocator');
 const { seasonFolderName, episodeFileName } = require('./episodeNaming');
 const { showDirectory } = require('./channelFolders');
-const { dateFromEpisodeCode, buildEpisodeNfo, writeTvShowNfoIfChanged, ID_TYPE_YOUTUBE } = require('./tvNfo');
+const { KIND_TITLE_SHOW, folderKey } = require('./constants');
+const {
+  dateFromEpisodeCode, buildEpisodeNfo, writeTvShowNfoIfChanged, writeSeasonNfo, ID_TYPE_YOUTUBE, ID_TYPE_YOUTARR,
+} = require('./tvNfo');
 
 const MOVE_RETRY_OPTIONS = { retries: 5, delayMs: 500 };
 
+function placementAt(show, assignment) {
+  const showDir = showDirectory(show);
+  return {
+    show,
+    assignment,
+    showDir,
+    seasonDir: path.join(showDir, seasonFolderName(assignment.season)),
+    stem: assignment.fileStem,
+  };
+}
+
 /**
- * Find or create the channel's show and number the episode. Throws on any
- * failure: an episode must never land as a regular video in a TV folder.
+ * The video's place in one of the channel's title shows, or null for the
+ * channel's own show. Never rejects: a failed lookup leaves the video to the
+ * channel's own show, as before title shows.
+ */
+async function titlePlacementOf({ youtubeId, info, channelId, libraryFolder }) {
+  let found;
+  try {
+    found = await titleEpisodeAssigner.resolveTitlePlacement({ youtubeId, info, ownerChannelId: channelId });
+  } catch (err) {
+    logger.error({ err, youtubeId, channelId }, 'Could not look up the video\'s title show; saving it in the channel\'s own show');
+    return null;
+  }
+  if (!found) return null;
+  if (!found.show) {
+    logger.warn({ youtubeId, channelId }, 'The video\'s title show no longer exists; saving it in the channel\'s own show');
+    return null;
+  }
+  // A title show lives in its channel's TV shows folder.
+  if (folderKey(found.show.library_folder) !== folderKey(libraryFolder)) {
+    logger.warn(
+      { youtubeId, showId: found.show.id, libraryFolder },
+      'The title show is not in the channel\'s TV shows folder; saving the video in the channel\'s own show'
+    );
+    return null;
+  }
+  return { ...placementAt(found.show, found.assignment), namedSeasons: found.seasonNames || {} };
+}
+
+/**
+ * Place the episode in one of the channel's title shows when it is one, else
+ * find or create the channel's show and number the episode. Throws on any
+ * failure of the channel's own show: an episode must never land as a regular
+ * video in a TV folder.
  *
  * @param {Object} params
  * @param {string} params.youtubeId
@@ -33,9 +80,13 @@ const MOVE_RETRY_OPTIONS = { retries: 5, delayMs: 500 };
  * @param {Object} params.channelRecord - The owner's channels row
  * @param {string} params.libraryFolder - The TV folder routing chose
  * @param {string} params.uploaderFolderName - Channel folder name yt-dlp wrote in temp
- * @returns {Promise<{show: Object, assignment: Object, showDir: string, seasonDir: string, stem: string}>}
+ * @returns {Promise<{show: Object, assignment: Object, showDir: string, seasonDir: string, stem: string,
+ *   namedSeasons?: Object<string, string>}>} namedSeasons only for a title show
  */
 async function planEpisode({ youtubeId, info, channelId, channelRecord, libraryFolder, uploaderFolderName }) {
+  const titlePlacement = await titlePlacementOf({ youtubeId, info, channelId, libraryFolder });
+  if (titlePlacement) return titlePlacement;
+
   // The temp folder is the uploader's, which for a VEVO or Topic upload is not the owner.
   const folderName = (channelRecord && (channelRecord.folder_name || channelRecord.title || channelRecord.uploader))
     || uploaderFolderName;
@@ -54,14 +105,7 @@ async function planEpisode({ youtubeId, info, channelId, channelRecord, libraryF
   }
 
   const assignment = await assignDateEpisode({ show, youtubeId, channelId, info });
-  const showDir = showDirectory(show);
-  return {
-    show,
-    assignment,
-    showDir,
-    seasonDir: path.join(showDir, seasonFolderName(assignment.season)),
-    stem: assignment.fileStem,
-  };
+  return placementAt(show, assignment);
 }
 
 // Best effort: a file that cannot go back stays in the season folder, and the
@@ -141,13 +185,14 @@ async function earliestEpisodeDate(showId) {
 }
 
 /**
- * Write the episode's <stem>.nfo and refresh the show's tvshow.nfo. Run after
- * the episode's files are in place, so premiered counts this episode.
+ * Write the episode's <stem>.nfo and refresh the show's tvshow.nfo (for a
+ * title show also the season's season.nfo). Run after the episode's files are
+ * in place, so premiered counts this episode.
  *
  * @param {Object} params
  * @param {Object} params.placement - planEpisode's result
  * @param {Object} params.info - yt-dlp info dict (with normalized_rating applied)
- * @param {string|null} [params.showPlot] - Show description (the channel description)
+ * @param {string|null} [params.showPlot] - Show description (the channel description; channel shows only)
  */
 async function writeEpisodeMetadata({ placement, info, showPlot = null }) {
   const { show, assignment, showDir, seasonDir, stem } = placement;
@@ -159,6 +204,16 @@ async function writeEpisodeMetadata({ placement, info, showPlot = null }) {
     episodeTitle: assignment.episodeTitle,
   });
   await fs.promises.writeFile(path.join(seasonDir, `${stem}.nfo`), episodeXml, 'utf8');
+  if (show.kind === KIND_TITLE_SHOW) {
+    // Identified by its own key, seasons named as the user set them (Emby
+    // reads season names only from season.nfo).
+    const namedSeasons = placement.namedSeasons || {};
+    await writeTvShowNfoIfChanged(showDir, {
+      title: show.name, externalKey: show.external_key, idType: ID_TYPE_YOUTARR, namedSeasons,
+    });
+    await writeSeasonNfo(seasonDir, { season: assignment.season, name: namedSeasons[assignment.season] || null });
+    return;
+  }
   await writeTvShowNfoIfChanged(showDir, {
     title: show.name,
     plot: showPlot,

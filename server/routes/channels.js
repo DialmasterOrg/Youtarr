@@ -95,6 +95,14 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *             schema:
    *               type: object
    *               properties:
+   *                 channels:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       titleShows:
+   *                         type: integer
+   *                         description: How many active shows (title shows) the channel has; sent only for a TV channel with at least one
    *                 hasTvFolders:
    *                   type: boolean
    *                   description: Whether any TV shows folder exists (false when the list could not be read)
@@ -964,6 +972,12 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *           type: string
    *           enum: [G, PG, PG-13, R, NC-17, TV-Y, TV-Y7, TV-G, TV-PG, TV-14, TV-MA]
    *         description: Hide videos rated above this rating. Unrated videos are always included. A video not yet downloaded is judged by the channel's default rating, if one is set.
+   *       - in: query
+   *         name: showId
+   *         schema:
+   *           type: integer
+   *           minimum: 1
+   *         description: Only the episodes of this title show of the channel (numbered or waiting for a number). For a TV channel with an active title show, videos not downloaded yet also carry `plannedEpisode` (show name, season, episode and code, or null).
    *     responses:
    *       200:
    *         description: List of channel videos
@@ -1011,7 +1025,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *                   type: boolean
    *                   description: True when a YouTube listing of the tab is running that this request did not wait for. The videos returned are the stored ones; follow the listing through the fetch-status endpoint, whose `lastResult` says how many videos it added.
    *       400:
-   *         description: Invalid maxRating
+   *         description: Invalid maxRating or showId
    *       404:
    *         description: Channel not found
    *       500:
@@ -1043,9 +1057,14 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
     if (!maxRating.valid) {
       return res.status(400).json({ error: 'Invalid maxRating' });
     }
+    // Only the episodes of one of the channel's title shows.
+    const showId = req.query.showId === undefined || req.query.showId === '' ? null : Number(req.query.showId);
+    if (showId !== null && (!Number.isInteger(showId) || showId <= 0)) {
+      return res.status(400).json({ error: 'Invalid showId' });
+    }
     let result;
     try {
-      result = await channelModule.getChannelVideos(channelId, page, pageSize, downloadedFilter, searchQuery, sortBy, sortOrder, tabType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, maxRating.value, deletedFilter);
+      result = await channelModule.getChannelVideos(channelId, page, pageSize, downloadedFilter, searchQuery, sortBy, sortOrder, tabType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, maxRating.value, deletedFilter, ...(showId === null ? [] : [showId]));
     } catch (error) {
       if (error.code === 'CHANNEL_NOT_FOUND') {
         return res.status(404).json({ error: 'Channel not found' });

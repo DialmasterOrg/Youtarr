@@ -222,7 +222,8 @@ const createServerModule = ({
           getRunningJobs: jest.fn(() => []),
           getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([]),
           onJobAbandoned: jest.fn(),
-          onJobEnded: jest.fn()
+          onJobEnded: jest.fn(),
+          onBeforeNextJob: jest.fn()
         }));
         jest.doMock('../modules/videosModule', () => ({}));
         jest.doMock('../modules/videoMetadataModule', () => ({

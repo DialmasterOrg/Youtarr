@@ -115,6 +115,42 @@ describe('ReorganizeRunBody', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
+  describe("a change to a channel's shows", () => {
+    const TV = { layout: 'tv' as const, libraryFolder: 'TV Shows' };
+    const titleRun = (over: Partial<ReorganizeRun> = {}): ReorganizeRun => run({
+      kind: 'titleShows', scope: 'UC2', label: 'Hermitcraft', detail: { label: 'Hermitcraft', from: TV, to: TV }, ...over,
+    });
+
+    test('counts videos while it runs', () => {
+      renderBody({ run: titleRun({ status: 'running', moved: 3, failed: 1 }) });
+
+      expect(screen.getByText('Moving 4 of 12 videos...')).toBeInTheDocument();
+    });
+
+    test('that moved nothing says the shows are saved, with Retry, and never advises switching back', () => {
+      renderBody({ run: titleRun({
+        status: 'partial', moved: 0, failed: 12, failures: [{ youtubeId: 'a1', title: 'First', reason: 'Busy.' }],
+      }) });
+
+      expect(screen.getByText('The shows are saved, but 12 videos are still where they were. Retry to move them.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      expect(screen.queryByText(/switch it back/)).not.toBeInTheDocument();
+    });
+
+    test('a completed move says how many videos moved', () => {
+      renderBody({ run: titleRun() });
+
+      expect(screen.getByText('Youtarr moved 12 videos.')).toBeInTheDocument();
+    });
+
+    test('a completed move with nothing to move says the shows are saved', () => {
+      renderBody({ run: titleRun({ total: 0, moved: 0, failed: 0 }) });
+
+      expect(screen.getByText('The shows are saved. No video moved.')).toBeInTheDocument();
+      expect(screen.queryByText(/Youtarr moved/)).not.toBeInTheDocument();
+    });
+  });
+
   test('a run that moved nothing without its folders on record says how many did not move', () => {
     renderBody({ run: run({ status: 'failed', moved: 0, failed: 12 }) });
 

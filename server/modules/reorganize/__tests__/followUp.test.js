@@ -14,6 +14,7 @@ jest.mock('../../filesystem/showFolderCleanup', () => {
   const actual = jest.requireActual('../../filesystem/showFolderCleanup');
   return { ...actual, cleanupOrphanShowFolder: jest.fn() };
 });
+jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn() }));
 
 const show = { id: 5, channel_id: 'UC1', name: 'Chan', folder_name: 'Chan', library_folder: 'TV' };
 const tvChannel = { channel_id: 'UC1', description: 'About', m3u_enabled: true };
@@ -150,6 +151,76 @@ describe('reorganize followUp', () => {
       await expect(followUp.finishFiles({ items: [toTv], channel: tvChannel, show, showDir: '/data/__TV/Chan' }))
         .resolves.toBeUndefined();
       expect(m3uGenerator.deleteChannelM3U).toHaveBeenCalled();
+    });
+
+    describe('title shows', () => {
+      let TvShow;
+      const series = { id: 9, kind: 'title', channel_id: 'UC1', name: 'Series', folder_name: 'Series', library_folder: 'TV' };
+      const other = { id: 10, kind: 'title', channel_id: 'UC1', name: 'Other', folder_name: 'Other', library_folder: 'TV' };
+      const intoSeries = {
+        ...toTv,
+        youtubeId: 'ccccccccccc',
+        oldVideoPath: '/data/__TV/Chan/Season 2024/S2024E03151200 - V [ccccccccccc].mp4',
+        newVideoPath: '/data/__TV/Series/Season 01/S01E05 - V [ccccccccccc].mp4',
+        fromLayout: 'tv',
+        episode: { titleNumbered: true, show: { id: 9, key: 'title:9', kind: 'title', name: 'Series', dir: '/data/__TV/Series' } },
+      };
+      const outOfSeries = {
+        ...toTv,
+        youtubeId: 'ddddddddddd',
+        oldVideoPath: '/data/__TV/Series/Season 01/S01E06 - W [ddddddddddd].mp4',
+        newVideoPath: '/data/__TV/Chan/Season 2024/S2024E03151300 - W [ddddddddddd].mp4',
+        fromLayout: 'tv',
+        episode: { show: { id: 5, key: 'channel:UC1', kind: 'channel', name: 'Chan', dir: '/data/__TV/Chan' } },
+      };
+
+      beforeEach(() => {
+        TvShow = require('../../../models/tvshow');
+        TvShow.findAll.mockResolvedValue([series]);
+      });
+
+      it('writes the metadata of each show that received episodes', async () => {
+        await followUp.finishFiles({ items: [intoSeries, toTv], channel: tvChannel, show, showDir: '/data/__TV/Chan' });
+
+        expect(TvShow.findAll).toHaveBeenCalledWith({ where: { id: [9] } });
+        expect(sidecarWriter.writeShowMetadata).toHaveBeenCalledWith({ show, showDir: '/data/__TV/Chan', plot: 'About' });
+        expect(sidecarWriter.writeShowMetadata).toHaveBeenCalledWith({ show: series, showDir: '/data/__TV/Series' });
+      });
+
+      it('writes every active title show of the channel after a title show move, also with nothing moved', async () => {
+        TvShow.findAll.mockResolvedValue([series, other]);
+
+        await followUp.finishFiles({ items: [], channel: tvChannel, show, showDir: '/data/__TV/Chan', allTitleShows: true });
+
+        expect(TvShow.findAll).toHaveBeenCalledWith({ where: { channel_id: 'UC1', kind: 'title', retired_at: null } });
+        expect(sidecarWriter.writeShowMetadata).toHaveBeenCalledWith({ show: series, showDir: '/data/__TV/Series' });
+        expect(sidecarWriter.writeShowMetadata).toHaveBeenCalledWith({ show: other, showDir: '/data/__TV/Other' });
+      });
+
+      it('reads no title show for a channel move whose items all went to the channel\'s own show', async () => {
+        await followUp.finishFiles({ items: [toTv], channel: tvChannel, show, showDir: '/data/__TV/Chan' });
+
+        expect(TvShow.findAll).not.toHaveBeenCalled();
+      });
+
+      it('removes a title show folder its episodes left, and never one that received episodes', async () => {
+        await followUp.finishFiles({ items: [outOfSeries], channel: tvChannel, show, showDir: '/data/__TV/Chan' });
+        expect(showFolderCleanup.cleanupOrphanShowFolder).toHaveBeenCalledWith('/data/__TV/Series');
+        showFolderCleanup.cleanupOrphanShowFolder.mockClear();
+
+        await followUp.finishFiles({ items: [outOfSeries, intoSeries], channel: tvChannel, show, showDir: '/data/__TV/Chan' });
+
+        expect(showFolderCleanup.cleanupOrphanShowFolder).not.toHaveBeenCalled();
+      });
+
+      it('keeps going when the title shows cannot be read', async () => {
+        TvShow.findAll.mockRejectedValue(new Error('database gone'));
+
+        await expect(followUp.finishFiles({
+          items: [intoSeries], channel: tvChannel, show, showDir: '/data/__TV/Chan', allTitleShows: true,
+        })).resolves.toBeUndefined();
+        expect(m3uGenerator.deleteChannelM3U).toHaveBeenCalled();
+      });
     });
   });
 

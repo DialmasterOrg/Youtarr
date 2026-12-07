@@ -135,3 +135,7 @@ Listing, the filesystem rescan, library repair, deleted vs. missing videos, the 
 - The rating change's NFO write reaches MP3-only rows through `audioFilePath`, honors `writeVideoNfoFiles`, and skips removed rows.
 - For an episode, the rating change rewrites its NFO through `rewriteEpisodeNfo`, never the movie NFO writer, which would replace the episode NFO beside the file.
 - A file problem during the rating change is reported as a warning on an id that still counts as a success, since the row is the source of truth; the Videos page shows neither warnings nor failures yet.
+
+## Video modal
+
+- The video modal reads `/episode` only when its page passes `tvChannel`: the channel page does, for a TV channel with an active show. The Videos page never does: one request per opened video on every install.

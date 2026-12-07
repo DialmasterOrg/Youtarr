@@ -232,7 +232,7 @@ function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, 
    * /api/library-folders/scan:
    *   post:
    *     summary: Ask one media server to scan
-   *     description: Sent by the client when a library check started from one of the user's library steps finds the folders now held by that server. Plex refreshes the libraries named in libraryIds, else those mapped to the folders; Jellyfin and Emby scan every library and ignore libraryIds. Answers whether the request went through, like one entry of a move's detail.scans. The library check itself stays read-only.
+   *     description: Sent by the client when a library check started from one of the user's library steps finds the folders now held by that server. Plex refreshes the libraries named in libraryIds, else those mapped to the folders; Jellyfin and Emby scan every library and ignore libraryIds. When every library in libraryIds answers 404 (a library deleted and made again has a new id), Plex refreshes instead the libraries a fresh library check finds holding the folders. Answers whether the request went through, like one entry of a move's detail.scans. The library check itself stays read-only.
    *     tags: [Library folders]
    *     requestBody:
    *       required: true
@@ -312,7 +312,7 @@ function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, 
    *         schema: { type: string }
    *         description: The subfolder name without __, or ~main for the main folder
    *     responses:
-   *       200: { description: "{ name, layout, channels, followers: { count, sample }, playlists, example, deletion }" }
+   *       200: { description: "{ name, layout, channels, followers: { count, sample }, playlists, example, deletion }. In a TV shows folder each channel entry also has titleShows, its number of active shows (title shows), unless counting them failed." }
    *       400: { description: The key is longer than 100 characters }
    *       404: { description: Library folder not found }
    *       500: { description: Failed to load the library folder }

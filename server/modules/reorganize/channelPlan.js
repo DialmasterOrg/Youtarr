@@ -8,6 +8,11 @@
  * Numbering matches the post-processor's: a video keeps the number it holds
  * in the show; otherwise a file named by the Plex TV Series preset proposes
  * its code, and the rest are numbered by upload time.
+ *
+ * A channel with title shows hands in their planned rows (titleRun.titlesOf):
+ * a video whose row is assigned or waiting for its number in an active title
+ * show goes to that show's folder; every other video is an episode of the
+ * channel's own show.
  */
 
 const path = require('path');
@@ -21,7 +26,9 @@ const { GUARDED_COLUMNS } = require('../videoRowGuard');
 const { buildChannelPath } = require('../filesystem/pathBuilder');
 const { SEASON_FOLDER_PATTERN } = require('../filesystem/constants');
 const { resolveLibraryFolder } = require('../filesystem/showFolderCleanup');
-const { LAYOUT_TV, LAYOUT_VIDEOS, folderKey } = require('../tvShows/constants');
+const {
+  LAYOUT_TV, LAYOUT_VIDEOS, KIND_CHANNEL_SHOW, KIND_TITLE_SHOW, STATUS, folderKey,
+} = require('../tvShows/constants');
 const libraryLayouts = require('../tvShows/libraryLayouts');
 const showStore = require('../tvShows/showStore');
 const routing = require('../tvShows/routing');
@@ -31,6 +38,7 @@ const { releaseTime, parseDateEpisodeCode, assignDateEpisodes } = require('../tv
 const { buildEpisodeStem, episodeCode, episodeFileName, seasonFolderName } = require('../tvShows/episodeNaming');
 const { renderMovieNames } = require('./movieNameRenderer');
 const { DirectoryIndex, isInside, pathsInDownloads, destinationOf, statFile, planFiles } = require('./planFiles');
+const { numberPending, isDateNumbered } = require('./titlePending');
 const { PROBLEM, FLAG } = require('./constants');
 
 const VIDEO_ATTRIBUTES = [
@@ -259,9 +267,152 @@ function rebaser(fromDir, toDir) {
     : filePath);
 }
 
+// The active title shows a plan can send videos to, by key, as items name them.
+function titleShowsOf(titles, channelId) {
+  const shows = new Map();
+  if (!titles) return shows;
+  for (const show of titles.shows) {
+    if (!show.active) continue;
+    shows.set(show.key, {
+      id: show.id || null,
+      key: show.key,
+      kind: KIND_TITLE_SHOW,
+      name: show.name,
+      dir: showDirectory({ library_folder: show.libraryFolder, folder_name: show.folderName }),
+      channelId,
+    });
+  }
+  return shows;
+}
+
+// The planned row and title show of a video going to a title show, or null:
+// only a row assigned a number, or waiting for one, in an active title show.
+function titleTargetOf(titles, titleShows, youtubeId) {
+  const planned = titles ? titles.rows.get(youtubeId) : null;
+  if (!planned || !titleShows.has(planned.showKey)) return null;
+  const numbered = planned.status === STATUS.ASSIGNED && planned.season !== null && planned.episode !== null;
+  if (!numbered && planned.status !== STATUS.PENDING_NUMBER) return null;
+  return { planned, target: titleShows.get(planned.showKey) };
+}
+
+// A video the title plan makes a duplicate: another video holds its title episode.
+function isTitleDuplicate(titles, youtubeId) {
+  const planned = titles ? titles.rows.get(youtubeId) : null;
+  return Boolean(planned) && planned.status === STATUS.DUPLICATE;
+}
+
+// A stored row holding this number in the title show.
+function holdsTitleNumber(row, target, numbers) {
+  return isStoredIn(row, target.id) && row.season === numbers.season && row.episode === numbers.episode;
+}
+
+// Already where its title show puts it: stored with its planned number, in a
+// season folder of that show, under its stored stem.
+function isTitleEpisodeInPlace({ planned, target }, row, filePath) {
+  return planned.status === STATUS.ASSIGNED && holdsTitleNumber(row, target, planned)
+    && isInPlaceEpisode(filePath, target.dir, row.file_stem);
+}
+
+// The numbers the plan gives videos of a title show, by season, and who holds each.
+function plannedNumbersOf(titles, showKey) {
+  const taken = new Map();
+  const holders = new Map();
+  for (const [youtubeId, row] of titles.rows) {
+    if (!row || row.showKey !== showKey || row.status !== STATUS.ASSIGNED || row.season === null || row.episode === null) continue;
+    addTaken(taken, row.season, row.episode);
+    holders.set(`${row.season}|${row.episode}`, youtubeId);
+  }
+  return { taken, holders };
+}
+
+function highWaterOf(titles, showKey) {
+  const marks = new Map();
+  const prefix = `${showKey}|`;
+  for (const [key, value] of titles.highWater || []) {
+    if (key.startsWith(prefix)) marks.set(Number(key.slice(prefix.length)), value);
+  }
+  return marks;
+}
+
+/**
+ * Number the videos going to each title show. A video whose title episode
+ * another video holds is settled as a download would settle it: a duplicate,
+ * kept in the channel's own show.
+ * @returns {{placed: Array<Object>, duplicates: Map<string, Object>, noDate: Set<string>}}
+ */
+function numberTitleShows(state, titled) {
+  const { titles } = state;
+  const placed = [];
+  const duplicates = new Map();
+  const noDate = new Set();
+  for (const [showKey, entries] of titled) {
+    const { target } = entries[0];
+    const { taken, holders } = plannedNumbersOf(titles, showKey);
+    const pendingEntries = entries.map(({ video, info, planned, row }) => ({
+      youtubeId: video.youtubeId,
+      title: video.youTubeVideoName,
+      info,
+      downloadedAt: video.last_downloaded_at,
+      after: planned,
+      pattern: titles.patterns.get(planned.patternKey) || {},
+      stored: row && target.id && row.show_id === target.id
+        ? { showKey, season: row.season, episode: row.episode, fileStem: row.file_stem, timestampSource: row.timestamp_source }
+        : null,
+    }));
+    const numbered = numberPending({ show: target, entries: pendingEntries, taken, highWater: highWaterOf(titles, showKey) });
+    for (const [youtubeId, assignment] of numbered.assignments) {
+      const key = `${assignment.season}|${assignment.episode}`;
+      if (!holders.has(key)) holders.set(key, youtubeId);
+    }
+    for (const entry of entries) {
+      const { youtubeId } = entry.video;
+      if (numbered.noDate.has(youtubeId)) {
+        noDate.add(youtubeId);
+      } else if (numbered.taken.has(youtubeId)) {
+        const claim = numbered.claims.get(youtubeId);
+        duplicates.set(youtubeId, {
+          showId: target.id, season: claim.season, episode: claim.episode,
+          duplicateOf: holders.get(`${claim.season}|${claim.episode}`) || null,
+        });
+      } else {
+        placed.push({ ...entry, assignment: numbered.assignments.get(youtubeId), flags: numbered.flags.get(youtubeId) || [] });
+      }
+    }
+  }
+  return { placed, duplicates, noDate };
+}
+
+function titleEpisodeOf({ assignment, target, info, planned, row }, state) {
+  const { season, episode } = assignment;
+  const pattern = state.titles.patterns.get(planned.patternKey);
+  return {
+    season,
+    episode,
+    code: episodeCode({ season, episode, dateNumbered: isDateNumbered(assignment.source) }),
+    episodeTitle: assignment.episodeTitle,
+    fileStem: assignment.fileStem,
+    source: assignment.source,
+    timestampSource: assignment.timestampSource,
+    // The mover stores a number before any file moves; a stored one can be half moved.
+    stored: holdsTitleNumber(row, target, assignment) && row.file_stem === assignment.fileStem,
+    preferred: null,
+    info,
+    show: target,
+    titleNumbered: true,
+    patternId: pattern && pattern.id ? pattern.id : null,
+    // Where the video goes when another video takes its title episode before it is stored.
+    channelShow: state.channelShow,
+  };
+}
+
 async function planToTv(state, videos) {
-  const { show } = state;
+  const { show, titles } = state;
   const showDir = showDirectory({ library_folder: show.libraryFolder, folder_name: show.folderName });
+  state.channelShow = {
+    id: show.id, key: `channel:${state.channelId}`, kind: KIND_CHANNEL_SHOW, name: show.name, dir: showDir, channelId: state.channelId,
+  };
+  const titleShows = titleShowsOf(titles, state.channelId);
+  state.titleShowList = titles ? titles.shows.filter((titleShow) => titleShow.active) : [];
   let toNewShowDir = null;
   let toPresentShowDir = null;
   const presentDir = show.action === 'move'
@@ -278,6 +429,8 @@ async function planToTv(state, videos) {
 
   const stored = await storedClassifications(videos);
   const pending = [];
+  // The videos going to each title show, by show key.
+  const titled = new Map();
   for (const actual of videos) {
     let video = actual;
     let onDisk;
@@ -288,11 +441,31 @@ async function planToTv(state, videos) {
       onDisk = toPresentShowDir;
     }
     const row = stored.get(video.youtubeId);
+    const title = titleTargetOf(titles, titleShows, video.youtubeId);
+    if (title) {
+      const { planned, target } = title;
+      if (isTitleEpisodeInPlace(title, row, pathsInDownloads(video)[0])) {
+        if (!onDisk) state.unchanged += 1;
+        continue;
+      }
+      if (!titled.has(planned.showKey)) titled.set(planned.showKey, []);
+      titled.get(planned.showKey).push({
+        video, actual, onDisk, info: await videoInfoStore.readInfoOrFallback(actual), planned, target, row,
+      });
+      continue;
+    }
     if (isStoredIn(row, show.id) && isInPlaceEpisode(pathsInDownloads(video)[0], showDir, row.file_stem)) {
       if (!onDisk) state.unchanged += 1;
       continue;
     }
     pending.push({ video, actual, onDisk, info: await videoInfoStore.readInfoOrFallback(actual) });
+  }
+
+  const titleNumbers = numberTitleShows(state, titled);
+  for (const entries of titled.values()) {
+    for (const entry of entries) {
+      if (titleNumbers.duplicates.has(entry.video.youtubeId)) pending.push(entry);
+    }
   }
 
   const numbered = await numberShow(show.id, pending, stored);
@@ -301,7 +474,11 @@ async function planToTv(state, videos) {
       state.problems.push(problemOf(actual, PROBLEM.NO_DATE));
       continue;
     }
-    const episode = numbered.episodes.get(video.youtubeId);
+    const duplicate = titleNumbers.duplicates.get(video.youtubeId);
+    const episode = { ...numbered.episodes.get(video.youtubeId), show: state.channelShow, ...(duplicate ? { duplicate } : {}) };
+    // A duplicate the title plan settled (its conflict is written with the
+    // save) is counted as one too, never as leaving its show.
+    const isDuplicate = Boolean(duplicate) || isTitleDuplicate(titles, video.youtubeId);
     await placeVideo(state, {
       video,
       actual,
@@ -310,8 +487,28 @@ async function planToTv(state, videos) {
       destDir: path.join(showDir, seasonFolderName(episode.season)),
       stem: episode.fileStem,
       episode,
-      flags: numbered.flags.get(video.youtubeId),
+      flags: isDuplicate ? [...numbered.flags.get(video.youtubeId), FLAG.DUPLICATE] : numbered.flags.get(video.youtubeId),
       // The mover stores the number before any file moves, so only a numbered video can be half moved.
+      resume: episode.stored,
+    });
+  }
+
+  for (const entry of titled.values()) {
+    for (const { video, actual } of entry) {
+      if (titleNumbers.noDate.has(video.youtubeId)) state.problems.push(problemOf(actual, PROBLEM.NO_DATE));
+    }
+  }
+  for (const placed of titleNumbers.placed) {
+    const episode = titleEpisodeOf(placed, state);
+    await placeVideo(state, {
+      video: placed.video,
+      actual: placed.actual,
+      onDisk: placed.onDisk,
+      layout: LAYOUT_TV,
+      destDir: path.join(placed.target.dir, seasonFolderName(episode.season)),
+      stem: episode.fileStem,
+      episode,
+      flags: [FLAG.TO_SHOW, ...placed.flags],
       resume: episode.stored,
     });
   }
@@ -379,16 +576,32 @@ async function planToVideos(state, videos, channel) {
  * @param {Object} params
  * @param {Object} params.channel - channels row; its sub_folder is where it saves today
  * @param {string|null} params.subFolder - The sub_folder value to plan for
+ * @param {Object|null} [params.titles] - The channel's title shows and their planned rows (titleRun.titlesOf):
+ *   { shows: [{ key, id, name, folderName, libraryFolder, active }], rows: Map<youtubeId, row|null>,
+ *   patterns: Map<patternKey, { id, seasonSource, episodeSource }>, highWater: Map<'showKey|season', number> };
+ *   null for a channel without title shows. Not read when planning to a Videos folder.
  * @returns {Promise<Object>} ChannelPlan
  */
-async function planChannel({ channel, subFolder }) {
+async function planChannel({ channel, subFolder, titles = null }) {
   const from = folderOf(channel.sub_folder);
   const to = folderOf(subFolder);
   const videos = await scopeOf(channel.channel_id);
   const show = to.layout === LAYOUT_TV
     ? await showStore.planChannelShow({ channel, libraryFolder: to.libraryFolder })
     : null;
-  const state = { from, to, show, showFolderMove: null, items: [], problems: [], unchanged: 0, index: new DirectoryIndex() };
+  const state = {
+    from,
+    to,
+    show,
+    showFolderMove: null,
+    items: [],
+    problems: [],
+    unchanged: 0,
+    index: new DirectoryIndex(),
+    channelId: channel.channel_id,
+    titles: to.layout === LAYOUT_TV ? titles : null,
+    titleShowList: [],
+  };
   if (to.layout === LAYOUT_TV) {
     await planToTv(state, videos);
   } else {
@@ -397,6 +610,7 @@ async function planChannel({ channel, subFolder }) {
 
   const items = state.items.sort((a, b) => compareIds(a.youtubeId, b.youtubeId));
   const flagged = (flag) => items.filter((item) => item.flags.includes(flag)).length;
+  const toShow = (item) => item.episode && item.episode.titleNumbered ? item.episode.show.key : null;
   return {
     channelId: channel.channel_id,
     channelName: channel.title || channel.uploader || channel.folder_name || channel.channel_id,
@@ -404,6 +618,13 @@ async function planChannel({ channel, subFolder }) {
     to,
     show,
     showFolderMove: state.showFolderMove,
+    titleShows: state.titleShowList.map((titleShow) => ({
+      key: titleShow.key,
+      id: titleShow.id || null,
+      name: titleShow.name,
+      folderName: titleShow.folderName,
+      items: items.filter((item) => toShow(item) === titleShow.key).length,
+    })),
     items,
     problems: state.problems,
     unchanged: state.unchanged,
@@ -414,9 +635,39 @@ async function planChannel({ channel, subFolder }) {
       otherFolders: flagged(FLAG.OTHER_FOLDER),
       adopted: flagged(FLAG.ADOPTED),
       downloadTime: flagged(FLAG.DOWNLOAD_TIME),
+      uploadDateOnly: flagged(FLAG.UPLOAD_DATE_ONLY),
       audioToTv: flagged(FLAG.AUDIO_TO_TV),
+      toShows: items.filter((item) => toShow(item) !== null).length,
+      duplicates: flagged(FLAG.DUPLICATE),
     },
   };
+}
+
+/**
+ * The videos going to one of the channel's title shows, split by the rule
+ * planChannel counts them unchanged with: those already in place (a run
+ * neither moves them nor holds their watch state) and those that move
+ * (wherever their files sit, the channel show's own folder included).
+ *
+ * @param {string} channelId
+ * @param {Array<Object>} videos - scopeOf rows
+ * @param {Object|null} titles - See planChannel; null reads nothing
+ * @returns {Promise<{inPlace: Set<number>, moving: Set<number>}>} Videos.id values
+ */
+async function titleEpisodesInPlace(channelId, videos, titles) {
+  const places = { inPlace: new Set(), moving: new Set() };
+  if (!titles) return places;
+  const titleShows = titleShowsOf(titles, channelId);
+  const candidates = videos
+    .map((video) => ({ video, title: titleTargetOf(titles, titleShows, video.youtubeId) }))
+    .filter(({ title }) => title);
+  if (candidates.length === 0) return places;
+  const stored = await storedClassifications(candidates.map(({ video }) => video));
+  for (const { video, title } of candidates) {
+    const inPlace = isTitleEpisodeInPlace(title, stored.get(video.youtubeId), pathsInDownloads(video)[0]);
+    (inPlace ? places.inPlace : places.moving).add(video.id);
+  }
+  return places;
 }
 
 /**
@@ -424,7 +675,8 @@ async function planChannel({ channel, subFolder }) {
  * which can differ from the planned one when another video took it first.
  *
  * @param {Object} item - An episode item of planChannel
- * @param {{season: number, episode: number, episodeTitle: string|null, fileStem: string}} assignment
+ * @param {{season: number, episode: number, dateNumbered: boolean, episodeTitle: string|null, fileStem: string}} assignment
+ *   - dateNumbered is false for a title show's title and order numbers
  * @param {string} showDir
  * @returns {Object} item
  */
@@ -443,7 +695,7 @@ function retarget(item, assignment, showDir) {
       ...item.episode,
       season: assignment.season,
       episode: assignment.episode,
-      code: episodeCode({ season: assignment.season, episode: assignment.episode, dateNumbered: true }),
+      code: episodeCode({ season: assignment.season, episode: assignment.episode, dateNumbered: Boolean(assignment.dateNumbered) }),
       episodeTitle: assignment.episodeTitle,
       fileStem: assignment.fileStem,
       stored: true,
@@ -454,5 +706,6 @@ function retarget(item, assignment, showDir) {
 module.exports = {
   scopeOf,
   planChannel,
+  titleEpisodesInPlace,
   retarget,
 };

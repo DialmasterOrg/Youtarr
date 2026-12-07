@@ -34,6 +34,8 @@ import { useConfig } from '../../hooks/useConfig';
 import { useSubfolders } from '../../hooks/useSubfolders';
 import { ChannelLayoutSwitchResult, useChannelTv } from './hooks/useChannelTv';
 import ChannelTvSection from './components/ChannelTvSection';
+import TitleShowsSection from './components/TitleShows/TitleShowsSection';
+import EpisodeAssignDialog from '../shared/EpisodeAssign/EpisodeAssignDialog';
 import { LibraryLayout } from '../../types/tvShows';
 import type { ReorganizeChange } from '../../types/reorganize';
 import { ReorganizeDialog, ReorganizeRequiredError, toReorganizeRequired } from '../shared/Reorganize';
@@ -171,14 +173,24 @@ function ChannelSettingsDialog({
   const [success, setSuccess] = useState(false);
   // A layout switch, or a move that saves one, was saved in this dialog: the footer offers Close.
   const [savedHere, setSavedHere] = useState(false);
+  // A show change was saved, or a show move started, in this dialog: the footer offers Close too, but the
+  // TV Show section's "Saved." caption under its layout switch stays for savedHere only.
+  const [showsSavedHere, setShowsSavedHere] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [moveView, setMoveView] = useState<MoveView | null>(null);
+  // A show editor save's review: called when it closes without a move having started (the editor reopens).
+  const reviewCancelled = useRef<(() => void) | null>(null);
   // What the save before a move stored; the move's start reports it with the new folder.
   const savedBeforeMove = useRef<{ settings: ChannelSettings; detectedTabs: string[] } | null>(null);
 
   // Use config hook to get global quality setting
-  const { config, refetch: refetchConfig } = useConfig(token);
+  const { config, refetch: refetchConfig, isPlatformManaged } = useConfig(token);
   const globalQuality = config.preferredResolution || '1080';
+  // The server's rule for a connected Plex, from the config already loaded: an API key and a URL from
+  // PLEX_URL, the saved plexUrl (in /getconfig's answer, not one of the client's config fields) or plexIP.
+  const savedPlexUrl = (config as { plexUrl?: unknown }).plexUrl;
+  const hasPlexUrl = isPlatformManaged.plexUrl || (typeof savedPlexUrl === 'string' && savedPlexUrl.trim() !== '');
+  const plexConnected = Boolean((hasPlexUrl || config.plexIP) && config.plexApiKey);
 
   const { subfolders, tvSubfolders, createSubfolder } = useSubfolders(token);
   // Loaded only while the TV Show section shows: installs without TV folders send no extra request.
@@ -228,6 +240,9 @@ function ChannelSettingsDialog({
       setSuccess(false);
       setError(null);
       setSavedHere(false);
+      setShowsSavedHere(false);
+      // Here, not on open: reopening on TV Show would mount it for a render and send its requests.
+      setActiveSection('general');
       return;
     }
 
@@ -483,6 +498,7 @@ function ChannelSettingsDialog({
 
   // The move started with this resolved change, so the server has saved the channel's new folder.
   const handleMoveStarted = (change: ReorganizeChange) => {
+    if (change.kind === 'titleShows') setShowsSavedHere(true);
     if (change.kind !== 'channel' || !('subFolder' in change)) return;
     const subFolder = change.subFolder || null;
     const saved = savedBeforeMove.current ?? { settings: originalSettings, detectedTabs };
@@ -1159,23 +1175,50 @@ function ChannelSettingsDialog({
         );
       case 'tv':
         return (
-          <ChannelTvSection
-            channelName={channelName}
-            tv={tv}
-            loading={tvLoading}
-            error={tvError}
-            videosFolders={videosFolders}
-            onSwitch={handleLayoutSwitch}
-            onReviewMove={(change) => {
-              savedBeforeMove.current = null;
-              setMoveView({ change, runId: null, fromSave: false });
-            }}
-            onOpenRun={(runId) => setMoveView({ change: null, runId, fromSave: false })}
-            savedHere={savedHere}
-            createSubfolder={createSubfolder}
-            token={token}
-            disabled={saving}
-          />
+          <div className="flex flex-col gap-6">
+            <ChannelTvSection
+              channelName={channelName}
+              tv={tv}
+              loading={tvLoading}
+              error={tvError}
+              videosFolders={videosFolders}
+              onSwitch={handleLayoutSwitch}
+              onReviewMove={(change) => {
+                savedBeforeMove.current = null;
+                setMoveView({ change, runId: null, fromSave: false });
+              }}
+              onOpenRun={(runId) => setMoveView({ change: null, runId, fromSave: false })}
+              savedHere={savedHere}
+              createSubfolder={createSubfolder}
+              token={token}
+              disabled={saving}
+            />
+            <TitleShowsSection
+              token={token}
+              channelId={channelId}
+              channelName={channelName}
+              tv={tv}
+              disabled={saving}
+              plexConnected={plexConnected}
+              onReviewMove={(change, review) => {
+                reviewCancelled.current = review?.onCancelled ?? null;
+                setMoveView({ change, runId: null, fromSave: false });
+              }}
+              onChanged={() => setShowsSavedHere(true)}
+              renderAssignDialog={({ conflict, onClose, onSaved }) => (
+                <EpisodeAssignDialog
+                  open
+                  token={token}
+                  youtubeId={conflict.youtubeId}
+                  videoTitle={conflict.title}
+                  onClose={onClose}
+                  onSaved={onSaved}
+                  // This dialog's one review takes a move, so two reviews are never open at once.
+                  onReviewMove={(change) => setMoveView({ change, runId: null, fromSave: false })}
+                />
+              )}
+            />
+          </div>
         );
       default:
         return null;
@@ -1286,7 +1329,7 @@ function ChannelSettingsDialog({
       </DialogContent>
       <DialogActions>
         <Button onClick={handleCancel} disabled={saving || switching} variant="outlined">
-          {savedHere ? 'Close' : 'Cancel'}
+          {savedHere || showsSavedHere ? 'Close' : 'Cancel'}
         </Button>
         <Button
           onClick={handleSave}
@@ -1306,8 +1349,16 @@ function ChannelSettingsDialog({
         change={moveView.change}
         initialRunId={moveView.runId}
         beforeApply={moveView.fromSave ? saveBeforeMove : undefined}
-        onStarted={(_runId, change) => handleMoveStarted(change)}
-        onClose={() => setMoveView(null)}
+        onStarted={(_runId, change) => {
+          reviewCancelled.current = null;
+          handleMoveStarted(change);
+        }}
+        onClose={() => {
+          const cancelled = reviewCancelled.current;
+          reviewCancelled.current = null;
+          setMoveView(null);
+          cancelled?.();
+        }}
       />
     )}
     </>

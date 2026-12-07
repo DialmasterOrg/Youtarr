@@ -117,6 +117,11 @@ jest.mock('../chips', () => ({
     const React = require('react');
     return React.createElement('div', { 'data-testid': 'tv-chip' }, 'TV');
   },
+  ShowsChip: function MockShowsChip({ count }: { count: number }) {
+    const React = require('react');
+    if (!count) return null;
+    return React.createElement('div', { 'data-testid': 'shows-chip' }, `${count} shows`);
+  },
 }));
 
 describe('ChannelListRow', () => {
@@ -247,6 +252,29 @@ describe('ChannelListRow', () => {
       );
 
       expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Shows chip', () => {
+    const showsChannel: Channel = { ...mockChannel, layout: 'tv', titleShows: 2 };
+
+    test('counts a TV channel\'s shows beside its folder on desktop', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={showsChannel} showTypeColumn />);
+
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+      expect(within(screen.getByTestId('channel-type-cell')).queryByTestId('shows-chip')).not.toBeInTheDocument();
+    });
+
+    test('counts a TV channel\'s shows with the quality and folder chips on mobile', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} isMobile channel={showsChannel} />);
+
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+    });
+
+    test('renders no shows chip for a channel without shows', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={{ ...mockChannel, layout: 'tv' }} showTypeColumn />);
+
+      expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
     });
   });
 

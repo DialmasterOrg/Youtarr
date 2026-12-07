@@ -324,6 +324,36 @@ describe('describeDeletion', () => {
     ]);
   });
 
+  describe('title shows', () => {
+    const titleShow = { id: 6, kind: 'title', channel_id: 'UC9', library_folder: 'TV Shows', folder_name: 'Beyblade', retired_at: null };
+
+    beforeEach(() => {
+      Channel.findAll.mockImplementation(answerWith([
+        { channel_id: 'UC9', uploader: 'Beyblade Official', title: 'Beyblade Official', sub_folder: 'TV Shows', enabled: false },
+      ]));
+    });
+
+    test('a title show\'s folder is named with its channel', async () => {
+      TvShow.findAll.mockImplementation(answerWith([titleShow]));
+      folderVideos.videosInFolder.mockResolvedValue(onRecord(2, null, 'Beyblade'));
+
+      const { blockers } = await subfolderModule.describeDeletion('TV Shows');
+
+      expect(blockers[0].items).toEqual([
+        { name: 'Beyblade', videoCount: 2, channelId: 'UC9', channelName: 'Beyblade Official', subscribed: false },
+      ]);
+      expect(TvShow.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    test('an active title show alone does not make the reset retire a show', async () => {
+      TvShow.findAll.mockImplementation(answerWith([titleShow]));
+
+      const { resets } = await subfolderModule.describeDeletion('TV Shows');
+
+      expect(resets.channels).toEqual([{ channelId: 'UC9', name: 'Beyblade Official', retiresShow: false }]);
+    });
+  });
+
   test('names files on disk that no video on record covers', async () => {
     filesystem.directoryHasFiles.mockImplementation(async (dirPath) => dirPath !== '/data/__Kids/Empty Folder');
     filesystem.listDirectory.mockResolvedValue([

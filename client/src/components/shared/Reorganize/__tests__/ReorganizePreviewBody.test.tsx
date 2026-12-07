@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ReorganizePreviewBody from '../ReorganizePreviewBody';
 import type {
-  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizePreviewItem,
+  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizePreviewItem, TitleShowsReorganizePreview,
 } from '../../../../types/reorganize';
 import type { LibraryCheckResponse } from '../../../../types/libraryCheck';
 
@@ -52,6 +52,37 @@ const item = (n: number): ReorganizePreviewItem => ({
   to: `__TV Shows/Rick Astley/Season 2024/S2024E01010${n} - Video ${n} [id${n}].mp4`,
   episode: `S2024E01010${n}`,
   flags: [],
+});
+
+const TV = { layout: 'tv' as const, libraryFolder: 'TV Shows' };
+const titlePreview = (over: Partial<TitleShowsReorganizePreview> = {}): TitleShowsReorganizePreview => ({
+  kind: 'titleShows',
+  label: 'Hermitcraft',
+  needed: true,
+  change: { kind: 'titleShows', channelId: 'UC2', shows: [], overrides: [] },
+  channel: { channelId: 'UC2', name: 'Hermitcraft', from: TV, to: TV },
+  shows: [
+    { key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3, arriving: 3, renumbered: 0, leaving: 0, folderChanged: false },
+    { key: 'title:4', name: 'Old Show', folderName: 'Old Show', action: 'remove', items: 0, arriving: 0, renumbered: 0, leaving: 2, folderChanged: false },
+  ],
+  totals: {
+    videos: 9, toTv: 5, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, toShows: 3, duplicates: 1,
+    moving: 5, unchanged: 4, problems: 1,
+  },
+  items: [{
+    youtubeId: 'r1',
+    title: 'Recap 1',
+    from: '__TV Shows/Hermitcraft/Season 2024/S2024E01010101 - Recap 1 [r1].mp4',
+    to: '__TV Shows/Recaps/Season 01/S01E01 - Recap 1 [r1].mp4',
+    episode: 'S01E01',
+    flags: ['to-show'],
+  }],
+  itemsMore: 0,
+  problems: [{ youtubeId: 'm1', title: 'Lost', problem: 'missing', detail: null }],
+  problemsMore: 0,
+  watchState: [{ serverType: 'jellyfin', videos: 2, users: 1, restores: 'push' }],
+  blocked: null,
+  ...over,
 });
 
 const mainPreview = (): MainFolderReorganizePreview => ({
@@ -157,6 +188,99 @@ describe('ReorganizePreviewBody', () => {
     render(<ReorganizePreviewBody preview={channelPreview({ watchState: [{ serverType: 'plex', videos: 2, users: 3, restores: 'push' }] })} token="token" />);
 
     expect(screen.getByText("Only the Plex owner's watch state is restored on Plex.")).toBeInTheDocument();
+  });
+
+  test("a channel move names the downloaded videos that go to the channel's own show as duplicates", () => {
+    const preview = channelPreview({ totals: { ...channelPreview().totals, toShows: 0, duplicates: 2 } });
+    render(<ReorganizePreviewBody preview={preview} token="token" />);
+
+    expect(screen.getByText('2 downloaded videos hold an episode number another video already has. '
+      + "They go to Rick Astley's own show and are listed as duplicates.")).toBeInTheDocument();
+  });
+
+  test('a channel with shows switching back to Videos says its show episodes become regular videos', () => {
+    const preview = channelPreview({ titleShows: [{ name: 'Recaps', items: 2 }] });
+    preview.channel = {
+      ...preview.channel, from: { layout: 'tv', libraryFolder: 'TV Shows' }, to: { layout: 'videos', libraryFolder: 'Videos' }, show: null,
+    };
+    render(<ReorganizePreviewBody preview={preview} token="token" />);
+
+    expect(screen.getByText("2 of them are episodes of this channel's shows (Recaps). They become regular videos too. "
+      + 'The shows and their episode numbers are kept for when the channel is a TV show again.')).toBeInTheDocument();
+  });
+
+  test('a channel saved as Videos moving to another Videos folder says nothing of shows', () => {
+    const preview = channelPreview({ titleShows: [{ name: 'Recaps', items: 2 }] });
+    preview.channel = {
+      ...preview.channel, from: { layout: 'videos', libraryFolder: 'Old' }, to: { layout: 'videos', libraryFolder: 'Videos' }, show: null,
+    };
+    render(<ReorganizePreviewBody preview={preview} token="token" />);
+
+    expect(screen.queryByText(/this channel's shows/)).not.toBeInTheDocument();
+  });
+
+  describe("a change to a channel's shows", () => {
+    test('says which show receives videos and which sends its episodes back', () => {
+      render(<ReorganizePreviewBody preview={titlePreview()} token="token" />);
+
+      expect(screen.getByText('3 downloaded videos move into Recaps (__TV Shows/Recaps/) and are renamed as its episodes.')).toBeInTheDocument();
+      expect(screen.getByText("2 downloaded episodes of Old Show go back to Hermitcraft's own show, numbered by upload time.")).toBeInTheDocument();
+    });
+
+    test('names its duplicates, what cannot move, watch state, the lines always shown and the steps afterwards', () => {
+      mockUseLibraryCheck.mockReturnValue(checkResult({
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/yt' }],
+        folders: [{
+          name: 'TV Shows', layout: 'tv', hasFiles: true, channels: 1,
+          servers: [{ serverType: 'jellyfin', status: 'ok', issues: [], libraries: [{ id: '2', name: 'Youtarr TV', type: 'tv', location: '/yt/__TV Shows', relation: 'exact' }] }],
+        }],
+      }));
+      render(<ReorganizePreviewBody preview={titlePreview()} token="token" />);
+
+      expect(screen.getByText('1 downloaded video holds an episode number another video already has. '
+        + "It goes to Hermitcraft's own show and is listed as a duplicate.")).toBeInTheDocument();
+      expect(screen.getByText('1 video cannot move:')).toBeInTheDocument();
+      expect(screen.getByText('Lost: Its file is not where Youtarr recorded it.')).toBeInTheDocument();
+      expect(screen.getByText('2 watched or in-progress videos on Jellyfin: Jellyfin will show the moved files as new. Youtarr restores their '
+        + 'watch state after Jellyfin scans them; this can take a few minutes.')).toBeInTheDocument();
+      expect(screen.getByText('Downloads wait in the queue until the move finishes.')).toBeInTheDocument();
+      expect(screen.getByText('There is no automatic undo. Videos that fail to move are listed afterwards with Retry.')).toBeInTheDocument();
+      expect(screen.getByText('Your steps afterwards')).toBeInTheDocument();
+    });
+
+    test('lists the moves with their episode codes', () => {
+      render(<ReorganizePreviewBody preview={titlePreview()} token="token" />);
+
+      const list = screen.getByRole('list', { name: 'Videos that move' });
+      expect(within(list).getByText('S01E01')).toBeInTheDocument();
+      expect(within(list).getByText('To: __TV Shows/Recaps/Season 01/S01E01 - Recap 1 [r1].mp4')).toBeInTheDocument();
+    });
+
+    test("checks only the channel's TV shows folder", () => {
+      render(<ReorganizePreviewBody preview={titlePreview()} token="token" />);
+
+      expect(mockUseLibraryCheck).toHaveBeenCalledWith('token', { folders: ['TV Shows'] });
+    });
+
+    test('shows two identical lines of two shows with the same name, without a key clash', () => {
+      const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const removed = { folderName: 'Recaps', action: 'remove' as const, items: 0, arriving: 0, renumbered: 0, leaving: 1, folderChanged: false };
+      const preview = titlePreview({
+        shows: [{ key: 'title:4', name: 'Recaps', ...removed }, { key: 'title:5', name: 'Recaps', ...removed, folderName: 'Recaps 2' }],
+        totals: { ...titlePreview().totals, moving: 2, duplicates: 0 },
+      });
+      render(<ReorganizePreviewBody preview={preview} token="token" />);
+
+      expect(screen.getAllByText("1 downloaded episode of Recaps goes back to Hermitcraft's own show, numbered by upload time.")).toHaveLength(2);
+      expect(errors.mock.calls.map(([message]) => String(message))).not.toContainEqual(expect.stringContaining('two children with the same key'));
+      errors.mockRestore();
+    });
+
+    test('Plex restores only the owner', () => {
+      render(<ReorganizePreviewBody preview={titlePreview({ watchState: [{ serverType: 'plex', videos: 1, users: 2, restores: 'push' }] })} token="token" />);
+
+      expect(screen.getByText("Only the Plex owner's watch state is restored on Plex.")).toBeInTheDocument();
+    });
   });
 
   describe('the main folder move', () => {

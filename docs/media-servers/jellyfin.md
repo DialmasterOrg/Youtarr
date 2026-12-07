@@ -101,6 +101,10 @@ To have Jellyfin pick up files already on disk, open the library card menu and c
 
 If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Jellyfin), the TV library must be in that list. Otherwise new episodes wait for Jellyfin's own scan. Leave the list empty and Youtarr refreshes every library.
 
+### Season names
+
+[Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the channel's TV shows folder, so the Shows library you already have shows them. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder, and Jellyfin shows the names after its next scan with the library settings above. Nothing else needs changing.
+
 ### One library per folder
 
 Jellyfin shows a folder in one library only. A library whose folder sits inside another library's folder is skipped (the Jellyfin log says `Found duplicate path`). A Shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.

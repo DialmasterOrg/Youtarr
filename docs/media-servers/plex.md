@@ -91,8 +91,9 @@ Youtarr does not create Plex libraries, so this step is yours. Until the library
 4. **Advanced**:
    - **Agent**: Plex NFO Series (or Plex Personal Media)
    - **Use local assets**: on. It is on by default and must stay on, so Plex uses Youtarr's artwork.
+   - **Use season titles**: On, if you name seasons of a show in Youtarr (off is the default; needs the Plex NFO Series agent). See [Season names](#season-names).
 
-Everything else keeps its default, including Use season titles and Use original titles. If your Plex shows a Scanner choice, pick Plex TV Series.
+Everything else keeps its default, including Use original titles. If your Plex shows a Scanner choice, pick Plex TV Series.
 
 **Note:** Do not pick the Plex Series agent. It matches shows online and can match a channel to an unrelated TV series.
 
@@ -101,6 +102,15 @@ To have Plex pick up files already on disk, hover over the library, open More Ac
 ### Step 3: Plex refreshes the library by itself
 
 Once the library exists, Youtarr maps the folder to it, so new episodes refresh that library. Youtarr does this by itself when you add the folder on the Library folders page or open the channel's TV Show settings. The Library folders page shows a **Refresh this library** button when the mapping is still missing. You can see the mapping, and change it, in Settings > Plex.
+
+### Season names
+
+[Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the channel's TV shows folder, so the TV Shows library you already have shows them. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder, and Plex needs two steps of yours before it shows those names:
+
+1. In Plex: Settings > Manage > Libraries, your TV Shows library > Edit Library > Advanced. Turn on **Use season titles**. Without it Plex keeps "Season 1", "Season 2".
+2. For a show Plex already listed when you turned the setting on, the names appear once you choose **Refresh Metadata** on the show in Plex; in Youtarr's test a library scan alone did not show them. If a name you add or change later does not appear, choose **Refresh Metadata** again.
+
+Youtarr's own test of this used the Plex NFO Series agent. In Youtarr, the show editor says the same under **Season names** when Plex is connected.
 
 ### Checking your setup
 

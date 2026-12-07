@@ -1,4 +1,4 @@
-import { deleteReasons, rowSummary } from '../folderText';
+import { deleteReasons, rowSummary, showsCount } from '../folderText';
 import type { LibraryFolder } from '../../../types/tvShows';
 
 const f = (name: string, extra: Partial<LibraryFolder> = {}): LibraryFolder => ({
@@ -36,5 +36,12 @@ describe('folderText', () => {
     expect(deleteReasons(f('A', { deleteBlockers: [{ code: 'playlists', count: 1 }] }))).toEqual(['1 playlist saves here']);
     expect(deleteReasons(f('A', { deleteBlockers: [{ code: 'default' }] }))).toEqual(["it's the default folder"]);
     expect(deleteReasons(f('A', { deleteBlockers: [{ code: 'files' }] }))).toEqual(['it still holds files on disk']);
+  });
+
+  test('counts a TV channel\'s shows, and says nothing for none', () => {
+    expect(showsCount(1)).toBe('1 show');
+    expect(showsCount(2)).toBe('2 shows');
+    expect(showsCount(1200)).toBe('1,200 shows');
+    expect(showsCount(0)).toBeNull();
   });
 });

@@ -1,6 +1,9 @@
 const KIND_CHANNEL = 'channel';
 const KIND_MAIN_FOLDER = 'mainFolder';
-const KINDS = Object.freeze([KIND_CHANNEL, KIND_MAIN_FOLDER]);
+const KIND_TITLE_SHOWS = 'titleShows';
+const KINDS = Object.freeze([KIND_CHANNEL, KIND_MAIN_FOLDER, KIND_TITLE_SHOWS]);
+// Kinds scoped by a channel: a title show edit is a channel run with another save step.
+const CHANNEL_KINDS = Object.freeze([KIND_CHANNEL, KIND_TITLE_SHOWS]);
 
 const RUN_STATUS = Object.freeze({
   RUNNING: 'running',
@@ -26,17 +29,27 @@ const FLAG = Object.freeze({
   OTHER_FOLDER: 'other-folder',
   // A move that stopped half way: its media file is already at the destination.
   RESUMED: 'resumed',
+  // Into one of the channel's title shows.
+  TO_SHOW: 'to-show',
+  // A date episode numbered from its upload day only (no upload time).
+  UPLOAD_DATE_ONLY: 'upload-date-only',
+  // Its title episode is held by another video: kept in the channel's own show.
+  DUPLICATE: 'duplicate',
 });
 
 const PREVIEW_ITEM_LIMIT = 200;
 const MAX_STORED_FAILURES = 50;
 const PROGRESS_MESSAGE_TYPE = 'reorganizeProgress';
 const REORGANIZE_REQUIRED_CODE = 'REORGANIZE_REQUIRED';
+// A moving video's row changed since the plan (the mover and titlePending).
+const ROW_CHANGED_MESSAGE = 'The video changed while its files were moving; the next rescan corrects its path.';
 
 module.exports = Object.freeze({
   KIND_CHANNEL,
   KIND_MAIN_FOLDER,
+  KIND_TITLE_SHOWS,
   KINDS,
+  CHANNEL_KINDS,
   RUN_STATUS,
   PROBLEM,
   FLAG,
@@ -44,4 +57,5 @@ module.exports = Object.freeze({
   MAX_STORED_FAILURES,
   PROGRESS_MESSAGE_TYPE,
   REORGANIZE_REQUIRED_CODE,
+  ROW_CHANGED_MESSAGE,
 });

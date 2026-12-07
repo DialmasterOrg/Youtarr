@@ -11,6 +11,11 @@ jest.mock('../../../models/video', () => ({ count: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findOne: jest.fn(), findAll: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findByPk: jest.fn() }));
 jest.mock('../../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+// Answers undefined (no title show) unless a test says otherwise.
+jest.mock('../titleEpisodeAssigner', () => ({ resolveTitlePlacement: jest.fn() }));
+jest.mock('../titleShowStore', () => ({ listTitleShows: jest.fn(), highWaterMarks: jest.fn(), raiseHighWater: jest.fn() }));
+jest.mock('../../titleFilterRegex', () => ({ classifyTitles: jest.fn() }));
+jest.mock('../episodeConflicts', () => ({ recordDuplicate: jest.fn(), recordError: jest.fn() }));
 // Retries of a failing move are instant.
 jest.mock('../../filesystem/sleep', () => ({ sleep: () => Promise.resolve() }));
 
@@ -133,6 +138,179 @@ describe('episodePlacement', () => {
 
       await expect(plan()).rejects.toThrow('db down');
     });
+
+    describe('title shows', () => {
+      const titleShowRow = {
+        id: 3, kind: 'title', channel_id: 'UCowner', name: 'Beyblade', folder_name: 'Beyblade', library_folder: 'TV Shows', external_key: 'uuid-3',
+      };
+      const titleAssignment = { season: 1, episode: 20, dateNumbered: false, episodeTitle: 'Relative', fileStem: `S01E20 - Relative [${ID}]` };
+      let titleAssigner;
+      let logger;
+
+      beforeEach(() => {
+        titleAssigner = require('../titleEpisodeAssigner');
+        logger = require('../../../logger');
+      });
+
+      it('asks the owner channel\'s title shows first', async () => {
+        await plan();
+
+        expect(titleAssigner.resolveTitlePlacement).toHaveBeenCalledWith({
+          youtubeId: ID, info: expect.objectContaining({ title: 'Big Build' }), ownerChannelId: 'UCowner',
+        });
+      });
+
+      it('places a title show episode in the title show\'s season folder under its stem', async () => {
+        titleAssigner.resolveTitlePlacement.mockResolvedValue({ show: titleShowRow, assignment: titleAssignment, seasonNames: { 1: 'Metal Fusion' } });
+
+        await expect(plan()).resolves.toEqual({
+          show: titleShowRow,
+          assignment: titleAssignment,
+          showDir: path.join('/data', '__TV Shows', 'Beyblade'),
+          seasonDir: path.join('/data', '__TV Shows', 'Beyblade', 'Season 01'),
+          stem: titleAssignment.fileStem,
+          namedSeasons: { 1: 'Metal Fusion' },
+        });
+        expect(showStore.findChannelShow).not.toHaveBeenCalled();
+        expect(episodeAllocator.assignDateEpisode).not.toHaveBeenCalled();
+      });
+
+      it('treats a title show folder spelled in another case as the channel\'s TV shows folder', async () => {
+        titleAssigner.resolveTitlePlacement.mockResolvedValue({
+          show: { ...titleShowRow, library_folder: 'tv shows' }, assignment: titleAssignment, seasonNames: {},
+        });
+
+        const placement = await plan();
+
+        expect(placement.show.id).toBe(3);
+        expect(episodeAllocator.assignDateEpisode).not.toHaveBeenCalled();
+      });
+
+      it('skips a title show outside the channel\'s TV shows folder with a warning and numbers the video in the channel\'s own show', async () => {
+        titleAssigner.resolveTitlePlacement.mockResolvedValue({
+          show: { ...titleShowRow, library_folder: 'Anime' }, assignment: titleAssignment, seasonNames: {},
+        });
+
+        const placement = await plan();
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ youtubeId: ID, showId: 3, libraryFolder: 'TV Shows' }),
+          expect.any(String)
+        );
+        expect(placement.show.id).toBe(5);
+        expect(episodeAllocator.assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show: expect.objectContaining({ id: 5 }) }));
+      });
+
+      it('numbers the video in the channel\'s own show with a warning when the title show row is gone', async () => {
+        titleAssigner.resolveTitlePlacement.mockResolvedValue({ show: null, assignment: titleAssignment, seasonNames: {} });
+
+        const placement = await plan();
+
+        expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ youtubeId: ID }), expect.any(String));
+        expect(placement.show.id).toBe(5);
+        expect(episodeAllocator.assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show: expect.objectContaining({ id: 5 }) }));
+      });
+
+      it('numbers the video in the channel\'s own show and logs the error when the title show lookup fails', async () => {
+        const failure = new Error('db down');
+        titleAssigner.resolveTitlePlacement.mockRejectedValue(failure);
+
+        const placement = await plan();
+
+        expect(logger.error).toHaveBeenCalledWith({ err: failure, youtubeId: ID, channelId: 'UCowner' }, expect.any(String));
+        expect(placement.show.id).toBe(5);
+        expect(placement.assignment).toBe(ASSIGNMENT);
+      });
+
+      describe('through the real title show lookup', () => {
+        const titleShow = {
+          id: 3,
+          key: 'title:3',
+          name: 'Beyblade',
+          excludeTerms: [],
+          seasonNames: {},
+          patterns: [{ id: 30, key: 'title:3#0', compiledRegex: 'x', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title' }],
+        };
+        let store;
+        let titleFilterRegex;
+        let conflicts;
+        let TvShow;
+
+        beforeEach(() => {
+          titleAssigner.resolveTitlePlacement.mockImplementation(jest.requireActual('../titleEpisodeAssigner').resolveTitlePlacement);
+          store = require('../titleShowStore');
+          titleFilterRegex = require('../../titleFilterRegex');
+          conflicts = require('../episodeConflicts');
+          TvShow = require('../../../models/tvshow');
+          // The lookup reads and writes the video's row; the module-wide mock lacks these.
+          VideoClassification.findByPk = jest.fn().mockResolvedValue(null);
+          VideoClassification.create = jest.fn(async (values) => values);
+          VideoClassification.findAll.mockResolvedValue([]);
+          store.listTitleShows.mockResolvedValue([titleShow]);
+          store.highWaterMarks.mockResolvedValue(new Map());
+          TvShow.findByPk.mockResolvedValue(titleShowRow);
+        });
+
+        it('makes one lookup and no Python call for a TV channel without title shows, and places the episode as before', async () => {
+          store.listTitleShows.mockResolvedValue([]);
+
+          const placement = await plan();
+
+          expect(store.listTitleShows).toHaveBeenCalledTimes(1);
+          expect(store.listTitleShows).toHaveBeenCalledWith('UCowner');
+          expect(titleFilterRegex.classifyTitles).not.toHaveBeenCalled();
+          expect(VideoClassification.findByPk).not.toHaveBeenCalled();
+          expect(placement).toEqual({
+            show: {
+              id: 5, channel_id: 'UCowner', name: 'Owner Title', folder_name: 'Owner Folder', library_folder: 'TV Shows', external_key: 'UCowner',
+            },
+            assignment: ASSIGNMENT,
+            showDir: path.join('/data', '__TV Shows', 'Owner Folder'),
+            seasonDir: path.join('/data', '__TV Shows', 'Owner Folder', 'Season 2024'),
+            stem: STEM,
+          });
+        });
+
+        it('places a re-downloaded title episode at its stored stem and never numbers it by date', async () => {
+          VideoClassification.findByPk.mockResolvedValue({
+            youtube_id: ID, channel_id: 'UCowner', show_id: 3, status: 'assigned', season: 1, episode: 20, source: 'title',
+            episode_title: 'Relative', file_stem: titleAssignment.fileStem, title_opt_out: false,
+          });
+
+          const placement = await plan();
+
+          expect(placement.seasonDir).toBe(path.join('/data', '__TV Shows', 'Beyblade', 'Season 01'));
+          expect(placement.stem).toBe(titleAssignment.fileStem);
+          expect(episodeAllocator.assignDateEpisode).not.toHaveBeenCalled();
+          expect(titleFilterRegex.classifyTitles).not.toHaveBeenCalled();
+        });
+
+        it('records a new upload whose title number is held as a downloaded duplicate and numbers it by date in the channel\'s own show', async () => {
+          titleFilterRegex.classifyTitles.mockResolvedValue([{ index: 0, groups: { episode: '20', title: 'Relative' } }]);
+          VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'heldBy00001', season: 1, episode: 20 }]);
+
+          const placement = await plan();
+
+          expect(conflicts.recordDuplicate).toHaveBeenCalledWith(expect.objectContaining({
+            youtubeId: ID, channelId: 'UCowner', showId: 3, season: 1, episode: 20, duplicateOf: 'heldBy00001', downloaded: true,
+          }));
+          expect(episodeAllocator.assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show: expect.objectContaining({ id: 5 }) }));
+          expect(placement.show.id).toBe(5);
+        });
+
+        it('numbers the video in the channel\'s own show and records an error without its text when the title check fails', async () => {
+          const failure = new Error('Traceback (most recent call last): File "/app/server/utils/title-filter-regex.py"');
+          titleFilterRegex.classifyTitles.mockRejectedValue(failure);
+
+          const placement = await plan();
+
+          expect(conflicts.recordError).toHaveBeenCalledWith({ youtubeId: ID, channelId: 'UCowner' });
+          expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ err: failure }), expect.any(String));
+          expect(episodeAllocator.assignDateEpisode).toHaveBeenCalled();
+          expect(placement.show.id).toBe(5);
+        });
+      });
+    });
   });
 
   describe('earliestEpisodeDate', () => {
@@ -181,6 +359,61 @@ describe('episodePlacement', () => {
       await write();
       const xml = fs.readFileSync(path.join(showDir, 'tvshow.nfo'), 'utf8');
       expect(xml).toContain('<uniqueid type="youtube" default="true">UC1</uniqueid>');
+    });
+
+    describe('for a title show', () => {
+      const TITLE_STEM = `S01E20 - Relative [${ID}]`;
+      const writeTitle = (namedSeasons) => {
+        const seasonDir = path.join(showDir, 'Season 01');
+        fs.mkdirSync(seasonDir, { recursive: true });
+        return episodePlacement.writeEpisodeMetadata({
+          placement: {
+            show: { id: 3, kind: 'title', name: 'Beyblade', external_key: 'uuid-3' },
+            assignment: { season: 1, episode: 20, dateNumbered: false, episodeTitle: 'Relative', fileStem: TITLE_STEM },
+            showDir,
+            seasonDir,
+            stem: TITLE_STEM,
+            namedSeasons,
+          },
+          info: { id: ID, title: 'Beyblade Episode 20: Relative', upload_date: '20200809' },
+          showPlot: 'Channel description',
+        });
+      };
+
+      it('writes the episode NFO next to the episode', async () => {
+        await writeTitle({});
+        const xml = fs.readFileSync(path.join(showDir, 'Season 01', `${TITLE_STEM}.nfo`), 'utf8');
+        expect(xml).toContain('<episode>20</episode>');
+        expect(xml).toContain('<showtitle>Beyblade</showtitle>');
+      });
+
+      it('writes tvshow.nfo with its Youtarr id and named seasons, and no plot or premiered', async () => {
+        await writeTitle({ 1: 'Metal Fusion', 2: 'Metal Masters' });
+
+        const xml = fs.readFileSync(path.join(showDir, 'tvshow.nfo'), 'utf8');
+        expect(xml).toContain('<uniqueid type="youtarr" default="true">uuid-3</uniqueid>');
+        expect(xml).toContain('<namedseason number="1">Metal Fusion</namedseason>');
+        expect(xml).toContain('<namedseason number="2">Metal Masters</namedseason>');
+        expect(xml).not.toContain('Channel description');
+        expect(xml).not.toContain('<premiered>');
+        expect(VideoClassification.findOne).not.toHaveBeenCalled();
+      });
+
+      it('writes the season\'s season.nfo with its name', async () => {
+        await writeTitle({ 1: 'Metal Fusion' });
+
+        expect(fs.readFileSync(path.join(showDir, 'Season 01', 'season.nfo'), 'utf8')).toContain('<title>Metal Fusion</title>');
+      });
+
+      it('removes the season.nfo Youtarr wrote when the season has no name', async () => {
+        const { buildSeasonNfo } = require('../tvNfo');
+        fs.mkdirSync(path.join(showDir, 'Season 01'));
+        fs.writeFileSync(path.join(showDir, 'Season 01', 'season.nfo'), buildSeasonNfo({ season: 1, name: 'Old name' }));
+
+        await writeTitle({ 2: 'Metal Masters' });
+
+        expect(fs.existsSync(path.join(showDir, 'Season 01', 'season.nfo'))).toBe(false);
+      });
     });
   });
 

@@ -78,6 +78,9 @@ jest.mock('../tvShows/channelLayout', () => ({
 jest.mock('../tvShows/channelFolders', () => ({
   channelTvFolder: jest.fn(),
 }));
+jest.mock('../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn().mockReturnValue(false) }));
+jest.mock('../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn().mockResolvedValue(null) }));
+jest.mock('../../models/videoclassification', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
 
 const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 const MP3_MESSAGE = 'TV shows are video-only. Change this channel\'s download type to Video Only first.';
@@ -1495,6 +1498,104 @@ describe('ChannelSettingsModule', () => {
       expect(m3uGenerator.deleteChannelM3UInBackground).toHaveBeenCalledWith('UC123456', 'settings-update');
       expect(m3uGenerator.generateChannelM3UInBackground).not.toHaveBeenCalled();
       expect(channelLayout.applyChannelFolderChange).not.toHaveBeenCalled();
+    });
+
+    describe('a direct switch back to TV show classifies what the listing found meanwhile', () => {
+      let titleShowStore;
+      let titleShowSaver;
+      let VideoClassification;
+
+      beforeEach(() => {
+        titleShowStore = require('../tvShows/titleShowStore');
+        titleShowSaver = require('../tvShows/titleShowSaver');
+        VideoClassification = require('../../models/videoclassification');
+        titleShowStore.hasActiveShows.mockReturnValue(true);
+        channelLayout.checkChannelSettingsChange.mockResolvedValue(TO_TV);
+        ChannelVideo.findAll.mockResolvedValue([{ youtube_id: 'listedNew01' }, { youtube_id: 'listedOld01' }]);
+        VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'listedOld01' }]);
+      });
+
+      test('a resting channel with an active show classifies its listed videos that have no row, after the show update', async () => {
+        const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' });
+
+        expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith('UC123456');
+        expect(titleShowSaver.classifyNew).toHaveBeenCalledWith({ channel, youtubeIds: ['listedNew01'] });
+        expect(titleShowSaver.classifyNew.mock.calls[0][0].channel.sub_folder).toBe('TV Shows');
+        expect(channelLayout.applyChannelFolderChange.mock.invocationCallOrder[0])
+          .toBeLessThan(titleShowSaver.classifyNew.mock.invocationCallOrder[0]);
+        expect(ChannelVideo.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: 'UC123456' } }));
+        expect(result.settings.sub_folder).toBe('TV Shows');
+      });
+
+      test('a switch to another TV shows folder classifies too, as the move run does', async () => {
+        channel.sub_folder = 'TV Shows';
+        channelLayout.checkChannelSettingsChange.mockResolvedValue({
+          oldTvFolder: 'TV Shows', newTvFolder: 'TV2', involvesTv: true, folderChanged: true,
+        });
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV2' });
+
+        expect(titleShowSaver.classifyNew).toHaveBeenCalledWith({ channel, youtubeIds: ['listedNew01'] });
+      });
+
+      test('a channel without an active show reads nothing more and classifies nothing', async () => {
+        titleShowStore.hasActiveShows.mockReturnValue(false);
+        ChannelVideo.findAll.mockClear();
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' });
+
+        expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+        expect(VideoClassification.findAll).not.toHaveBeenCalled();
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      });
+
+      test('a classification that fails is logged and the switch still answers as saved', async () => {
+        const failure = new Error('Traceback: /usr/src/app/server/utils/title-filter-regex.py');
+        titleShowSaver.classifyNew.mockRejectedValue(failure);
+
+        const result = await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' });
+
+        expect(result.settings.sub_folder).toBe('TV Shows');
+        expect(channel.sub_folder).toBe('TV Shows');
+        expect(logger.warn).toHaveBeenCalledWith({ err: failure, channelId: 'UC123456' }, expect.stringContaining('title shows'));
+      });
+
+      test('a switch to Videos classifies nothing', async () => {
+        channel.sub_folder = 'TV Shows';
+        channelLayout.checkChannelSettingsChange.mockResolvedValue({
+          oldTvFolder: 'TV Shows', newTvFolder: null, involvesTv: true, folderChanged: true,
+        });
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Kids' });
+
+        expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+      });
+
+      test('a move between Videos folders classifies nothing', async () => {
+        channelLayout.checkChannelSettingsChange.mockResolvedValue(NO_TV_CHANGE);
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'Music' });
+
+        expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+      });
+
+      test('a save that changes nothing about the folder classifies nothing', async () => {
+        channel.sub_folder = 'TV Shows';
+        channelLayout.checkChannelSettingsChange.mockResolvedValue({
+          oldTvFolder: 'TV Shows', newTvFolder: 'TV Shows', involvesTv: true, folderChanged: false,
+        });
+
+        await channelSettingsModule.updateChannelSettings('UC123456', { m3u_sort_order: 'newest_first' });
+
+        expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+      });
+
+      test('the move saving the folder (reorganizing) gets no classification from here: the run classifies', async () => {
+        await channelSettingsModule.updateChannelSettings('UC123456', { sub_folder: 'TV Shows' }, { reorganizing: true });
+
+        expect(channelLayout.applyChannelFolderChange).toHaveBeenCalled();
+        expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+      });
     });
 
     test('a channel leaving TV for Videos gets its .m3u generated', async () => {

@@ -1,23 +1,32 @@
 import type { MediaServerType } from './libraryCheck';
 import type { LibraryLayout } from './tvShows';
+import type { EpisodeOverride, TitleShowDraft } from './titleShows';
 
 /**
  * Moves of downloaded files (POST /api/tv/reorganize[/preview], GET
  * /api/tv/reorganize/runs/:runId): a channel switching between Videos and TV
- * show, or moving everything out of the main folder.
+ * show, a change to a TV channel's title shows, or moving everything out of
+ * the main folder.
  */
 
 /** A change to review and start as a move. */
 export type ReorganizeChange =
   | { kind: 'channel'; channelId: string; layout: LibraryLayout; folder?: string }
   | { kind: 'channel'; channelId: string; subFolder: string | null }
-  | { kind: 'mainFolder'; tvFolder: string };
+  | { kind: 'mainFolder'; tvFolder: string }
+  /** The channel's whole list of title shows after the change, and its episode assignments */
+  | { kind: 'titleShows'; channelId: string; shows: TitleShowDraft[]; overrides?: EpisodeOverride[] };
 
 export type ReorganizeKind = ReorganizeChange['kind'];
 
 export type ReorganizeProblemKind = 'missing' | 'collision' | 'no-name' | 'no-date' | 'unsafe-name';
 
-export type ReorganizeFlag = 'adopted' | 'download-time' | 'audio-to-tv' | 'other-folder' | 'resumed';
+/**
+ * to-show: into one of the channel's title shows; upload-date-only: numbered from its upload day only;
+ * duplicate: another video holds its title episode, so it is kept in the channel's own show.
+ */
+export type ReorganizeFlag =
+  | 'adopted' | 'download-time' | 'audio-to-tv' | 'other-folder' | 'resumed' | 'to-show' | 'upload-date-only' | 'duplicate';
 
 export interface ReorganizePreviewItem {
   youtubeId: string;
@@ -72,6 +81,12 @@ export interface ChannelReorganizeTotals {
   adopted: number;
   downloadTime: number;
   audioToTv: number;
+  /** Moves into the channel's title shows */
+  toShows?: number;
+  /** Moves into the channel's own show because another video holds their title episode */
+  duplicates?: number;
+  /** Date episodes numbered from their upload day only */
+  uploadDateOnly?: number;
   moving: number;
   unchanged: number;
   /** Videos with at least one problem */
@@ -144,6 +159,42 @@ export interface ChannelReorganizePreview extends PreviewBase {
   change: { kind: 'channel'; channelId: string; subFolder: string | null };
   channel: ReorganizeChannelPlan;
   totals: ChannelReorganizeTotals;
+  /**
+   * The channel's title shows whose episodes are among the moves, with how many: into each show for a
+   * switch to a TV shows folder, out of each show for a switch to a Videos folder (missing on an older server)
+   */
+  titleShows?: Array<{ name: string; items: number }>;
+}
+
+/** create: a new or restored show; remove: a show the change removes (it receives nothing). */
+export type TitleShowAction = 'create' | 'keep' | 'rename' | 'remove';
+
+/** What a title show change does to one show, and how many moves go into and out of it. A missing count is 0. */
+export interface ReorganizeTitleShowPlan {
+  key: string;
+  name: string;
+  folderName: string;
+  action: TitleShowAction;
+  /** arriving + renumbered */
+  items: number;
+  /** Moves into the show of videos that were not its episodes */
+  arriving?: number;
+  /** Its episodes that move: a new number or name, or the show's folder changed */
+  renumbered?: number;
+  /** Its episodes going back to the channel's own show */
+  leaving?: number;
+  folderChanged?: boolean;
+}
+
+export interface TitleShowsReorganizePreview extends PreviewBase {
+  kind: 'titleShows';
+  /** The change to send when starting the move: the move saves it */
+  change: { kind: 'titleShows'; channelId: string; shows: TitleShowDraft[]; overrides: EpisodeOverride[] };
+  /** The channel stays in its TV shows folder (from and to are the same) */
+  channel: Pick<ReorganizeChannelPlan, 'channelId' | 'name' | 'from' | 'to'>;
+  /** Every show after the change, in order, then the ones it removes */
+  shows: ReorganizeTitleShowPlan[];
+  totals: ChannelReorganizeTotals & { toShows: number; duplicates: number };
 }
 
 export interface MainFolderReorganizePreview extends PreviewBase {
@@ -156,7 +207,7 @@ export interface MainFolderReorganizePreview extends PreviewBase {
 }
 
 /** POST /api/tv/reorganize/preview */
-export type ReorganizePreview = ChannelReorganizePreview | MainFolderReorganizePreview;
+export type ReorganizePreview = ChannelReorganizePreview | TitleShowsReorganizePreview | MainFolderReorganizePreview;
 
 export type ReorganizeRunStatus = 'running' | 'completed' | 'partial' | 'failed';
 
@@ -208,7 +259,10 @@ export interface ReorganizeRunDetail {
    */
   destinations?: ReorganizeDestination[];
   looseVideos?: number;
-  /** Channel move: where the channel saved before the switch and where it saves now (missing on older rows) */
+  /**
+   * Channel move: where the channel saved before the switch and where it saves now (missing on older rows);
+   * a title show move: the channel's TV shows folder, twice
+   */
   from?: ReorganizeFolder;
   to?: ReorganizeFolder;
   showFrom?: { libraryFolder: string; folderName: string } | null;

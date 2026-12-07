@@ -47,6 +47,7 @@ jest.mock('../../models/channelvideo', () => ({
   findAll: jest.fn()
 }));
 jest.mock('../videoValidationModule', () => ({ getCachedChannelId: jest.fn(() => null) }));
+jest.mock('../tvShows/episodeConflicts', () => ({ noteArchiveLinesRemoved: jest.fn().mockResolvedValue() }));
 jest.mock('../channelDownloadGrouper', () => ({
   generateDownloadGroups: jest.fn()
 }));
@@ -477,6 +478,104 @@ describe('DownloadModule', () => {
 
       expect(consoleErrorSpy).toHaveBeenCalledWith('Error generating channel download groups, falling back to single job:', error);
       expect(spy).toHaveBeenCalledWith({}, false);
+    });
+
+    it('takes the grouped path for a lone show-only channel whose group carries show filters', async () => {
+      const groups = [{
+        quality: '1080',
+        subFolder: null,
+        filterConfig: { showFilters: [{ filterRegex: '(?i:a)', excludeRegexes: [] }], hasGroupingCriteria: () => true },
+        channels: [{ channel_id: 'UCshows' }],
+      }];
+      channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue(groups);
+      const singleSpy = jest.spyOn(downloadModule, 'doSingleChannelDownloadJob').mockResolvedValue();
+      const groupedSpy = jest.spyOn(downloadModule, 'doGroupedChannelDownloads').mockResolvedValue();
+
+      await downloadModule.doChannelDownloads();
+
+      expect([groupedSpy.mock.calls, singleSpy.mock.calls]).toEqual([[[{}, groups, false]], []]);
+    });
+
+    describe('when the grouped path fails after the groups were resolved', () => {
+      const error = new Error('Job could not be saved');
+      let singleSpy;
+
+      beforeEach(() => {
+        singleSpy = jest.spyOn(downloadModule, 'doSingleChannelDownloadJob').mockResolvedValue();
+        jest.spyOn(downloadModule, 'doGroupedChannelDownloads').mockRejectedValue(error);
+      });
+
+      it('ends the run without the unfiltered single job when show-only channels were left out', async () => {
+        channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue(Object.assign([
+          { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },
+        ], { channelsLeftOut: ['UCshows'] }));
+
+        await expect(downloadModule.doChannelDownloads()).rejects.toBe(error);
+        expect(singleSpy).not.toHaveBeenCalled();
+      });
+
+      it('ends the run without the unfiltered single job when a group carries show filters', async () => {
+        channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue([{
+          quality: '1080',
+          subFolder: 'TV Shows',
+          filterConfig: { showFilters: [{ filterRegex: '(?i:a)', excludeRegexes: [] }], hasGroupingCriteria: () => true },
+          channels: [{ channel_id: 'UCshows' }],
+        }]);
+
+        await expect(downloadModule.doChannelDownloads()).rejects.toBe(error);
+        expect(singleSpy).not.toHaveBeenCalled();
+      });
+
+      it('still falls back to the single job when no group carries show filters', async () => {
+        channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue([
+          { quality: '1080', subFolder: 'custom', filterConfig: { showFilters: null, hasGroupingCriteria: () => false }, channels: [{ channel_id: 'UC1' }] },
+        ]);
+
+        await downloadModule.doChannelDownloads();
+
+        expect(singleSpy).toHaveBeenCalledWith({}, false);
+      });
+    });
+
+    describe('when the grouper left show-only channels out of the run', () => {
+      let jobModuleMock;
+      let channelModuleMock;
+      const withChannelsLeftOut = (groups) => Object.assign(groups, { channelsLeftOut: ['UCshows'] });
+
+      beforeEach(() => {
+        jobModuleMock = require('../jobModule');
+        channelModuleMock = require('../channelModule');
+        jobModuleMock.getJob.mockReturnValue({ status: 'In Progress', data: {} });
+      });
+
+      it('takes the grouped path for one uniform group and writes only its channels for yt-dlp', async () => {
+        channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue(withChannelsLeftOut([
+          { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1', auto_download_enabled_tabs: 'video' }] },
+        ]));
+
+        await downloadModule.doChannelDownloads();
+
+        expect(channelModuleMock.generateChannelsFile).not.toHaveBeenCalled();
+        expect(fsPromises.writeFile.mock.calls).toEqual([[expect.stringMatching(/channels-group-/), 'https://youtube.com/channel/UC1/videos']]);
+        expect(mockDownloadExecutor.doDownload).toHaveBeenCalledTimes(1);
+      });
+
+      it('downloads nothing when every enabled channel was left out and ends the job Complete', async () => {
+        const messageEmitter = require('../messageEmitter');
+        channelDownloadGrouperMock.generateDownloadGroups.mockResolvedValue(withChannelsLeftOut([]));
+
+        await downloadModule.doChannelDownloads();
+
+        expect(channelModuleMock.generateChannelsFile).not.toHaveBeenCalled();
+        expect(fsPromises.writeFile).not.toHaveBeenCalled();
+        expect(mockDownloadExecutor.doDownload).not.toHaveBeenCalled();
+        expect(jobModuleMock.addOrUpdateJob).toHaveBeenCalledWith(expect.objectContaining({ jobType: 'Channel Downloads - 0 group(s)' }), false);
+        expect(jobModuleMock.updateJob).toHaveBeenCalledWith('job-123', { status: 'Complete' });
+        expect(messageEmitter.emitMessage).toHaveBeenCalledWith('broadcast', null, 'download', 'downloadProgress', expect.objectContaining({
+          text: 'Download completed: 0 downloaded across 0 groups',
+          progress: expect.objectContaining({ state: 'complete' }),
+        }));
+      });
     });
   });
 
@@ -1835,6 +1934,37 @@ describe('DownloadModule', () => {
       jobModuleMock = require('../jobModule');
       YtdlpCommandBuilderMock = require('../download/ytdlpCommandBuilder');
       jobModuleMock.addOrUpdateJob.mockResolvedValue(mockJobId);
+    });
+
+    describe('for an ignored video', () => {
+      const youtubeId = 'abc12345678';
+
+      beforeEach(() => {
+        jobModuleMock.getJob.mockReturnValue({ status: 'In Progress' });
+        require('../../models/channelvideo').findAll.mockResolvedValueOnce([{ youtube_id: youtubeId }]);
+        const fsAfterReset = require('fs');
+        fsAfterReset.readFileSync.mockReturnValue(`youtube ${youtubeId}\n`);
+      });
+
+      it('tells title shows which ignored videos lost their archive line', async () => {
+        const episodeConflicts = require('../tvShows/episodeConflicts');
+
+        await downloadModule.doSpecificDownloads({ body: { urls: [`https://youtube.com/watch?v=${youtubeId}`] } });
+
+        expect(require('fs').writeFileSync).toHaveBeenCalledWith(expect.stringContaining('complete.list'), '', 'utf-8');
+        expect(episodeConflicts.noteArchiveLinesRemoved).toHaveBeenCalledWith([youtubeId]);
+      });
+
+      it('still downloads when title shows cannot take the note', async () => {
+        const episodeConflicts = require('../tvShows/episodeConflicts');
+        episodeConflicts.noteArchiveLinesRemoved.mockRejectedValueOnce(new Error('connection lost'));
+
+        await downloadModule.doSpecificDownloads({ body: { urls: [`https://youtube.com/watch?v=${youtubeId}`] } });
+
+        expect(mockDownloadExecutor.doDownload).toHaveBeenCalledTimes(1);
+        const [args, jobId] = mockDownloadExecutor.doDownload.mock.calls[0];
+        expect([args.includes(`https://youtube.com/watch?v=${youtubeId}`), jobId]).toEqual([true, mockJobId]);
+      });
     });
 
     it('asks again about members-only videos the user picked', async () => {

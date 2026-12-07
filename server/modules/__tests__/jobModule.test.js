@@ -348,6 +348,7 @@ describe('JobModule', () => {
       ['updateJob', 'jobLifecycle', 2],
       ['onJobEnded', 'jobLifecycle', 1],
       ['onJobAbandoned', 'jobLifecycle', 1],
+      ['onBeforeNextJob', 'jobQueue', 1],
       ['addOrUpdateJob', 'jobQueue', 3],
       ['startNextJob', 'jobQueue', 0],
       ['failUnstartedJob', 'jobQueue', 2],

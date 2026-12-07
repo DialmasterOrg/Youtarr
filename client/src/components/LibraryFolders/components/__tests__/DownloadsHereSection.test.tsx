@@ -102,4 +102,12 @@ describe('DownloadsHereSection', () => {
     renderInPage(<DownloadsHereSection folder={folder('TV', { layout: 'tv', channels: 1 })} detail={detail({ layout: 'tv' })} />);
     expect(screen.queryByText('Title shows')).not.toBeInTheDocument();
   });
+
+  test('says how many shows a TV channel has in its row', () => {
+    renderInPage(<DownloadsHereSection folder={folder('TV', { layout: 'tv', channels: 1, fileCount: 12 })} detail={detail({
+      layout: 'tv', channels: [{ channelId: 'UC1', name: 'Hermitcraft', videoCount: 12, titleShows: 2 }],
+    })} />);
+    expect(screen.getByRole('link', { name: 'Hermitcraft' })).toBeInTheDocument();
+    expect(screen.getByText('12 episodes - 2 shows')).toBeInTheDocument();
+  });
 });

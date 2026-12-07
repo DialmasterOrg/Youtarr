@@ -14,11 +14,13 @@ const PlaylistVideo = require('../../models/playlistvideo');
 const configModule = require('../configModule');
 const subfolderModule = require('../subfolderModule');
 const { GLOBAL_DEFAULT_SENTINEL } = require('../filesystem/constants');
-const { folderKey } = require('./constants');
+const { folderKey, LAYOUT_TV } = require('./constants');
 const libraryLayouts = require('./libraryLayouts');
 const { videosInFolder } = require('./folderVideos');
 const { getEpisodeInfoMap } = require('./episodeInfo');
 const { chosenFolderOf, effectiveFolderOf } = require('./folderUsage');
+const { countActiveByChannel } = require('./titleShowQueries');
+const titleShowStore = require('./titleShowStore');
 
 // The main folder's route key; `~` can't appear in a subfolder name.
 const MAIN_FOLDER_KEY = '~main';
@@ -72,6 +74,24 @@ async function episodeOf(video) {
   }
 }
 
+// The "N shows" of each channel row of a TV shows folder. Only channels with an
+// active title show (the cached answer) are counted, so a folder with none runs
+// no query and every row reads 0. Decoration: a failed count gives null, and
+// the rows go without it.
+async function titleShowCountsOf(channelIds, folder) {
+  const counts = new Map(channelIds.map((channelId) => [channelId, 0]));
+  const counted = channelIds.filter((channelId) => titleShowStore.hasActiveShows(channelId));
+  if (counted.length === 0) return counts;
+  try {
+    const found = await countActiveByChannel(counted);
+    for (const channelId of counted) counts.set(channelId, found.get(channelId) || 0);
+    return counts;
+  } catch (err) {
+    logger.warn({ err, folder }, 'Could not count the title shows of a library folder\'s channels');
+    return null;
+  }
+}
+
 async function exampleOf(video) {
   if (!video) return null;
   return {
@@ -109,18 +129,27 @@ async function getFolderDetail(routeKey) {
     ? channels.filter((channel) => channel.sub_folder === GLOBAL_DEFAULT_SENTINEL).map(channelName).sort(byName)
     : [];
 
+  const layout = libraryLayouts.layoutOf(name);
+  const folderChannels = channels
+    .filter((channel) => {
+      const chosen = chosenFolderOf(channel.sub_folder);
+      return chosen !== null && folderKey(chosen) === key;
+    })
+    .map((channel) => ({
+      channelId: channel.channel_id, name: channelName(channel), videoCount: perChannel.get(channel.channel_id) || 0,
+    }))
+    .sort((a, b) => byName(a.name, b.name));
+  // Title shows live only in their channel's TV shows folder.
+  const titleShowCounts = layout === LAYOUT_TV
+    ? await titleShowCountsOf(folderChannels.map((channel) => channel.channelId), name)
+    : null;
+
   return {
     name,
-    layout: libraryLayouts.layoutOf(name),
-    channels: channels
-      .filter((channel) => {
-        const chosen = chosenFolderOf(channel.sub_folder);
-        return chosen !== null && folderKey(chosen) === key;
-      })
-      .map((channel) => ({
-        channelId: channel.channel_id, name: channelName(channel), videoCount: perChannel.get(channel.channel_id) || 0,
-      }))
-      .sort((a, b) => byName(a.name, b.name)),
+    layout,
+    channels: titleShowCounts
+      ? folderChannels.map((channel) => ({ ...channel, titleShows: titleShowCounts.get(channel.channelId) }))
+      : folderChannels,
     followers: { count: followerNames.length, sample: followerNames.slice(0, FOLLOWER_SAMPLE_SIZE) },
     playlists: folderPlaylists
       .map((playlist) => ({

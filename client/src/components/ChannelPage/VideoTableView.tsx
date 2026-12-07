@@ -308,7 +308,10 @@ function VideoTableView({
                     {!video.added && isMembersOnlyVideo(video) && video.members_access && video.members_access !== 'no_cookies' && (
                       <MembersAccessChip access={video.members_access} />
                     )}
-                    <EpisodeChip episode={video.episode} />
+                    <EpisodeChip
+                      episode={video.episode ?? video.plannedEpisode}
+                      planned={!video.episode && Boolean(video.plannedEpisode)}
+                    />
                     <WatchedChip watchedBy={video.watchedBy || []} />
                     <VideoStatusChip status={status} downloadedLabel="Available" removalRow={video} />
                   </div>

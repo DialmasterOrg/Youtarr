@@ -16,20 +16,21 @@ paths:
 
 # Moving downloads
 
-Moving downloaded files when a channel switches between Videos and TV show or to another TV shows folder, and the main folder move into a Videos folder; the lock, the run record, and the watch state restored afterwards. Users read "move" and "watch state"; "reorganize", "run" and "hold" are code names only.
+Moving downloaded files when a channel switches between Videos and TV show or to another TV shows folder, when a change to its title shows moves downloads, and the main folder move into a Videos folder; the lock, the run record, and the watch state restored afterwards. Title shows themselves are in `.claude/rules/title-shows.md`. Users read "move" and "watch state"; "reorganize", "run" and "hold" are code names only.
 
 ## Runs
 
-- The saved settings are the plan: a run moves files to where the channel's saved `sub_folder` (or a main folder run's stored target) puts them. Nothing is stored per item or rolled back, so Retry and recovery reconcile alike.
-- Each run is a `reorganize_runs` row. Retry adds one for the same scope (refused for a completed run or one the lock names); recovery resumes a row once nothing blocks it, else closes it partial after 30 minutes.
+- The saved settings are the plan: a run moves files where the channel's `sub_folder` and title show rows (or a main folder run's target) put them. Nothing per item is stored or undone, so Retry and recovery reconcile alike.
+- Each run is a `reorganize_runs` row. Retry adds one of the same kind and scope (not for a completed or locked run); recovery resumes a row once nothing blocks it, else closes it partial after 30 minutes.
+- A channel's `channel` and `titleShows` runs share its scope, and the latest run of either kind decides the channel's unmoved videos: each run reconciles the whole channel.
 - At startup the rescan starts only once `recover()` has settled: on a half-moved library it would repoint a video's row at the media file already at its destination, and the resumed run would then skip that video's other files.
 - A `running` row holds the lock from startup (`guardInterrupted`, before listen) until recovery resumes or closes it: a file check, delete or save in between would act on half-moved files.
 - With the database unhealthy at listen no recovery follows, so `releaseGuard` lets that lock go; the rows stay `running` until the next restart resumes them.
 - Downloads queued meanwhile never delay the resume, unlike a start: jobs from before the restart are terminated at startup, so a queued one was added after the switch was saved.
 - Recovery keeps that lock from one interrupted run to the next (`keepLock`): released in between, the file check could mark a later run's half-moved video missing.
 - A Retry stores `detail.movedBefore` (what earlier runs of the move moved): its own counts start at 0, and the nothing-moved text, whose advice would move those videos back, shows only when that is 0 too.
-- A channel's settings are saved before `start` answers, so a client may treat a started move as saved. A refused save rejects `start`, ends the row failed, frees the lock and moves nothing.
-- That row is marked `saveRefused` and skipped when a channel's latest unmoved run is looked up: it switched nothing, and must not hide an earlier run's unmoved videos.
+- A channel's folder, or its title shows and numbers, are saved before `start` answers, so a client may treat a started move as saved. A refused save rejects `start`, ends the row failed, frees the lock and moves nothing.
+- That row, of either kind, is marked `saveRefused` and skipped when a channel's latest unmoved run is looked up: it saved nothing, and must not hide an earlier run's unmoved videos.
 - A stored run error is always user-ready text (a refusal below 500, or a fixed sentence pointing at the log), never an error's own message: those carry container paths.
 - On every end `total` equals `moved` plus `failed`. A run that stops before its plan counted anything records what is left (at least 1), so it reads as unmoved and Retry stays reachable.
 - A main folder run with failures ends failed when nothing moved and partial otherwise, even when it created the TV shows folder; callers branch on `detail.tvFolderCreated`, not the status or failure count, to know whether it exists.
@@ -38,19 +39,34 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 
 ## Moving files
 
-- `relocateDirectory` moves a whole folder, names kept, and rebases its rows by prefix (the main folder move, a show folder between TV shows folders); `moveVideo` moves and renames one video (a channel crossing Videos and TV).
+- `relocateDirectory` moves a whole folder, names kept, and rebases its rows by prefix (the main folder move, a channel show folder between TV shows folders); `moveVideo` moves and renames one video (a layout switch, a new show or number).
+- Between TV shows folders title show episodes move video by video to where `followChannel` puts their show, names unchanged: only the channel's own show folder moves whole.
 - `moveVideo` moves a video's files all or none: on any failure the files already at their destination go back, so a video is never split across two places.
 - A failed `moveVideo` sets `filesMoved` only on a definite answer: true keeps the video's watch state hold and lets Retry finish it, false means verified back home, unset means its files were never reached.
 - A planned destination already holding the video's own media file (a stop between a rename and its row update) becomes a resumed item, so the mover finishes sidecars, row and info.json instead of reporting the video missing.
 - An episode's number is stored before any of its files move, so only a numbered video can be half moved and a retry plans the same destination.
+- For a date-numbered item the mover hands the review's number to the allocator as `planned`: the run moves in id order, the review numbers by upload second, and videos sharing a minute would otherwise swap numbers.
 - A file anywhere under the channel's folder in the target Videos folder is in place and never renamed, whatever its name, so a move back to Videos touches only what sits elsewhere.
-- An episode is in place only when it holds a stored number in the show and sits in a season folder under its stored file stem; otherwise it is an item, so its number gets stored.
+- An episode is in place only when it holds a stored number in its planned show and sits in that show's season folder under its stored file stem; otherwise it is an item, so its number gets stored.
 - A video has one owner, the channel its classification names, else the row's `channel_id`: a VEVO or Topic upload kept by its owner's show is never claimed by two TV channels.
 - A merge into an existing folder never replaces a file: files are grouped by the `[id]` in their names and a group moves all or none; a group meeting another file stays at the source as a collision.
 - Across filesystems a folder is copied to `.reorganize.part` and renamed into place; the source then loses only files whose size and mtime still match the pre-copy snapshot, so a file written during the copy survives.
 - When a move across filesystems cannot remove its source, it deletes its own copy again (a folder: the copies of what the source still holds), so a refused source never leaves a file in two places.
-- With nothing left, a channel run also finishes the whole move's folders (show NFO and art, emptied folders, the channel .m3u) from the saved channel and `detail.from`: earlier runs or the part before a restart moved the rest.
+- With nothing left, a channel run also finishes the whole move's folders (channel show NFO and art, emptied folders, the channel .m3u) from the saved channel and `detail.from`: earlier runs or the part before a restart moved the rest.
 - Both ends of every move are checked to lie inside the downloads folder, and walks of its root skip `__` folders, dot entries and `.arr-staging`.
+
+## Title show moves
+
+- A `titleShows` run is a channel run whose save step writes show definitions and numbers (`saveForMove`) instead of the folder; Retry and recovery save nothing and reconcile from the stored rows.
+- Title rows reach `planChannel` only through `titleRun.titlesOf` (the title planner), never straight from the table: a `pending_number` row carries its title episode only in the plan.
+- A run, Retry or recovery classifies only the channel's downloaded `pending_number` videos and takes every other row as stored, so a retitle never renumbers mid-move; the reviews classify fully.
+- Whether a plan has title shows is one `listTitleShows` read per plan to a TV shows folder, never the cached `hasActiveShows`, which another process or an unloaded cache answers false.
+- Only an `assigned` or `pending_number` row in an active title show sends a video there; every other downloaded video is an episode of the channel's own show, else a save would answer `REORGANIZE_REQUIRED` forever.
+- A waiting title episode's number is stored before its files move, only while still pending. When another video took it, the video is recorded as a downloaded duplicate and numbered into the channel's own show first.
+- A channel saved into a TV shows folder is classified again after the folder save, before its plan, so videos downloaded while it rested join their shows; a failure is logged and the run moves from stored rows.
+- A `titleShows` run rewrites every active title show's NFO files when it finishes: a show or season name change moves no file.
+- The move preview route takes a `createClassificationLimiter` (60 a minute), like the show preview: planning a channel with title shows can start a Python classification.
+- `titlePending` also runs inside the per-video post-processor (through `titleEpisodeAssigner`), so it must stay free of server-only state: no runner, lock or timers.
 
 ## Main folder move
 

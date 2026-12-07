@@ -48,18 +48,20 @@ describe('libraryTypes', () => {
         ['Folder (as Plex sees it)', '/yt/__TV'],
         ['Agent (Advanced tab)', 'Plex NFO Series (or Plex Personal Media)'],
         ['Use local assets', 'On (the default)'],
+        ['Use season titles', 'On, if you name seasons of a show in Youtarr (off is the default; needs the Plex NFO Series agent)'],
       ]);
       expect(guide.closing).toBe(
-        'Everything else keeps its default, including Use season titles and Use original titles. '
+        'Everything else keeps its default, including Use original titles. '
         + 'If your Plex shows a Scanner choice, pick Plex TV Series.'
       );
     });
 
-    test('Plex TV shows has no Scanner row and names Use season titles in the closing line', () => {
+    test('Plex TV shows has no Scanner row and names Use season titles in its own row', () => {
       const guide = setupGuide('plex', 'tv', PATH);
 
       expect(guide.rows.map((row) => row.key)).not.toContain('Scanner');
-      expect(guide.closing).toContain('Use season titles');
+      expect(guide.rows.map((row) => row.key)).toContain('Use season titles');
+      expect(guide.closing).not.toContain('Use season titles');
     });
 
     test('Plex Videos', () => {

@@ -3,11 +3,16 @@
  * the save of the switch, and the run that then moves its downloaded videos
  * to where the saved settings say they belong. The run reconciles to the
  * saved settings, so a retry or a resumed run is the same run without the save.
+ *
+ * A channel with title shows is planned with their rows: the caller hands in
+ * titlesOf (titleRun.titlesOf), which this module does not require, so the
+ * two never require each other.
  */
 
 const path = require('path');
 const { Op } = require('sequelize');
 const Channel = require('../../models/channel');
+const VideoClassification = require('../../models/videoclassification');
 const VideoWatchStatus = require('../../models/videowatchstatus');
 const configModule = require('../configModule');
 const logger = require('../../logger');
@@ -17,21 +22,22 @@ const { validateSubFolderName } = require('../filesystem/subfolderValidation');
 const { buildChannelPath } = require('../filesystem/pathBuilder');
 const { resolveLibraryFolder } = require('../filesystem/showFolderCleanup');
 const { POSTER_FILE, BACKDROP_FILE } = require('../sidecarWriter');
-const { LAYOUT_TV, LAYOUT_VIDEOS, isMp3Format } = require('../tvShows/constants');
+const { LAYOUT_TV, LAYOUT_VIDEOS, STATUS, isMp3Format } = require('../tvShows/constants');
 const { folderNameKey } = require('../tvShows/showFolderNames');
 const { TV_SHOW_NFO_NAME } = require('../tvShows/tvNfo');
 const channelLayout = require('../tvShows/channelLayout');
 const { channelFolderProblem } = require('../tvShows/folderChoice');
 const { showDirectory } = require('../tvShows/channelFolders');
 const showStore = require('../tvShows/showStore');
+const titleShowStore = require('../tvShows/titleShowStore');
 const routing = require('../tvShows/routing');
 const runStore = require('./runStore');
-const { planChannel, scopeOf } = require('./channelPlan');
+const { planChannel, scopeOf, titleEpisodesInPlace } = require('./channelPlan');
 const { isInside, pathsInDownloads, statFile } = require('./planFiles');
 const { moveVideo } = require('./videoMover');
 const { relocateDirectory, rebaseRows } = require('./relocate');
 const { finishFiles } = require('./followUp');
-const { KIND_CHANNEL, PREVIEW_ITEM_LIMIT } = require('./constants');
+const { KIND_CHANNEL, KIND_TITLE_SHOWS, PREVIEW_ITEM_LIMIT } = require('./constants');
 
 const PLEX_SERVER_TYPE = 'plex';
 const RESTORES_PUSH = 'push';
@@ -50,6 +56,16 @@ const channelNameOf = (channel) => channel.title || channel.uploader || channel.
 const firstPathOf = (video) => pathsInDownloads(video)[0];
 const relativeToDownloads = (filePath) => (filePath ? path.relative(configModule.directoryPath, filePath) : null);
 const asVideos = (rows) => rows.map((row) => ({ id: row.videoId ?? row.id, youtubeId: row.youtubeId }));
+// A channel without title shows; callers that plan title shows pass titleRun.titlesOf.
+const noTitles = async () => null;
+const plainOf = (channel) => (typeof channel.get === 'function' ? channel.get({ plain: true }) : channel);
+
+// The plan of the channel saving to subFolder, with its title show rows when
+// it saves to a TV shows folder. titlesFor gets the channel as it will be saved.
+async function planWithTitles({ channel, subFolder, titlesOf, titlesFor = channel }) {
+  const titles = destinationFolderOf(subFolder).layout === LAYOUT_TV ? await titlesOf(titlesFor) : null;
+  return planChannel(titles ? { channel, subFolder, titles } : { channel, subFolder });
+}
 
 /**
  * The folder a new download of the channel would get with this sub_folder:
@@ -149,14 +165,54 @@ function previewProblem(problem) {
   };
 }
 
+// The title shows that receive videos in a plan to a TV shows folder, in the
+// shows' order (the counts plan.titleShows holds; they add up to totals.toShows).
+function showsReceiving(plan, titles) {
+  if (!titles) return [];
+  const received = new Map();
+  for (const item of plan.items) {
+    if (!item.episode || !item.episode.titleNumbered) continue;
+    received.set(item.episode.show.key, (received.get(item.episode.show.key) || 0) + 1);
+  }
+  return titles.shows
+    .filter((show) => show.active && received.has(show.key))
+    .map((show) => ({ name: show.name, items: received.get(show.key) }));
+}
+
+// The channel's active title shows with episodes among the videos a move to a
+// Videos folder moves (their rows stay: the shows apply again when the
+// channel is a TV show again). Reviews only: a run reads no title show.
+async function showsLeaving(channelId, items) {
+  const shows = await titleShowStore.listTitleShows(channelId);
+  if (shows.length === 0 || items.length === 0) return [];
+  const rows = await VideoClassification.findAll({
+    where: { youtube_id: items.map((item) => item.youtubeId) },
+    attributes: ['youtube_id', 'show_id', 'status'],
+  });
+  const episodes = new Map();
+  for (const row of rows) {
+    if (row.status !== STATUS.ASSIGNED && row.status !== STATUS.PENDING_NUMBER) continue;
+    episodes.set(row.show_id, (episodes.get(row.show_id) || 0) + 1);
+  }
+  return shows.filter((show) => episodes.has(show.id)).map((show) => ({ name: show.name, items: episodes.get(show.id) }));
+}
+
 /**
  * What switching the channel moves, from its row before the save.
  * @param {Object} change - A channel change (see resolveChannelChange)
- * @returns {Promise<Object>} Preview (blocked: null; the runner sets it)
+ * @param {Object} [options]
+ * @param {function(Object): Promise<Object|null>} [options.titlesOf] - titleRun.titlesOf
+ * @returns {Promise<Object>} Preview (blocked: null; the runner sets it); its titleShows
+ *   ([{ name, items }]) are the channel's shows the moving videos go into (to a TV shows folder)
+ *   or are episodes of (to a Videos folder)
  */
-async function previewChannel(change) {
+async function previewChannel(change, { titlesOf = noTitles } = {}) {
   const { channel, subFolder } = await resolveChannelChange(change);
-  const plan = await planChannel({ channel, subFolder });
+  const toTv = destinationFolderOf(subFolder).layout === LAYOUT_TV;
+  // Title shows follow the channel into the folder it is about to save (nothing is written here).
+  const titles = toTv ? await titlesOf({ ...plainOf(channel), sub_folder: subFolder }) : null;
+  const plan = await planChannel(titles ? { channel, subFolder, titles } : { channel, subFolder });
+  const titleShows = toTv ? showsReceiving(plan, titles) : await showsLeaving(channel.channel_id, plan.items);
   const folderMove = plan.showFolderMove;
   const movingIds = new Set(plan.items.map((item) => item.videoId));
   if (folderMove) {
@@ -179,6 +235,7 @@ async function previewChannel(change) {
         ? { from: relativeToDownloads(folderMove.from), to: relativeToDownloads(folderMove.to), videos: folderMove.videos }
         : null,
     },
+    titleShows,
     totals: {
       ...plan.totals,
       moving: plan.items.length,
@@ -298,13 +355,14 @@ async function saveChannelFolder({ run, channel, subFolder, saveSettings }) {
  * @param {function(number[]): Promise<void>} [params.holdWatchState] - Holds the watch state of
  *   videos about to move; called before any file moves
  * @param {function(Array<{id: number, youtubeId: string}>): void} [params.coverVideos] - Widens the lock
+ * @param {function(Object): Promise<Object|null>} [params.titlesOf] - titleRun.titlesOf
  * @returns {Promise<{total: number, moved: number, failed: number, failures: Array<Object>,
  *   youtubeIds: string[], libraryFolders: string[]}>} A thrown error carries `runProgress` (the same
  *   fields as far as the run came, plus `counted`: the videos already counted moved or failed, and
  *   `planned`: whether the counts cover the whole plan)
  */
 async function runChannel({
-  run, channel, onProgress = async () => {}, holdWatchState = async () => {}, coverVideos = () => {},
+  run, channel, onProgress = async () => {}, holdWatchState = async () => {}, coverVideos = () => {}, titlesOf = noTitles,
 }) {
   const channelId = channel.channel_id;
   const detail = runStore.detailOf(run);
@@ -315,6 +373,11 @@ async function runChannel({
   const show = toTv ? await showStore.findChannelShow(channelId) : null;
   const showDir = show ? showDirectory(show) : null;
   const leftBehind = await showFolderLeftBehind(showFrom, show);
+  // Planned once: a show folder that moves as a whole changes no title row.
+  const titles = toTv ? await titlesOf(saved) : null;
+  const planSaved = () => planChannel(titles
+    ? { channel: saved, subFolder: saved.sub_folder, titles }
+    : { channel: saved, subFolder: saved.sub_folder });
 
   let plan = null;
   let relocating = [];
@@ -322,9 +385,16 @@ async function runChannel({
   if (leftBehind) {
     const scope = await scopeOf(channelId);
     relocating = scope.filter((video) => isInside(leftBehind, firstPathOf(video)));
-    held = asVideos(scope.filter((video) => !isInside(showDir, firstPathOf(video))));
+    // Holds only for what moves: a title episode already in place keeps its
+    // place, and releasing its hold would end an earlier run's pending restore.
+    // A title episode whose file sits in the channel show's new folder moves.
+    const places = titles ? await titleEpisodesInPlace(channelId, scope, titles) : null;
+    held = asVideos(scope.filter((video) => {
+      if (places && places.inPlace.has(video.id)) return false;
+      return !isInside(showDir, firstPathOf(video)) || Boolean(places && places.moving.has(video.id));
+    }));
   } else {
-    plan = await planChannel({ channel: saved, subFolder: saved.sub_folder });
+    plan = await planSaved();
     held = asVideos(plan.items);
   }
   const heldIds = held.map((video) => video.id);
@@ -371,7 +441,7 @@ async function runChannel({
         unrebased = unrebased.filter((video) => !rebased.has(video.id));
         Object.assign(counts, { moved: relocated.length, failed: unrebased.length });
       }
-      plan = await planChannel({ channel: saved, subFolder: saved.sub_folder });
+      plan = await planSaved();
       coverVideos(asVideos(plan.items));
     }
     const { items } = plan;
@@ -405,7 +475,13 @@ async function runChannel({
     if (movedItems.length > 0 || nothingLeft) {
       try {
         await finishFiles({
-          items: movedItems, channel: saved, show, showDir, wholeMove: nothingLeft ? wholeMoveFolders(saved, detail) : null,
+          items: movedItems,
+          channel: saved,
+          show,
+          showDir,
+          wholeMove: nothingLeft ? wholeMoveFolders(saved, detail) : null,
+          // A title show move renames shows and seasons without moving a file.
+          ...(run.kind === KIND_TITLE_SHOWS ? { allTitleShows: true } : {}),
         });
       } catch (err) {
         logger.warn({ err, runId: run.id, channelId }, 'Could not finish the folders and metadata after a move');
@@ -443,13 +519,15 @@ async function movedByChannelMove(run, channelId) {
  * belong (Videos.id): the plan's items, or every downloaded video of the
  * channel when the plan cannot be made or the channel's row is gone.
  * @param {string} channelId
+ * @param {Object} [options]
+ * @param {function(Object): Promise<Object|null>} [options.titlesOf] - titleRun.titlesOf
  * @returns {Promise<{videoIds: number[], fromPlan: boolean}>} fromPlan false for the fallback
  */
-async function videosLeftToMove(channelId) {
+async function videosLeftToMove(channelId, { titlesOf = noTitles } = {}) {
   const channel = await Channel.findOne({ where: { channel_id: channelId } });
   if (channel) {
     try {
-      const { items } = await planChannel({ channel, subFolder: channel.sub_folder });
+      const { items } = await planWithTitles({ channel, subFolder: channel.sub_folder, titlesOf });
       return { videoIds: items.map((item) => item.videoId), fromPlan: true };
     } catch (err) {
       logger.warn({ err, channelId }, 'Could not plan a channel\'s move; counting all of its downloaded videos');
@@ -463,6 +541,8 @@ module.exports = {
   destinationFolderOf,
   resolveChannelChange,
   previewWatchState,
+  previewItem,
+  previewProblem,
   previewChannel,
   saveChannelFolder,
   runChannel,

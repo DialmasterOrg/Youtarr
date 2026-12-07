@@ -1,10 +1,10 @@
 import {
-  applyLabel, cannotMoveHeading, channelLines, countOf, dialogTitle, failureLine, folderLabel, genericEditLine, libraryEditLine, mainFolderLines,
+  applyLabel, cannotMoveHeading, channelLines, countOf, dialogTitle, duplicatesLine, failureLine, folderLabel, genericEditLine, libraryEditLine, mainFolderLines,
   MAIN_FOLDER_FIRST_STEP, NO_UNDO, nothingMovedLine, notMovedLine, problemLine, problemReason, progressLine, resultLines, scanLine,
-  staysLine, staysNote, watchRestoreLine, watchStateLines, bannerMovingLine,
+  staysLine, staysNote, titleShowLines, watchRestoreLine, watchStateLines, bannerMovingLine,
 } from '../reorganizeText';
 import type {
-  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeRun,
+  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeRun, TitleShowsReorganizePreview,
 } from '../../../../types/reorganize';
 
 const channelPreview = (over: Partial<ChannelReorganizePreview> = {}): ChannelReorganizePreview => ({
@@ -61,6 +61,27 @@ const mainPreview = (plan: Partial<MainFolderReorganizePreview['mainFolder']> = 
     totals: { directories: 2, videos: 38 },
     ...plan,
   },
+});
+
+const TV = { layout: 'tv' as const, libraryFolder: 'TV Shows' };
+const titlePreview = (over: Partial<TitleShowsReorganizePreview> = {}): TitleShowsReorganizePreview => ({
+  kind: 'titleShows',
+  label: 'Hermitcraft',
+  needed: true,
+  change: { kind: 'titleShows', channelId: 'UC2', shows: [], overrides: [] },
+  channel: { channelId: 'UC2', name: 'Hermitcraft', from: TV, to: TV },
+  shows: [{ key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3 }],
+  totals: {
+    videos: 9, toTv: 5, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, toShows: 3, duplicates: 0,
+    moving: 5, unchanged: 4, problems: 0,
+  },
+  items: [],
+  itemsMore: 0,
+  problems: [],
+  problemsMore: 0,
+  watchState: [],
+  blocked: null,
+  ...over,
 });
 
 const run = (over: Partial<ReorganizeRun> = {}): ReorganizeRun => ({
@@ -491,6 +512,237 @@ describe('reorganizeText', () => {
       expect(genericEditLine('/data/youtube', 2)).toEqual({
         lead: 'If a library on your media server shows your whole downloads folder, edit it. Add these folders, then remove /data/youtube:',
         tail: '',
+      });
+    });
+  });
+
+  describe("a change to a channel's shows", () => {
+    test("asks whether to move the channel's videos to match its shows", () => {
+      expect(dialogTitle(titlePreview())).toBe("Move Hermitcraft's videos to match its shows?");
+    });
+
+    test('the button counts the videos that move', () => {
+      expect(applyLabel(titlePreview())).toBe('Move 5 videos');
+    });
+
+    test('the button saves the shows when no video can move', () => {
+      const preview = titlePreview({ totals: { ...titlePreview().totals, toShows: 0, moving: 0, problems: 2 } });
+      expect(applyLabel(preview)).toBe('Save the shows');
+    });
+
+    test('says per show what moves into it, what it renumbers and what goes back, then the notes', () => {
+      const preview = titlePreview({
+        shows: [
+          { key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3, arriving: 3, renumbered: 0, leaving: 0, folderChanged: false },
+          { key: 'title:2', name: 'Life Series', folderName: 'Life Series', action: 'keep', items: 2, arriving: 0, renumbered: 2, leaving: 0, folderChanged: false },
+          { key: 'title:3', name: 'Decked Out', folderName: 'Decked Out 2', action: 'rename', items: 5, arriving: 1, renumbered: 4, leaving: 1, folderChanged: true },
+          { key: 'title:4', name: 'Old Show', folderName: 'Old Show', action: 'remove', items: 0, arriving: 0, renumbered: 0, leaving: 2, folderChanged: false },
+        ],
+        totals: { ...titlePreview().totals, downloadTime: 1, uploadDateOnly: 2, duplicates: 1, unchanged: 4 },
+      });
+      expect(titleShowLines(preview)).toEqual([
+        '3 downloaded videos move into Recaps (__TV Shows/Recaps/) and are renamed as its episodes.',
+        '2 downloaded episodes of Life Series get new episode numbers and file names.',
+        "Decked Out's folder becomes __TV Shows/Decked Out 2/; its 4 downloaded episodes move there.",
+        '1 downloaded video moves into Decked Out (__TV Shows/Decked Out 2/) and is renamed as its episode.',
+        "1 downloaded episode of Decked Out goes back to Hermitcraft's own show, numbered by upload time.",
+        "2 downloaded episodes of Old Show go back to Hermitcraft's own show, numbered by upload time.",
+        '4 are already in place.',
+        '1 has no upload time and is numbered by download time.',
+        '2 have only an upload day on record and are numbered from it.',
+        '1 downloaded video holds an episode number another video already has. '
+          + "It goes to Hermitcraft's own show and is listed as a duplicate.",
+      ]);
+    });
+
+    test('singular and plural forms of the lines per show', () => {
+      const preview = titlePreview({
+        shows: [
+          { key: 'title:2', name: 'Life Series', folderName: 'Life', action: 'rename', items: 1, arriving: 0, renumbered: 1, leaving: 0, folderChanged: true },
+          { key: 'title:3', name: 'Recaps', folderName: 'Recaps', action: 'keep', items: 3, arriving: 2, renumbered: 1, leaving: 3, folderChanged: false },
+        ],
+        totals: { ...titlePreview().totals, unchanged: 1, uploadDateOnly: 1 },
+      });
+      expect(titleShowLines(preview)).toEqual([
+        "Life Series's folder becomes __TV Shows/Life/; its 1 downloaded episode moves there.",
+        '1 downloaded episode of Recaps gets a new episode number and file name.',
+        '2 downloaded videos move into Recaps (__TV Shows/Recaps/) and are renamed as its episodes.',
+        "3 downloaded episodes of Recaps go back to Hermitcraft's own show, numbered by upload time.",
+        '1 is already in place.',
+        '1 has only an upload day on record and is numbered from it.',
+      ]);
+    });
+
+    test('a removed show only sends its episodes back', () => {
+      const preview = titlePreview({
+        shows: [{ key: 'title:4', name: 'Old Show', folderName: 'Old Show', action: 'remove', items: 1, arriving: 1, renumbered: 1, leaving: 1, folderChanged: true }],
+        totals: { ...titlePreview().totals, moving: 1, unchanged: 0 },
+      });
+      expect(titleShowLines(preview)).toEqual([
+        "1 downloaded episode of Old Show goes back to Hermitcraft's own show, numbered by upload time.",
+      ]);
+    });
+
+    test('a show without its counts on record says nothing of it', () => {
+      const preview = titlePreview({ totals: { ...titlePreview().totals, moving: 0, unchanged: 0 } });
+      expect(titleShowLines(preview)).toEqual([]);
+    });
+
+    test('names the moves no show line covers, then the notes the channel review gives for the same totals', () => {
+      const preview = titlePreview({
+        shows: [{ key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3, arriving: 3, renumbered: 0, leaving: 0, folderChanged: false }],
+        totals: { ...titlePreview().totals, moving: 4, otherFolders: 1, unchanged: 5 },
+      });
+      expect(titleShowLines(preview)).toEqual([
+        '3 downloaded videos move into Recaps (__TV Shows/Recaps/) and are renamed as its episodes.',
+        "1 more downloaded video moves into Hermitcraft's own show.",
+        '1 of them is saved in another folder today and moves too.',
+        '5 are already in place.',
+      ]);
+      expect(applyLabel(preview)).toBe('Move 4 videos');
+    });
+
+    test('counts the other moves in the plural, with the file name and MP3 notes', () => {
+      const preview = titlePreview({
+        shows: [{ key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3, arriving: 3, renumbered: 0, leaving: 0, folderChanged: false }],
+        totals: { ...titlePreview().totals, moving: 7, otherFolders: 2, unchanged: 0, adopted: 2, audioToTv: 1 },
+      });
+      expect(titleShowLines(preview)).toEqual([
+        '3 downloaded videos move into Recaps (__TV Shows/Recaps/) and are renamed as its episodes.',
+        "4 more downloaded videos move into Hermitcraft's own show.",
+        '2 of them are saved in other folders today and move too.',
+        '2 keep the episode number in their file name.',
+        '1 MP3 file moves too; TV libraries do not show it.',
+      ]);
+    });
+
+    test('names no other moves when the show lines and the duplicates cover them all', () => {
+      const preview = titlePreview({
+        shows: [
+          { key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 3, arriving: 3, renumbered: 0, leaving: 0, folderChanged: false },
+          { key: 'title:4', name: 'Old Show', folderName: 'Old Show', action: 'remove', items: 0, arriving: 0, renumbered: 0, leaving: 2, folderChanged: false },
+        ],
+        totals: { ...titlePreview().totals, moving: 6, duplicates: 1, unchanged: 0 },
+      });
+      expect(titleShowLines(preview).join(' ')).not.toMatch(/more downloaded/);
+    });
+
+    test('progress and the banner count videos', () => {
+      expect(progressLine('titleShows', 3, 10)).toBe('Moving 3 of 10 videos...');
+      expect(bannerMovingLine({ runId: 2, kind: 'titleShows', scope: 'UC2', label: 'Hermitcraft', status: 'running', total: 10, moved: 3, failed: 1 }))
+        .toBe('Moving videos: 4 of 10');
+      expect(notMovedLine(2, 'titleShows')).toBe('2 videos not moved yet');
+    });
+
+    test("says which downloaded videos lose their episode number and go to the channel's own show", () => {
+      expect(duplicatesLine(2, 'Hermitcraft')).toBe('2 downloaded videos hold an episode number another video already has. '
+        + "They go to Hermitcraft's own show and are listed as duplicates.");
+      expect(duplicatesLine(1, 'Hermitcraft')).toBe('1 downloaded video holds an episode number another video already has. '
+        + "It goes to Hermitcraft's own show and is listed as a duplicate.");
+    });
+
+    describe('a channel with shows switching layout', () => {
+      const SHOWS = [{ name: 'Recaps', items: 2 }, { name: 'Builds', items: 0 }, { name: 'Decked Out', items: 1 }];
+      const toVideos = (titleShows: Array<{ name: string; items: number }>, fromLayout: 'tv' | 'videos' = 'tv') => {
+        const preview = channelPreview({ titleShows });
+        preview.channel = {
+          ...preview.channel, from: { layout: fromLayout, libraryFolder: fromLayout === 'tv' ? 'TV Shows' : 'Old' },
+          to: { layout: 'videos', libraryFolder: 'Videos' }, show: null,
+        };
+        return preview;
+      };
+
+      test('back to Videos: says right after the lead that the show episodes become regular videos, and the shows are kept', () => {
+        expect(channelLines(toVideos(SHOWS))[1]).toBe("3 of them are episodes of this channel's shows (Recaps, Decked Out). "
+          + 'They become regular videos too. The shows and their episode numbers are kept for when the channel is a TV show again.');
+        expect(channelLines(toVideos([{ name: 'Recaps', items: 1 }]))[1]).toBe("1 of them is an episode of one of this channel's shows (Recaps). "
+          + 'It becomes a regular video too. The shows and their episode numbers are kept for when the channel is a TV show again.');
+      });
+
+      test('to TV show: says right after the lead which shows the videos go into', () => {
+        expect(channelLines(channelPreview({ titleShows: SHOWS }))[1])
+          .toBe("3 downloaded videos go into this channel's shows (Recaps, Decked Out). Episodes that already had a number keep it.");
+        expect(channelLines(channelPreview({ titleShows: [{ name: 'Recaps', items: 1 }] }))[1])
+          .toBe("1 downloaded video goes into this channel's shows (Recaps). An episode that already had a number keeps it.");
+      });
+
+      test('to another TV shows folder: the show folder moves as it is, then the videos that go into the shows', () => {
+        const preview = channelPreview({ titleShows: SHOWS });
+        preview.channel = {
+          ...preview.channel,
+          from: { layout: 'tv', libraryFolder: 'TV Shows' },
+          to: { layout: 'tv', libraryFolder: 'Kids TV' },
+          show: { action: 'move', id: 3, name: 'Rick', libraryFolder: 'Kids TV', folderName: 'Rick', from: { libraryFolder: 'TV Shows', folderName: 'Rick' } },
+          showFolderMove: { from: '__TV Shows/Rick', to: '__Kids TV/Rick', videos: 12 },
+        };
+        expect(channelLines(preview).slice(0, 2)).toEqual([
+          'The show folder Rick moves from __TV Shows to __Kids TV as it is. Nothing is renamed.',
+          "3 downloaded videos go into this channel's shows (Recaps, Decked Out). Episodes that already had a number keep it.",
+        ]);
+      });
+
+      test('a channel already saved as Videos moving to another Videos folder says nothing of shows', () => {
+        expect(channelLines(toVideos(SHOWS, 'videos')).join(' ')).not.toMatch(/shows/);
+      });
+
+      test('says nothing of shows when none of the moves is a show episode', () => {
+        expect(channelLines(toVideos([{ name: 'Recaps', items: 0 }]))).toHaveLength(1);
+        expect(channelLines(channelPreview({ titleShows: [] }))).toHaveLength(1);
+      });
+    });
+
+    test('a channel review says which episodes are numbered from their upload day only', () => {
+      const preview = channelPreview({ totals: { ...channelPreview().totals, uploadDateOnly: 2 } });
+      expect(channelLines(preview)).toContain('2 have only an upload day on record and are numbered from it.');
+    });
+
+    test('a channel review names its duplicates too', () => {
+      const preview = channelPreview({ totals: { ...channelPreview().totals, toShows: 4, duplicates: 2 } });
+      expect(channelLines(preview)).toContain('2 downloaded videos hold an episode number another video already has. '
+        + "They go to Rick Astley's own show and are listed as duplicates.");
+    });
+
+    test('Plex restores only the owner, as in a channel move', () => {
+      const preview = titlePreview({ watchState: [{ serverType: 'plex', videos: 1, users: 1, restores: 'push' }] });
+      expect(watchStateLines(preview)).toContain("Only the Plex owner's watch state is restored on Plex.");
+    });
+
+    describe('result', () => {
+      const titleRun = (over: Partial<ReorganizeRun> = {}) => run({ kind: 'titleShows', scope: 'UC2', label: 'Hermitcraft', detail: { from: TV, to: TV }, ...over });
+
+      test('a completed move', () => {
+        expect(resultLines(titleRun())).toEqual(['Youtarr moved 12 videos.']);
+      });
+
+      test('a completed move with nothing to move says the shows are saved', () => {
+        expect(resultLines(titleRun({ total: 0, moved: 0, failed: 0 }))).toEqual(['The shows are saved. No video moved.']);
+      });
+
+      test('a completed channel move with nothing to move still counts its videos', () => {
+        expect(resultLines(run({ total: 0, moved: 0, failed: 0 }))).toEqual(['Youtarr moved 0 videos.']);
+      });
+
+      test('a move that moved nothing says the shows are saved and never advises switching back', () => {
+        expect(resultLines(titleRun({ status: 'partial', moved: 0, failed: 12 }))).toEqual([
+          'The shows are saved, but 12 videos are still where they were. Retry to move them.',
+        ]);
+        expect(resultLines(titleRun({ status: 'failed', moved: 0, failed: 1 }))).toEqual([
+          'The shows are saved, but 1 video is still where it was. Retry to move it.',
+        ]);
+      });
+
+      test('a move that moved some counts what did not move', () => {
+        expect(resultLines(titleRun({ status: 'partial', moved: 10, failed: 2 }))).toEqual(['2 videos not moved yet']);
+      });
+
+      test('a retry that moved nothing after earlier runs of the move moved videos counts what did not move', () => {
+        const detail = { from: TV, to: TV, movedBefore: 3 };
+        expect(resultLines(titleRun({ status: 'failed', moved: 0, failed: 5, detail }))).toEqual(['5 videos not moved yet']);
+      });
+
+      test('a refused save, which saved nothing, says nothing of saved shows', () => {
+        const detail = { from: TV, to: TV, saveRefused: true };
+        expect(resultLines(titleRun({ status: 'failed', total: 0, moved: 0, failed: 0, detail }))).toEqual([]);
       });
     });
   });

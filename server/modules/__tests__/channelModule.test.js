@@ -31,6 +31,9 @@ jest.mock('../tvShows/channelFolders', () => ({
   showDirectory: jest.fn(),
 }));
 jest.mock('../tvShows/showStore', () => ({ findChannelShow: jest.fn() }));
+jest.mock('../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn().mockReturnValue(false), followChannel: jest.fn() }));
+jest.mock('../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
+jest.mock('../tvShows/titleShowQueries', () => ({ countActiveByChannel: jest.fn(), youtubeIdsForShow: jest.fn(), plannedEpisodes: jest.fn() }));
 jest.mock('../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
 jest.mock('../m3uGenerator', () => ({
   generateChannelM3UInBackground: jest.fn(),
@@ -93,6 +96,7 @@ describe('channelModule facade', () => {
       ['writeChannels', '../channel/channelCatalog', 'writeChannels', [['https://www.youtube.com/@a']], 'async'],
       ['updateChannelsByDelta', '../channel/channelCatalog', 'updateChannelsByDelta', [{ enableUrls: ['https://www.youtube.com/@a'], disableUrls: [] }], 'async'],
       ['getChannelVideos', '../channel/channelVideosService', 'getChannelVideos', ['UC1', 2, 25, 'only', 'q', 'title', 'asc', 'shorts', 60, 600, '2026-01-01', '2026-02-01', 'only', 'exclude', 'off', 'only', 'PG', 'exclude'], 'async'],
+      ['getChannelVideos', '../channel/channelVideosService', 'getChannelVideos', ['UC1', 2, 25, 'only', 'q', 'title', 'asc', 'shorts', 60, 600, '2026-01-01', '2026-02-01', 'only', 'exclude', 'off', 'only', 'PG', 'exclude', 7], 'async'],
       ['fetchAllChannelVideos', '../channel/channelVideosService', 'fetchAllChannelVideos', ['UC1', 2, 25, 'only', 'shorts'], 'async'],
       ['getChannelAvailableTabs', '../channel/tabManager', 'getChannelAvailableTabs', ['UC1'], 'async'],
       ['updateAutoDownloadForTab', '../channel/tabManager', 'updateAutoDownloadForTab', ['UC1', 'shorts', true], 'async'],

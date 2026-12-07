@@ -7,7 +7,7 @@ import { createMockWebSocketContext, deliverSocketMessage } from '../../../../te
 import ReorganizeDialog from '../ReorganizeDialog';
 import { BLOCKED_RECHECK_MS } from '../hooks/useReorganizePreview';
 import type {
-  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeChange, ReorganizeRun,
+  ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeChange, ReorganizeRun, TitleShowsReorganizePreview,
 } from '../../../../types/reorganize';
 
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
@@ -410,6 +410,66 @@ describe('ReorganizeDialog', () => {
     rerender({ open: false, change: null, initialRunId: 7, onCloseAutoFocus });
 
     await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledTimes(1));
+  });
+
+  describe("a change to a channel's shows", () => {
+    const DRAFT = {
+      name: 'Recaps', patterns: [{ text: 'Recap {episode}', kind: 'simple' as const, seasonSource: 'fixed' as const, seasonFixed: 1, episodeSource: 'title' as const }],
+    };
+    const TITLE_CHANGE: ReorganizeChange = { kind: 'titleShows', channelId: 'UC2', shows: [DRAFT] };
+    const TV = { layout: 'tv' as const, libraryFolder: 'TV Shows' };
+    const TITLE_PREVIEW: TitleShowsReorganizePreview = {
+      kind: 'titleShows',
+      label: 'Hermitcraft',
+      needed: true,
+      change: { kind: 'titleShows', channelId: 'UC2', shows: [DRAFT], overrides: [] },
+      channel: { channelId: 'UC2', name: 'Hermitcraft', from: TV, to: TV },
+      shows: [{ key: 'new:0', name: 'Recaps', folderName: 'Recaps', action: 'create', items: 2 }],
+      totals: {
+        videos: 6, toTv: 2, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, toShows: 2, duplicates: 0,
+        moving: 2, unchanged: 4, problems: 0,
+      },
+      items: [],
+      itemsMore: 0,
+      problems: [],
+      problemsMore: 0,
+      watchState: [],
+      blocked: null,
+    };
+    const TITLE_RUN = { ...RUN, id: 11, kind: 'titleShows', scope: 'UC2', label: 'Hermitcraft' };
+
+    test('reviews under its own title, then starts the change the review showed and follows the run', async () => {
+      axios.get.mockResolvedValue({ data: TITLE_RUN });
+      mockPostRoutes(() => Promise.resolve({ data: { runId: 11 } }), TITLE_PREVIEW);
+      const { onStarted, onClose } = renderDialog({ change: TITLE_CHANGE });
+
+      expect(await screen.findByText("Move Hermitcraft's videos to match its shows?")).toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Move 2 videos' }));
+
+      await waitFor(() => expect(onStarted).toHaveBeenCalledWith(11, TITLE_PREVIEW.change));
+      expect(axios.post).toHaveBeenCalledWith('/api/tv/reorganize', { change: TITLE_PREVIEW.change }, { headers: { 'x-access-token': 'token' } });
+      expect(await screen.findByText('Moving 0 of 2 videos...')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test('still starts when no video can move, since the move is what saves the shows, and says they are saved', async () => {
+      axios.get.mockResolvedValue({ data: { ...TITLE_RUN, status: 'completed', total: 0, moved: 0, failed: 0 } });
+      mockPostRoutes(() => Promise.resolve({ data: { runId: 11 } }), {
+        ...TITLE_PREVIEW,
+        shows: [{ ...TITLE_PREVIEW.shows[0], items: 0 }],
+        totals: { ...TITLE_PREVIEW.totals, toTv: 0, toShows: 0, moving: 0, problems: 1 },
+        problems: [{ youtubeId: 'm1', title: 'Lost', problem: 'missing', detail: null }],
+      });
+      const { onStarted, onClose } = renderDialog({ change: TITLE_CHANGE });
+
+      const apply = await screen.findByRole('button', { name: 'Save the shows' });
+      expect(apply).toBeEnabled();
+      await userEvent.setup().click(apply);
+
+      await waitFor(() => expect(onStarted).toHaveBeenCalledWith(11, TITLE_PREVIEW.change));
+      expect(await screen.findByText('The shows are saved. No video moved.')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 
   test('a channel change with nothing to move saves the switch and closes', async () => {

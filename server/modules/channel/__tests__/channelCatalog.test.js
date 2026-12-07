@@ -20,6 +20,8 @@ jest.mock('../../tvShows/channelFolders', () => ({
 jest.mock('../tabDownloadStats', () => ({ getForChannels: jest.fn().mockResolvedValue(new Map()) }));
 jest.mock('../../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
 jest.mock('../../tvShows/channelLayout', () => ({ checkChannelSettingsChange: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../tvShows/titleShowQueries', () => ({ countActiveByChannel: jest.fn().mockResolvedValue(new Map()) }));
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
 
 describe('channelCatalog', () => {
   let channelCatalog;
@@ -29,6 +31,8 @@ describe('channelCatalog', () => {
   let tabDownloadStats;
   let channelFolders;
   let libraryLayouts;
+  let titleShowQueries;
+  let titleShowStore;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -44,6 +48,9 @@ describe('channelCatalog', () => {
     channelFolders.channelTvFolder.mockReturnValue(null);
     libraryLayouts = require('../../tvShows/libraryLayouts');
     libraryLayouts.hasTvFolders.mockReturnValue(false);
+    titleShowQueries = require('../../tvShows/titleShowQueries');
+    titleShowStore = require('../../tvShows/titleShowStore');
+    titleShowStore.hasActiveShows.mockReturnValue(false);
 
     channelCatalog = require('../channelCatalog');
   });
@@ -359,6 +366,97 @@ describe('channelCatalog', () => {
       const result = await channelCatalog.getChannelsPaginated();
 
       expect(result.channels).toHaveLength(1);
+    });
+
+    describe('title show counts', () => {
+      // UC1 is a TV channel; UC2 rests as Videos with its stored shows.
+      const twoChannels = () => Channel.findAndCountAll.mockResolvedValueOnce({
+        rows: [{ channel_id: 'UC1', url: 'u1', sub_folder: 'TV Shows' }, { channel_id: 'UC2', url: 'u2', sub_folder: 'Kids' }],
+        count: 2,
+      });
+      const firstIsTv = () => channelFolders.channelTvFolder.mockImplementation(
+        (channel) => (channel && channel.sub_folder === 'TV Shows' ? 'TV Shows' : null)
+      );
+      const bothTv = () => channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+
+      // Both channels have active shows unless a test says otherwise, so the
+      // layout is what decides.
+      beforeEach(() => {
+        titleShowStore.hasActiveShows.mockReturnValue(true);
+      });
+
+      test('a page of TV channels none of which has an active show makes no count query', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        bothTv();
+        titleShowStore.hasActiveShows.mockReturnValue(false);
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith('UC1');
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('a page with one TV channel that has shows counts only that channel', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        bothTv();
+        titleShowStore.hasActiveShows.mockImplementation((channelId) => channelId === 'UC1');
+        twoChannels();
+        titleShowQueries.countActiveByChannel.mockResolvedValueOnce(new Map([['UC1', 2], ['UC2', 3]]));
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledWith(['UC1']);
+        expect(result.channels.map((channel) => channel.titleShows)).toEqual([2, undefined]);
+        expect(result.channels[1]).not.toHaveProperty('titleShows');
+      });
+
+      test('adds the number of active title shows to a TV channel, and none to a resting one', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        firstIsTv();
+        twoChannels();
+        titleShowQueries.countActiveByChannel.mockResolvedValueOnce(new Map([['UC1', 2], ['UC2', 2]]));
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledWith(['UC1']);
+        expect(result.channels.map((channel) => [channel.layout, channel.titleShows])).toEqual([['tv', 2], ['videos', undefined]]);
+        expect(result.channels[1]).not.toHaveProperty('titleShows');
+      });
+
+      test('asks nothing when no channel of the page is a TV channel', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('asks nothing without a TV shows folder', async () => {
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('still lists channels when the count fails, and logs it', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        firstIsTv();
+        twoChannels();
+        const error = new Error('db down');
+        titleShowQueries.countActiveByChannel.mockRejectedValueOnce(error);
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(result.channels).toHaveLength(2);
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+        expect(logger.warn).toHaveBeenCalledWith({ err: error }, expect.any(String));
+      });
     });
   });
 

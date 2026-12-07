@@ -57,7 +57,13 @@ describe('TV reorganize routes', () => {
     test.each([
       ['an array', [channelChange]],
       ['a string', 'channel'],
-      ['a title shows kind', { kind: 'titleShows', channelId: 'UC1' }],
+      ['an unknown kind', { kind: 'folderLayout', channelId: 'UC1' }],
+      ['a title shows change with 51 shows', { kind: 'titleShows', channelId: 'UC1', shows: Array.from({ length: 51 }, () => ({})) }],
+      ['a title shows change with 101 overrides', {
+        kind: 'titleShows', channelId: 'UC1', shows: [], overrides: Array.from({ length: 101 }, () => ({})),
+      }],
+      ['shows that are not a list', { kind: 'titleShows', channelId: 'UC1', shows: { name: 'x' } }],
+      ['overrides that are not a list', { kind: 'titleShows', channelId: 'UC1', shows: [], overrides: 'x' }],
       ['a 101 character tvFolder', { kind: 'mainFolder', tvFolder: 'x'.repeat(101) }],
       ['a numeric channelId', { kind: 'channel', channelId: 5, layout: 'tv' }],
       ['a channelId over 64 characters', { kind: 'channel', channelId: 'x'.repeat(65), layout: 'tv' }],
@@ -71,10 +77,25 @@ describe('TV reorganize routes', () => {
       expect(reorganizeRunner.preview).not.toHaveBeenCalled();
     });
 
+    test('names the three kinds when the kind is unknown', async () => {
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change: { kind: 'folderLayout', channelId: 'UC1' } });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'change.kind must be "channel", "mainFolder" or "titleShows"' });
+    });
+
     test('returns 400 when change is missing', async () => {
       const res = await request(app).post('/api/tv/reorganize/preview').send({});
       expect(res.status).toBe(400);
       expect(reorganizeRunner.preview).not.toHaveBeenCalled();
+    });
+
+    test('accepts a title shows change with its shows and overrides', async () => {
+      const change = {
+        kind: 'titleShows', channelId: 'UC1', shows: [{ id: 9, name: 'Series' }], overrides: [{ youtubeId: 'abcdefghijk', notAnEpisode: true }],
+      };
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change: { ...change, extra: 'x' } });
+      expect(res.status).toBe(200);
+      expect(reorganizeRunner.preview).toHaveBeenCalledWith(change);
     });
 
     test('does not forward unknown keys', async () => {
@@ -109,6 +130,20 @@ describe('TV reorganize routes', () => {
 
     test('returns 400 for an invalid change without reaching the runner', async () => {
       const res = await request(app).post('/api/tv/reorganize').send({ change: [] });
+      expect(res.status).toBe(400);
+      expect(reorganizeRunner.start).not.toHaveBeenCalled();
+    });
+
+    test('starts a title shows move', async () => {
+      const change = { kind: 'titleShows', channelId: 'UC1', shows: [] };
+      const res = await request(app).post('/api/tv/reorganize').send({ change });
+      expect(res.status).toBe(202);
+      expect(reorganizeRunner.start).toHaveBeenCalledWith(change);
+    });
+
+    test('returns 400 for a title shows change with 51 shows without reaching the runner', async () => {
+      const res = await request(app).post('/api/tv/reorganize')
+        .send({ change: { kind: 'titleShows', channelId: 'UC1', shows: Array.from({ length: 51 }, () => ({})) } });
       expect(res.status).toBe(400);
       expect(reorganizeRunner.start).not.toHaveBeenCalled();
     });
@@ -264,5 +299,39 @@ describe('TV reorganize routes', () => {
     expect(responses.map((res) => res.status)).toEqual([401, 401, 401, 401, 401]);
     expect(reorganizeRunner.preview).not.toHaveBeenCalled();
     expect(reorganizeRunner.start).not.toHaveBeenCalled();
+  });
+
+  // A preview can start a Python classification, like the show preview.
+  describe('rate limit', () => {
+    const LIMIT = 60;
+
+    test('the 61st preview in a minute answers 429 with the sentence', async () => {
+      const statuses = [];
+      for (let i = 0; i < LIMIT; i += 1) {
+        statuses.push((await request(app).post('/api/tv/reorganize/preview').send({ change: channelChange })).status);
+      }
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change: channelChange });
+
+      expect(statuses.every((status) => status === 200)).toBe(true);
+      expect([res.status, res.body]).toEqual([429, { error: 'Too many requests, please try again shortly' }]);
+      expect(reorganizeRunner.preview).toHaveBeenCalledTimes(LIMIT);
+    });
+
+    test('the other routes of the file are not limited', async () => {
+      const statuses = new Set();
+      for (let i = 0; i <= LIMIT; i += 1) {
+        const responses = [
+          await request(app).post('/api/tv/reorganize').send({ change: channelChange }),
+          await request(app).get('/api/tv/reorganize/runs/7'),
+          await request(app).post('/api/tv/reorganize/runs/7/retry'),
+          await request(app).get('/api/tv/reorganize/summary'),
+        ];
+        for (const response of responses) statuses.add(response.status);
+      }
+
+      // Start and retry answer 202, the reads 200; none is ever 429.
+      expect([...statuses].sort()).toEqual([200, 202]);
+      expect(reorganizeRunner.start).toHaveBeenCalledTimes(LIMIT + 1);
+    });
   });
 });

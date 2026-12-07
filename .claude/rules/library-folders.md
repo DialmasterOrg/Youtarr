@@ -36,7 +36,7 @@ paths:
 
 # Library folder layouts
 
-A `__name` folder has a layout, Videos or TV shows. The downloads root is the "main folder". These rules keep Videos-only installs unchanged.
+A `__name` folder has a layout, Videos or TV shows. The downloads root is the "main folder". These rules keep Videos-only installs unchanged. Title shows, the series inside a TV channel, are in `.claude/rules/title-shows.md`.
 
 - A folder's layout (`subfolders.layout`, `videos` or `tv`) is set when the folder is created and never changes; no code path may update it.
 - `libraryLayouts` caches folders in memory, changed only by `load()`, `subfolderModule.create` and `delete`. An empty cache means "no TV folders", so every guard answers as before the feature. A failed load retries every 15 s, since the database comes back without a restart.
@@ -84,10 +84,11 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - A null `MetadataSavers` on Jellyfin or Emby is resolved through the server's `/System/Configuration` defaults (`adapters/libraryOptions.js`).
 - `applyPlexMapping` re-reads the config before writing and never adds a second entry for a folder, nor replaces an existing one.
 - Setup rows have one definition (`shared/LibraryCheck/libraryTypes.ts`), verified on real servers; a menu name is never written from memory.
+- The Plex TV row asks for Use season titles because Plex (1.43.4, Plex NFO Series agent) shows Youtarr's season names only with it on, and for a show it knows only after Refresh Metadata; Jellyfin and Emby need nothing.
 - A Videos folder's directory is created by its first download, not by the page: the orphan sweep removes an empty one.
 - `GET /api/subfolders` (`getUsage`) never scans videos, so its `deletable` can be optimistic; the delete itself decides.
 - Delete blockers: subscribed channels, followed playlists, the default folder, and files (on disk, or videos on record, since an unmounted share reads empty).
-- A delete resets unsubscribed channels and unfollowed playlists to the default folder and retires those channels' shows, in one transaction with the row's removal.
+- A delete resets unsubscribed channels and unfollowed playlists to the default folder and retires those channels' own shows, in one transaction with the row's removal. Their title shows stay active: resting, they place nothing.
 - The delete re-counts channels and playlists naming the folder inside its transaction and rolls back with 409 when any remain.
 - A Plex mapping never blocks a folder's delete: the delete removes the folder's mapping entry.
 - A folder known only from a Plex mapping, with no registry row, is deleted like a registered one.

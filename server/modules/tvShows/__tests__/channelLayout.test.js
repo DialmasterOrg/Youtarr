@@ -1,6 +1,9 @@
 jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/video', () => ({ count: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
+jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn() }));
+jest.mock('../../../models/tvshowpattern', () => ({}));
+jest.mock('../../../models/tvshowseason', () => ({}));
 jest.mock('../../configModule', () => ({ getDefaultSubfolder: jest.fn(), directoryPath: '/data' }));
 jest.mock('../libraryLayouts', () => ({
   tvFolderName: jest.fn(),
@@ -29,6 +32,8 @@ describe('channelLayout', () => {
   let libraryLayouts;
   let showStore;
   let showFolderCleanup;
+  let TvShow;
+  let titleShowStore;
   const channel = { channel_id: 'UC1', title: 'Mark Rober', folder_name: 'Mark Rober', sub_folder: 'Kids', audio_format: null };
 
   const setTvFolders = (names) => {
@@ -50,7 +55,10 @@ describe('channelLayout', () => {
     libraryLayouts = require('../libraryLayouts');
     showStore = require('../showStore');
     showFolderCleanup = require('../../filesystem/showFolderCleanup');
+    TvShow = require('../../../models/tvshow');
+    titleShowStore = require('../titleShowStore');
     channelLayout = require('../channelLayout');
+    TvShow.findAll.mockResolvedValue([]);
     Video.count.mockResolvedValue(0);
     VideoClassification.findAll.mockResolvedValue([]);
     configModule.getDefaultSubfolder.mockReturnValue('Videos');
@@ -252,6 +260,68 @@ describe('channelLayout', () => {
       const change = { oldTvFolder: null, newTvFolder: null, involvesTv: false, folderChanged: true };
       await expect(apply('Kids', change)).resolves.toBeNull();
       expect(showStore.findChannelShow).not.toHaveBeenCalled();
+    });
+
+    describe('the channel\'s title shows', () => {
+      const tvToTv = { oldTvFolder: 'Kids TV', newTvFolder: 'TV Shows', involvesTv: true, folderChanged: true };
+      const titleShowQuery = { where: { channel_id: 'UC1', kind: 'title' } };
+      const showIn = (libraryFolder) => ({ library_folder: libraryFolder, folder_name: 'MR', update: jest.fn() });
+
+      test('follow the channel to another TV shows folder, after its own show moved', async () => {
+        const show = showIn('Kids TV');
+        showStore.findChannelShow.mockResolvedValue(show);
+        showStore.relocateChannelShow.mockResolvedValue(show);
+        const follow = jest.spyOn(titleShowStore, 'followChannel').mockResolvedValue([]);
+        await expect(apply('Kids TV', tvToTv)).resolves.toBe(show);
+        expect(follow).toHaveBeenCalledWith({ channelId: 'UC1', libraryFolder: 'TV Shows' });
+        expect(follow.mock.invocationCallOrder[0]).toBeGreaterThan(showStore.relocateChannelShow.mock.invocationCallOrder[0]);
+      });
+
+      test('follow a channel show brought back in the new folder when the channel has active shows', async () => {
+        TvShow.findAll.mockResolvedValueOnce([{ channel_id: 'UC1' }]);
+        await titleShowStore.loadChannelsWithShows();
+        const created = { id: 7 };
+        showStore.createChannelShow.mockResolvedValue(created);
+        const follow = jest.spyOn(titleShowStore, 'followChannel').mockResolvedValue([]);
+        await expect(apply('Kids', toTv)).resolves.toBe(created);
+        expect(follow).toHaveBeenCalledWith({ channelId: 'UC1', libraryFolder: 'TV Shows' });
+      });
+
+      test('cost no query for a new TV channel without shows', async () => {
+        showStore.createChannelShow.mockResolvedValue({ id: 7 });
+        await apply('Kids', toTv);
+        expect(TvShow.findAll).not.toHaveBeenCalled();
+      });
+
+      test('cost one query, and write nothing, when a channel without shows changes TV shows folder', async () => {
+        const show = showIn('Kids TV');
+        showStore.findChannelShow.mockResolvedValue(show);
+        showStore.relocateChannelShow.mockResolvedValue(show);
+        await apply('Kids TV', tvToTv);
+        expect(TvShow.findAll).toHaveBeenCalledTimes(1);
+        expect(TvShow.findAll).toHaveBeenCalledWith(expect.objectContaining(titleShowQuery));
+      });
+
+      test('are checked when the channel returns to the TV shows folder its show rests in', async () => {
+        showStore.findChannelShow.mockResolvedValue(showIn('TV Shows'));
+        const follow = jest.spyOn(titleShowStore, 'followChannel').mockResolvedValue([]);
+        await apply('Kids', toTv);
+        expect(follow).toHaveBeenCalledWith({ channelId: 'UC1', libraryFolder: 'TV Shows' });
+      });
+
+      test('stay where they are when the channel leaves TV', async () => {
+        showStore.findChannelShow.mockResolvedValue(showIn('TV Shows'));
+        await apply('TV Shows', { oldTvFolder: 'TV Shows', newTvFolder: null, involvesTv: true, folderChanged: true });
+        expect(TvShow.findAll).not.toHaveBeenCalled();
+      });
+
+      test('that cannot follow fail the change, so the save rolls the folder back', async () => {
+        const show = showIn('Kids TV');
+        showStore.findChannelShow.mockResolvedValue(show);
+        showStore.relocateChannelShow.mockResolvedValue(show);
+        jest.spyOn(titleShowStore, 'followChannel').mockRejectedValue(new Error('locked'));
+        await expect(apply('Kids TV', tvToTv)).rejects.toThrow('locked');
+      });
     });
   });
 

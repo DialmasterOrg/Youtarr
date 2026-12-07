@@ -9,6 +9,8 @@ const m3uGenerator = require('../m3uGenerator');
 const channelFolders = require('../tvShows/channelFolders');
 const channelLayout = require('../tvShows/channelLayout');
 const libraryLayouts = require('../tvShows/libraryLayouts');
+const titleShowQueries = require('../tvShows/titleShowQueries');
+const titleShowStore = require('../tvShows/titleShowStore');
 const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
 const reorganizeLock = require('../reorganize/reorganizeLock');
 
@@ -235,6 +237,22 @@ class ChannelCatalog {
         return new Map();
       });
 
+      const entries = rows.map((channel) => channelMappers.mapChannelListEntry(channel, statsByChannel.get(channel.channel_id)));
+
+      // The "N shows" chip, decoration as well. Only a TV channel's shows take
+      // videos (a channel resting as Videos keeps them unused), and the cached
+      // hasActiveShows leaves out the rest, so a page with no TV channel that
+      // has a show (any page of an install without a TV shows folder) runs no query.
+      const countedIds = new Set(entries
+        .filter((entry) => entry.layout === LAYOUT_TV && titleShowStore.hasActiveShows(entry.channel_id))
+        .map((entry) => entry.channel_id));
+      const titleShowCounts = countedIds.size > 0
+        ? await titleShowQueries.countActiveByChannel([...countedIds]).catch((err) => {
+          logger.warn({ err }, 'Failed to count channel title shows');
+          return new Map();
+        })
+        : new Map();
+
       const totalPages = count > 0 ? Math.ceil(count / safePageSize) : 0;
       const normalizedSubFolders = distinctSubFolders
         .map((entry) => entry.sub_folder)
@@ -247,7 +265,10 @@ class ChannelCatalog {
         });
 
       return {
-        channels: rows.map((channel) => channelMappers.mapChannelListEntry(channel, statsByChannel.get(channel.channel_id))),
+        channels: entries.map((entry) => {
+          const titleShows = countedIds.has(entry.channel_id) ? titleShowCounts.get(entry.channel_id) : undefined;
+          return titleShows ? { ...entry, titleShows } : entry;
+        }),
         total: count,
         page: safePage,
         pageSize: safePageSize,

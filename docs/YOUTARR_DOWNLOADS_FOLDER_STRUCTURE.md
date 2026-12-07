@@ -94,6 +94,34 @@ YouTube Downloads/
 │       └── Channel - Title [id].jpg
 ```
 
+## Layout For TV Shows Folders
+
+A channel saved as a TV show is a show folder inside a TV shows folder, with a season folder per upload year and episodes numbered by upload time. Its [shows inside the channel](USAGE_GUIDE.md#shows-inside-a-channel) are show folders of their own, next to it in the same TV shows folder, numbered the way the video titles number them:
+
+```
+<YOUTUBE_OUTPUT_DIR>/
+`-- __TV Shows/                                    # A TV shows folder
+    |-- Grian/                                     # The channel's own show
+    |   |-- tvshow.nfo                             # Show metadata
+    |   |-- poster.jpg                             # Channel poster
+    |   `-- Season 2026/
+    |       |-- S2026E09281530 - Title [id].mp4    # Season = upload year, episode = upload month, day, hour, minute (UTC)
+    |       `-- S2026E09281530 - Title [id].nfo    # Episode metadata
+    `-- Hermitcraft/                               # A show inside the Grian channel
+        |-- tvshow.nfo                             # Show metadata and season names
+        |-- Season 10/
+        |   |-- season.nfo                         # Only for a named season
+        |   |-- S10E05 - Episode title [id].mp4    # Season and episode from the title
+        |   `-- S10E05 - Episode title [id].nfo
+        `-- Season 11/
+            `-- S11E01 - Episode title [id].mp4
+```
+
+- Episodes sit directly in their season folder, as `SNNENN - <title> [id].<ext>`, with season and episode numbers of at least two digits (`S01E05`, `S01E100`; `Season 00` for season 0). A show numbered by upload year or upload time uses the year as its season (`Season 2026`) and, for upload-time episodes, the same eight-digit episode numbers as the channel's own show.
+- The title in an episode's file name is the episode title the show's pattern takes from the video title, else the whole video title, cut to 64 bytes.
+- `season.nfo` is written only for a season you named; the names are also in the show's `tvshow.nfo`.
+- Videos that no show takes stay in the channel's own show.
+
 ## The `__playlists__` Folder
 
 If you subscribe to any YouTube playlists, Youtarr creates a `__playlists__` folder at the top of your download directory and writes one `.m3u` file per playlist into it (two for a Video + MP3 playlist). The videos themselves still live in their channel folders; the `.m3u` is just a list that points at them.

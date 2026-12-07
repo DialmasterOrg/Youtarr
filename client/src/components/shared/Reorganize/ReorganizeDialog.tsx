@@ -84,7 +84,8 @@ function ReorganizeDialog({
       const started = await start(preview.change);
       onStarted?.(started.runId, preview.change);
       // A channel with nothing to move: the switch is saved and there is nothing to follow. A main
-      // folder move always runs: it creates the TV shows folder, and its result has the steps.
+      // folder move always runs: it creates the TV shows folder, and its result has the steps. A
+      // change to a channel's shows always runs too, even when no video can move: the run saves it.
       if (preview.kind === 'channel' && !preview.needed) onClose();
       else setRunId(started.runId);
     } catch (err: unknown) {

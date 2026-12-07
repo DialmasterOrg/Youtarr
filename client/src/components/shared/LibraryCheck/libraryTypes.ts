@@ -77,8 +77,10 @@ const SETUP_TITLES: Record<SetupServer, string> = {
   kodi: 'In Kodi: add a video source',
 };
 
-const PLEX_TV_CLOSING = 'Everything else keeps its default, including Use season titles and Use original titles. '
+const PLEX_TV_CLOSING = 'Everything else keeps its default, including Use original titles. '
   + 'If your Plex shows a Scanner choice, pick Plex TV Series.';
+const PLEX_SEASON_TITLES_VALUE = 'On, if you name seasons of a show in Youtarr (off is the default; '
+  + 'needs the Plex NFO Series agent)';
 const JELLYFIN_TV_CLOSING = 'Screen Grabber and Embedded Image Extractor can stay on. Everything else keeps its default.';
 const EMBY_TV_CLOSING = 'Image Capture can stay on. Everything else keeps its default.';
 
@@ -91,7 +93,7 @@ export function setupGuide(server: SetupServer, layout: LibraryLayout, path: Ser
     case 'plex:tv':
       return guide([row('Library type', 'TV Shows'), folder,
         row('Agent (Advanced tab)', 'Plex NFO Series (or Plex Personal Media)'),
-        row('Use local assets', 'On (the default)')], PLEX_TV_CLOSING);
+        row('Use local assets', 'On (the default)'), row('Use season titles', PLEX_SEASON_TITLES_VALUE)], PLEX_TV_CLOSING);
     case 'plex:videos':
       return guide([row('Library type', 'Other Videos'), folder, row('Agent (Advanced tab)', 'Plex Personal Media')]);
     case 'jellyfin:tv':

@@ -296,8 +296,12 @@ const initialize = async () => {
     logLevelSync.subscribe();
     const channelModule = require('./modules/channelModule');
     const subfolderModule = require('./modules/subfolderModule');
-    const { libraryLayouts, folderChoice } = require('./modules/tvShows');
+    const { libraryLayouts, folderChoice, titleShowStore } = require('./modules/tvShows');
+    const archiveSuppressor = require('./modules/tvShows/archiveSuppressor');
     await libraryLayouts.load();
+    // Not awaited: until it loads every channel answers "no title shows", and
+    // it never rejects (a failed load is logged and retried on its own).
+    void titleShowStore.loadChannelsWithShows();
     const plexModule = require('./modules/plexModule');
     const downloadModule = require('./modules/downloadModule');
     const jobModule = require('./modules/jobModule');
@@ -365,6 +369,16 @@ const initialize = async () => {
     // Every final status, whichever path set it, so a run never waits on a
     // job that ended without reporting its results.
     jobModule.onJobEnded((event) => downloadRunTracker.handleJobEnded(event));
+    // Title shows suppress duplicate episodes in complete.list, which must not
+    // change under a running download job: writes wait for the queue to idle.
+    // The hook is registered before the startup flush, so a job that starts
+    // meanwhile waits for that flush to finish. Only a TV shows folder can
+    // hold title shows, so without one no job pays for a flush.
+    archiveSuppressor.initialize({ isDownloadRunning: () => Boolean(jobModule.getInProgressJobId()) });
+    jobModule.onBeforeNextJob(() => (libraryLayouts.hasTvFolders() ? archiveSuppressor.flush() : undefined));
+    archiveSuppressor.flush().catch((err) => {
+      logger.error({ err }, 'Could not apply pending complete.list changes for duplicate episodes');
+    });
     // External API requests run in the background: approvals wake the
     // executor, its sweep retries held work, and finished downloads close
     // their requests through the job-ended hook.

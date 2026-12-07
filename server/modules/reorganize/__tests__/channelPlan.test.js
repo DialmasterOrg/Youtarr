@@ -808,6 +808,348 @@ describe('reorganize channelPlan', () => {
     });
   });
 
+  describe('title shows', () => {
+    const tvChannel = { ...channel, sub_folder: 'TV' };
+    const HOLDER = 'zzzzzzzzzzz';
+    const seriesShow = { key: 'title:9', id: 9, name: 'Series', folderName: 'Series', libraryFolder: 'TV', active: true };
+    const titleRow = (overrides = {}) => ({
+      showKey: 'title:9', status: 'assigned', season: 1, episode: 5, source: 'title', patternKey: 'title:9#0',
+      episodeTitle: 'T', titleOptOut: false, keep: false, ...overrides,
+    });
+    const titlesWith = (rows, extra = {}) => ({
+      shows: [seriesShow],
+      rows: new Map(rows),
+      patterns: new Map([
+        ['title:9#0', { id: 21, seasonSource: 'fixed', episodeSource: 'title' }],
+        ['title:9#1', { id: 22, seasonSource: 'year', episodeSource: 'date' }],
+        ['title:9#2', { id: 23, seasonSource: 'year', episodeSource: 'title' }],
+      ]),
+      highWater: new Map(),
+      ...extra,
+    });
+    const planWith = (titles, subFolder = 'TV', forChannel = tvChannel) => planner.planChannel({ channel: forChannel, subFolder, titles });
+    const seriesPath = (...segments) => inDownloads('__TV', 'Series', ...segments);
+
+    beforeEach(() => {
+      showRows = [activeShow()];
+    });
+
+    it('sends a video with an assigned title row to its show\'s season folder as a title episode', async () => {
+      videoRows = [videoRow(touch(`__TV/Chan/Season 2024/${STEM}.mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow()]]));
+
+      expect(plan.problems).toEqual([]);
+      expect(plan.items).toHaveLength(1);
+      expect(plan.items[0].newVideoPath).toBe(seriesPath('Season 01', `S01E05 - T [${ID}].mp4`));
+      expect(plan.items[0].episode).toMatchObject({
+        season: 1, episode: 5, code: 'S01E05', fileStem: `S01E05 - T [${ID}]`, source: 'title', stored: false,
+        titleNumbered: true, patternId: 21,
+        show: { id: 9, key: 'title:9', kind: 'title', name: 'Series', dir: seriesPath(), channelId: 'UC1' },
+        channelShow: { id: 5, key: 'channel:UC1', kind: 'channel', name: 'Chan', dir: inDownloads('__TV', 'Chan'), channelId: 'UC1' },
+      });
+      expect(plan.items[0].flags).toEqual(['to-show']);
+      expect(plan.totals).toMatchObject({ toTv: 1, toShows: 1, duplicates: 0 });
+      expect(plan.titleShows).toEqual([{ key: 'title:9', id: 9, name: 'Series', folderName: 'Series', items: 1 }]);
+    });
+
+    it('marks a title episode whose number is stored as stored, so a stop half way is finished', async () => {
+      classificationRows = [storedEpisode({
+        show_id: 9, season: 1, episode: 5, source: 'title', timestamp_source: null, file_stem: `S01E05 - Old [${ID}]`,
+      })];
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow()]]));
+
+      expect(plan.items[0].episode).toMatchObject({ fileStem: `S01E05 - Old [${ID}]`, stored: true });
+      expect(plan.items[0].newVideoPath).toBe(seriesPath('Season 01', `S01E05 - Old [${ID}].mp4`));
+    });
+
+    it('counts a title episode already in its place as unchanged', async () => {
+      classificationRows = [storedEpisode({ show_id: 9, season: 1, episode: 5, source: 'title', file_stem: `S01E05 - T [${ID}]` })];
+      videoRows = [videoRow(touch(`__TV/Series/Season 01/S01E05 - T [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow()]]));
+
+      expect([plan.items, plan.unchanged, plan.problems]).toEqual([[], 1, []]);
+    });
+
+    it('moves a title episode whose stored stem names it but that sits in another show\'s folder', async () => {
+      classificationRows = [storedEpisode({ show_id: 9, season: 1, episode: 5, source: 'title', file_stem: `S01E05 - T [${ID}]` })];
+      videoRows = [videoRow(touch(`__TV/Chan/Season 01/S01E05 - T [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow()]]));
+
+      expect(plan.items.map((item) => item.newVideoPath)).toEqual([seriesPath('Season 01', `S01E05 - T [${ID}].mp4`)]);
+    });
+
+    it('sends a video with no title row to the channel\'s own show by date', async () => {
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[HOLDER, titleRow()]]));
+
+      expect(plan.items[0].newVideoPath).toBe(inDownloads('__TV', 'Chan', 'Season 2024', `${STEM}.mp4`));
+      expect(plan.items[0].episode).toMatchObject({ code: 'S2024E03151200', show: { id: 5, kind: 'channel' } });
+      expect(plan.items[0].episode.titleNumbered).toBeUndefined();
+      expect(plan.totals).toMatchObject({ toShows: 0 });
+    });
+
+    // A duplicate the title plan settled is flagged so the review counts it
+    // once, as a duplicate (its conflict is written with the save).
+    it.each([
+      ['a duplicate', { status: 'duplicate', season: null, episode: null }, ['duplicate']],
+      ['an unsupported match', { status: 'unsupported', season: null, episode: null, source: null }, []],
+      ['an opted-out video', { status: 'opted_out', season: null, episode: null, source: null, titleOptOut: true }, []],
+      ['a classification error', { status: 'error', season: null, episode: null, source: null }, []],
+      ['a row released from its title show (M1)', { status: 'released', season: null, episode: null, source: null }, []],
+      ['a row of a removed show', { showKey: 'title:8' }, []],
+    ])('numbers a downloaded video whose title row is %s into the channel\'s own show (amendment A)', async (label, row, flags) => {
+      classificationRows = [storedEpisode({ show_id: 9, status: row.status || 'assigned', season: null, episode: null, file_stem: null })];
+      videoRows = [videoRow(touch(`__TV/Series/Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow(row)]]));
+
+      expect(plan.items.map((item) => [item.newVideoPath, item.episode.show.kind, item.flags])).toEqual([
+        [inDownloads('__TV', 'Chan', 'Season 2024', `${STEM}.mp4`), 'channel', flags],
+      ]);
+      expect(plan.totals.duplicates).toBe(flags.length);
+    });
+
+    it('leaves a downloaded duplicate that is already an episode of the channel\'s own show where it is (call 9)', async () => {
+      classificationRows = [storedEpisode()];
+      videoRows = [videoRow(touch(`__TV/Chan/Season 2024/${STEM}.mp4`))];
+      // A channel-show episode that loses a title claim keeps its channel-show row.
+      const kept = { showKey: 'channel:UC1', status: 'assigned', season: 2024, episode: 3151200, source: 'date', keep: true };
+
+      const plan = await planWith(titlesWith([[ID, kept]]));
+
+      expect([plan.items, plan.unchanged]).toEqual([[], 1]);
+    });
+
+    it('numbers a waiting date episode from its info.json and stores nothing yet', async () => {
+      classificationRows = [storedEpisode({ show_id: 9, status: 'pending_number', season: null, episode: null, source: null, file_stem: null })];
+      videoRows = [videoRow(touch(`__TV/Chan/Season 2024/${STEM}.mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow({
+        status: 'pending_number', season: null, episode: null, source: null, patternKey: 'title:9#1', episodeTitle: 'Ep',
+      })]]));
+
+      expect(plan.items[0].episode).toMatchObject({
+        season: 2024, episode: 3151200, code: 'S2024E03151200', source: 'date', timestampSource: 'timestamp',
+        fileStem: `S2024E03151200 - Ep [${ID}]`, stored: false, patternId: 22,
+      });
+      expect(plan.items[0].newVideoPath).toBe(seriesPath('Season 2024', `S2024E03151200 - Ep [${ID}].mp4`));
+    });
+
+    it('flags a waiting date episode numbered from its upload day only', async () => {
+      writeInfo(ID, { id: ID, title: 'Big Build', upload_date: '20240315' });
+      videoRows = [videoRow(touch(`__TV/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow({
+        status: 'pending_number', season: null, episode: null, source: null, patternKey: 'title:9#1',
+      })]]));
+
+      expect(plan.items[0].flags).toEqual(['to-show', 'upload-date-only']);
+      expect(plan.totals.uploadDateOnly).toBe(1);
+    });
+
+    it('reports a waiting episode with no date at all', async () => {
+      removeInfo(ID);
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow({
+        status: 'pending_number', season: null, episode: null, source: null, patternKey: 'title:9#1',
+      })]]));
+
+      expect(plan.items).toEqual([]);
+      expect(plan.problems).toEqual([expect.objectContaining({ youtubeId: ID, problem: 'no-date' })]);
+    });
+
+    it('keeps a waiting video whose title episode another video holds in the channel\'s own show, as a duplicate (amendment C)', async () => {
+      videoRows = [videoRow(touch(`__TV/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([
+        [HOLDER, titleRow({ season: 2024, episode: 5, patternKey: 'title:9#2' })],
+        [ID, titleRow({ status: 'pending_number', season: null, episode: null, source: null, patternKey: 'title:9#2', titleEpisode: 5 })],
+      ]));
+
+      expect(plan.problems).toEqual([]);
+      expect(plan.items[0].newVideoPath).toBe(inDownloads('__TV', 'Chan', 'Season 2024', `${STEM}.mp4`));
+      expect(plan.items[0].flags).toEqual(['duplicate']);
+      expect(plan.items[0].episode).toMatchObject({
+        show: { kind: 'channel', id: 5 }, duplicate: { showId: 9, season: 2024, episode: 5, duplicateOf: HOLDER },
+      });
+      expect(plan.totals).toMatchObject({ duplicates: 1, toShows: 0 });
+    });
+
+    it('numbers each title show apart and counts what each receives', async () => {
+      const otherShow = { key: 'title:10', id: 10, name: 'Other', folderName: 'Other', libraryFolder: 'TV', active: true };
+      writeInfo(SECOND, { id: SECOND, title: 'Second', timestamp: TIMESTAMP });
+      videoRows = [
+        videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`)),
+        videoRow(touch(`__Kids/Chan/Chan - Second [${SECOND}].mp4`), { id: 2, youtubeId: SECOND, youTubeVideoName: 'Second' }),
+      ];
+
+      const plan = await planWith(titlesWith([
+        [ID, titleRow()],
+        [SECOND, titleRow({ showKey: 'title:10', patternKey: 'title:10#0', episodeTitle: 'S' })],
+      ], {
+        shows: [seriesShow, otherShow, { ...seriesShow, key: 'title:8', id: 8, name: 'Gone', folderName: 'Gone', active: false }],
+        patterns: new Map([['title:9#0', { id: 21, seasonSource: 'fixed', episodeSource: 'title' }],
+          ['title:10#0', { id: 31, seasonSource: 'fixed', episodeSource: 'title' }]]),
+      }));
+
+      expect(plan.items.map((item) => item.newVideoPath)).toEqual([
+        seriesPath('Season 01', `S01E05 - T [${ID}].mp4`),
+        inDownloads('__TV', 'Other', 'Season 01', `S01E05 - S [${SECOND}].mp4`),
+      ]);
+      expect(plan.titleShows).toEqual([
+        { key: 'title:9', id: 9, name: 'Series', folderName: 'Series', items: 1 },
+        { key: 'title:10', id: 10, name: 'Other', folderName: 'Other', items: 1 },
+      ]);
+    });
+
+    it('allocates a waiting order episode past the plan\'s high-water mark', async () => {
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+
+      const plan = await planWith(titlesWith([[ID, titleRow({
+        status: 'pending_number', season: null, episode: null, source: null, patternKey: 'title:9#3',
+      })]], {
+        patterns: new Map([['title:9#3', { id: 24, seasonSource: 'year', episodeSource: 'order' }]]),
+        highWater: new Map([['title:9|2024', 4], ['title:10|2024', 9]]),
+      }));
+
+      expect(plan.items[0].episode).toMatchObject({ season: 2024, episode: 5, code: 'S2024E05', source: 'order' });
+    });
+
+    it('plans every video movie-style into a Videos folder and leaves the title rows alone (P2)', async () => {
+      movieNameRenderer.renderMovieNames.mockResolvedValue(new Map([[ID, {
+        channelFolder: 'Chan', videoFolder: `Chan - Big Build - ${ID}`, stem: `Chan - Big Build [${ID}]`,
+      }]]));
+      classificationRows = [storedEpisode({ show_id: 9, season: 1, episode: 5, source: 'title', file_stem: `S01E05 - T [${ID}]` })];
+      videoRows = [videoRow(touch(`__TV/Series/Season 01/S01E05 - T [${ID}].mp4`))];
+      const VideoClassification = require('../../../models/videoclassification');
+
+      const plan = await planWith(titlesWith([[ID, titleRow()]]), 'Kids');
+
+      expect(plan.items.map((item) => [item.newVideoPath, item.episode])).toEqual([
+        [inDownloads('__Kids', 'Chan', `Chan - Big Build - ${ID}`, `Chan - Big Build [${ID}].mp4`), null],
+      ]);
+      expect(plan.totals).toMatchObject({ toVideos: 1, toShows: 0 });
+      // Only scopeOf's owner check reads classification rows, as before.
+      expect(VideoClassification.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs the same queries with title rows given as without them', async () => {
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+      const Video = require('../../../models/video');
+      const VideoClassification = require('../../../models/videoclassification');
+      const TvShow = require('../../../models/tvshow');
+      const counts = () => [Video.findAll, VideoClassification.findAll, TvShow.findOne, TvShow.findAll].map((mock) => mock.mock.calls.length);
+
+      await planner.planChannel({ channel: tvChannel, subFolder: 'TV' });
+      const without = counts();
+      jest.clearAllMocks();
+      await planWith(titlesWith([[ID, titleRow()]]));
+
+      expect(counts()).toEqual(without);
+    });
+
+    it('tells the title episodes in place, which a run neither moves nor holds, from the title episodes that move', async () => {
+      const DDD = 'ddddddddddd';
+      classificationRows = [
+        storedEpisode({ show_id: 9, season: 1, episode: 5, source: 'title', file_stem: `S01E05 - T [${ID}]` }),
+        storedEpisode({ youtube_id: SECOND, show_id: 9, season: 1, episode: 6, source: 'title', file_stem: `S01E06 - U [${SECOND}]` }),
+        storedEpisode({ youtube_id: DDD, show_id: 9, season: 1, episode: 7, source: 'title', file_stem: `S01E07 - V [${DDD}]` }),
+      ];
+      videoRows = [
+        videoRow(touch(`__TV/Series/Season 01/S01E05 - T [${ID}].mp4`)),
+        videoRow(touch(`__Kids/Chan/Chan - Second [${SECOND}].mp4`), { id: 2, youtubeId: SECOND }),
+        videoRow(touch('__TV/Chan/Season 2024/S2024E03151200 - C [ccccccccccc].mp4'), { id: 3, youtubeId: 'ccccccccccc' }),
+        // In the channel show's folder, but its row sends it to Series.
+        videoRow(touch(`__TV/Chan/Season 01/S01E07 - V [${DDD}].mp4`), { id: 4, youtubeId: DDD }),
+      ];
+      const titles = titlesWith([
+        [ID, titleRow()],
+        [SECOND, titleRow({ episode: 6, episodeTitle: 'U' })],
+        [DDD, titleRow({ episode: 7, episodeTitle: 'V' })],
+      ]);
+
+      const places = await planner.titleEpisodesInPlace('UC1', videoRows, titles);
+
+      expect(places).toEqual({ inPlace: new Set([1]), moving: new Set([2, 4]) });
+    });
+
+    it('reads nothing to tell title episodes apart for a channel without title shows', async () => {
+      const VideoClassification = require('../../../models/videoclassification');
+
+      await expect(planner.titleEpisodesInPlace('UC1', [videoRow(touch(`__TV/Chan/Season 2024/${STEM}.mp4`))], null))
+        .resolves.toEqual({ inPlace: new Set(), moving: new Set() });
+      expect(VideoClassification.findAll).not.toHaveBeenCalled();
+    });
+
+    it('retargets a title episode with a code that is not date-numbered', async () => {
+      videoRows = [videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`))];
+      const plan = await planWith(titlesWith([[ID, titleRow()]]));
+
+      const item = planner.retarget(plan.items[0], {
+        season: 1, episode: 6, dateNumbered: false, episodeTitle: 'T', fileStem: `S01E06 - T [${ID}]`,
+      }, seriesPath());
+
+      expect(item.newVideoPath).toBe(seriesPath('Season 01', `S01E06 - T [${ID}].mp4`));
+      expect(item.episode).toMatchObject({ code: 'S01E06', stored: true, titleNumbered: true, show: { id: 9 } });
+    });
+  });
+
+  describe('a channel without title shows (Review Focus 1)', () => {
+    // The queries a plan ran before title shows existed: they must not change.
+    const callCounts = () => {
+      const Video = require('../../../models/video');
+      const VideoClassification = require('../../../models/videoclassification');
+      const TvShow = require('../../../models/tvshow');
+      return {
+        videos: Video.findAll.mock.calls.length,
+        classifications: VideoClassification.findAll.mock.calls.length,
+        showFindOne: TvShow.findOne.mock.calls.length,
+        showFindAll: TvShow.findAll.mock.calls.length,
+      };
+    };
+
+    beforeEach(() => {
+      showRows = [activeShow()];
+      classificationRows = [storedEpisode({ youtube_id: SECOND, file_stem: `S2024E03151200 - Other [${SECOND}]` })];
+      videoRows = [
+        videoRow(touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`)),
+        videoRow(touch(`__TV/Chan/Season 2024/S2024E03151200 - Other [${SECOND}].mp4`), { id: 2, youtubeId: SECOND }),
+      ];
+    });
+
+    it('plans to a TV shows folder with the same queries as before', async () => {
+      await planTo('TV');
+
+      expect(callCounts()).toEqual({ videos: 1, classifications: 4, showFindOne: 1, showFindAll: 0 });
+    });
+
+    it('counts no upload-day episode, with no new query', async () => {
+      writeInfo(ID, { id: ID, title: 'Big Build', upload_date: '20240315' });
+
+      const plan = await planTo('TV');
+
+      expect(plan.totals.uploadDateOnly).toBe(0);
+      expect(callCounts()).toEqual({ videos: 1, classifications: 4, showFindOne: 1, showFindAll: 0 });
+    });
+
+    it('plans to a Videos folder with the same queries as before', async () => {
+      movieNameRenderer.renderMovieNames.mockResolvedValue(new Map([[ID, {
+        channelFolder: 'Chan', videoFolder: `Chan - Big Build - ${ID}`, stem: `Chan - Big Build [${ID}]`,
+      }]]));
+
+      await planTo('Kids', { ...channel, sub_folder: 'TV' });
+
+      expect(callCounts()).toEqual({ videos: 1, classifications: 2, showFindOne: 0, showFindAll: 0 });
+    });
+  });
+
   describe('retarget', () => {
     it('recomputes the files for the number the allocator stored', async () => {
       const videoPath = touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`);

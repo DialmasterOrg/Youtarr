@@ -102,6 +102,10 @@ To have Emby pick up files already on disk, right-click the library card and cho
 
 If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Emby), the TV library must be in that list. Otherwise new episodes wait for Emby's own scan. Leave the list empty and Youtarr refreshes every library.
 
+### Season names
+
+[Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the channel's TV shows folder, so the TV shows library you already have shows them. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder, and Emby shows them with the library settings above. Emby's metadata refresh lags its file scan: right after the first scan a named season can still read "Season 2", and in Youtarr's test the name showed after a second scan a minute later.
+
 ### One library per folder
 
 Emby shows a folder in one library only. A TV shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.

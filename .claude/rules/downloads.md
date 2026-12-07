@@ -55,6 +55,9 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 - A job whose action rejects while still Pending is marked `Error` by `jobModule.failUnstartedJob`, which waits for the launching scan to settle and scans again, so the queue never stalls behind it.
 - While a move of downloads holds `reorganizeLock`, `addOrUpdateJob` adds a download job Pending and `_startNextJob` starts no job; the lock's `released` event restarts the queue, because a download would write beside files being moved.
 - `hasPendingDownloadJobs()` exists because a move must not start while a download job waits: a queued job may carry an MP3 type chosen before a switch (`.claude/rules/reorganize.md`).
+- `jobModule.onBeforeNextJob` listeners are awaited before any job starts, queued or new, and a failing one never holds the queue. Title shows write deferred `complete.list` lines there, because a channel job counts archive lines from its start.
+- server.js flushes there only while `libraryLayouts.hasTvFolders()`, so an install without a TV shows folder runs no query per job; the startup flush is unconditional, for a removal left pending after the last TV shows folder went.
+- If title show filters cannot be read, the grouper leaves show-only channels out (`channelsLeftOut`), and `doChannelDownloads` never falls back to the single ungrouped job for groups limiting them: it would download those channels unfiltered.
 - `subscriptionImport` calls `startNextJob` when an import finishes: the import occupies the queue but completes outside the download path, so jobs queued meanwhile would otherwise stay Pending.
 - `jobAuxData` persists job.data minus videos (failed downloads, diagnoses, skip counts) in `Jobs.aux_data` at save and merges it back on startup load, so Download History detail survives restarts; failedVideos are capped at 1000.
 - `Channel Download All: <title>` jobs are exempt from the 6-hour absolute runtime cap, since large channels take days; the 30-minute activity timeout remains the hang guard.
@@ -91,6 +94,8 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 - `tempSpaceProbe` decides `temp-out-of-space`: explicit "No space left on device", or a `Conversion failed!` whose leftover temp files exceed the temp folder's free space (`fs.statfs`). Measured before any cleanup; never throws.
 - `cookiePlayerClients` adds `player_client=default,mweb,web_safari` whenever a cookies file is in play: YouTube's SABR-only experiment strips URLs from logged-in default clients, leaving 360p itag 18.
 - yt-dlp keeps only the last `--extractor-args` per extractor key, so that `player_client` is folded into any user `youtube:` token; a user-supplied `player_client` wins.
+- With the show-only switch a channel download passes one `--match-filter` per active title show, never one regex joined across shows: repeated group names or flags would crash yt-dlp mid-run.
+- Each per-show filter repeats the channel's own filters and members-only clause and adds only that show's exclude terms, so a term one show excludes never blocks another show.
 - `ytdlpCommandBuilder.buildMatchFilters` escapes only `'` and `&` in the channel title regex, because yt-dlp's `match_str` unescapes nothing else; the regex itself is evaluated with Python `re` (`.claude/rules/channels.md`).
 - Deno is installed in the container; yt-dlp picks it up from PATH for JS-heavy extractors.
 
@@ -137,6 +142,7 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 ## Archive and storage
 
 - `download/archiveAccess` coordinates archive-removing purges with `downloadExecutor.doDownload`: such purges are refused with 409 `archive-busy` while any download holds access, and new downloads wait for a running purge. Purges that keep archive entries can run during downloads.
+- An explicit download of an ignored video removes its archive line first; for a duplicate episode Youtarr suppressed, `noteArchiveLinesRemoved` queues the line again, and the post-processor's `noteDownloaded` drops that once the video downloads.
 - `archiveOnlyIds` finds ids in `complete.list` with no Videos row (yt-dlp would skip them). It requires only the ChannelVideo model, not the models index: `downloadModule.test.js` replaces model files with plain objects, and the index's association setup throws on them.
 - `storageUsage` is `SUM(file_size + audio_file_size)` over non-removed rows, never a disk walk; its `STORED_BYTES_SQL` fragment is shared with the oldest-first auto-removal queries so MP3-only videos count their real size.
 - `storageGuard`: optional `downloadPauseUsageLimit` and `downloadPauseMinFreeSpace` triggers, both off by default; a failed measurement never pauses (fail open). The usage SUM runs only when a usage limit is set; `GET /api/jobs/download-pause` opts in with `refresh({ includeUsage: true })`.

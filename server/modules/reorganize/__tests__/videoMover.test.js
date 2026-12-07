@@ -16,6 +16,8 @@ jest.mock('../../tvShows/episodeAllocator', () => ({
   ...jest.requireActual('../../tvShows/episodeAllocator'),
   assignDateEpisode: jest.fn(),
 }));
+jest.mock('../titlePending', () => ({ ...jest.requireActual('../titlePending'), storeNumber: jest.fn() }));
+jest.mock('../../tvShows/episodeConflicts', () => ({ recordDuplicate: jest.fn() }));
 jest.mock('../../videoInfoStore', () => {
   const actual = jest.requireActual('../../videoInfoStore');
   return {
@@ -170,7 +172,7 @@ describe('reorganize videoMover', () => {
     expect(fs.existsSync(item.nfoSources[0])).toBe(false);
     expect(fs.existsSync(sourceDir)).toBe(false);
     expect(assignDateEpisode).toHaveBeenCalledWith({
-      show, youtubeId: ID, channelId: 'UC1', info: item.episode.info, preferred: null,
+      show, youtubeId: ID, channelId: 'UC1', info: item.episode.info, preferred: null, planned: { season: 2024, episode: 3151200 },
     });
     expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({
       videoPath: item.newVideoPath,
@@ -189,6 +191,30 @@ describe('reorganize videoMover', () => {
     await mover.moveVideo(item, { show, showDir });
 
     expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ preferred: { season: 2024, episode: 3151200 } }));
+  });
+
+  // Uploads sharing a minute: the review numbered them by upload second, the
+  // run moves them in id order, and must store what the review listed.
+  it('asks the allocator for the number the plan gave a date-numbered episode', async () => {
+    const item = toTvItem();
+    item.episode = { ...item.episode, season: 2024, episode: 3151202 };
+    touch(item.oldVideoPath, 'video');
+    Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+    await mover.moveVideo(item, { show, showDir });
+
+    expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ planned: { season: 2024, episode: 3151202 } }));
+  });
+
+  it('asks for no planned number for an episode adopting its file\'s code', async () => {
+    const item = toTvItem();
+    item.episode = { ...item.episode, source: 'adopted', preferred: { season: 2024, episode: 3151200 } };
+    touch(item.oldVideoPath, 'video');
+    Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+    await mover.moveVideo(item, { show, showDir });
+
+    expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ preferred: { season: 2024, episode: 3151200 }, planned: null }));
   });
 
   it('asks the allocator nothing for an episode whose number is already stored', async () => {
@@ -656,6 +682,250 @@ describe('reorganize videoMover', () => {
     expect(fs.existsSync(showDir)).toBe(false);
     expect(assignDateEpisode).not.toHaveBeenCalled();
     expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({ episode: null }));
+  });
+
+  describe('an item that names its show', () => {
+    const TITLE_STEM = `S01E05 - T [${ID}]`;
+    let titlePending;
+    let episodeConflicts;
+    let titleDir;
+    let titleSeason;
+    let channelShow;
+    let titleShow;
+
+    // A title episode item as channelPlan builds it for a channel with title shows.
+    function toTitleItem({ stored = false } = {}) {
+      const planned = toTvItem({ stored });
+      return {
+        ...planned,
+        files: planned.files.map((file) => ({ ...file, to: path.join(titleSeason, `${TITLE_STEM}${path.extname(file.to)}`) })),
+        newVideoPath: path.join(titleSeason, `${TITLE_STEM}.mp4`),
+        episode: {
+          season: 1, episode: 5, code: 'S01E05', episodeTitle: 'T', fileStem: TITLE_STEM, source: 'title',
+          timestampSource: null, stored, preferred: null, info: planned.episode.info,
+          show: titleShow, titleNumbered: true, patternId: 21, channelShow,
+        },
+        flags: ['to-show'],
+      };
+    }
+
+    beforeEach(() => {
+      titlePending = require('../titlePending');
+      episodeConflicts = require('../../tvShows/episodeConflicts');
+      titleDir = at('__TV', 'Series');
+      titleSeason = path.join(titleDir, 'Season 01');
+      channelShow = { id: 5, key: 'channel:UC1', kind: 'channel', name: 'Chan', dir: showDir, channelId: 'UC1' };
+      titleShow = { id: 9, key: 'title:9', kind: 'title', name: 'Series', dir: titleDir, channelId: 'UC1' };
+      titlePending.storeNumber.mockResolvedValue({
+        season: 1, episode: 5, dateNumbered: false, episodeTitle: 'T', fileStem: TITLE_STEM,
+      });
+    });
+
+    it('stores a waiting title episode\'s number before the first file moves, then moves it into its show', async () => {
+      const item = toTitleItem();
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(titlePending.storeNumber).toHaveBeenCalledWith({
+        show: titleShow, youtubeId: ID, channelId: 'UC1', assignment: item.episode, patternId: 21,
+      });
+      expect(titlePending.storeNumber.mock.invocationCallOrder[0])
+        .toBeLessThan(fileOperations.moveFileNoClobber.mock.invocationCallOrder[0]);
+      expect(assignDateEpisode).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(titleSeason, `${TITLE_STEM}.mp4`), 'utf8')).toBe('video');
+      expect(Video.update).toHaveBeenCalledWith({ filePath: path.join(titleSeason, `${TITLE_STEM}.mp4`), audioFilePath: null }, expect.anything());
+    });
+
+    it('writes the episode NFO with the title show\'s name, whatever show the run passes', async () => {
+      const item = toTitleItem({ stored: true });
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(titlePending.storeNumber).not.toHaveBeenCalled();
+      expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({
+        episode: { showTitle: 'Series', season: 1, episode: 5, episodeTitle: 'T' },
+      }));
+    });
+
+    it('moves nothing, and leaves the files question open, when the waiting row changed meanwhile', async () => {
+      const item = toTitleItem();
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+      titlePending.storeNumber.mockRejectedValue(new Error(ROW_CHANGED));
+
+      const failure = mover.moveVideo(item, { show, showDir });
+
+      await expect(failure).rejects.toMatchObject({ message: ROW_CHANGED });
+      await expect(failure).rejects.not.toHaveProperty('filesMoved');
+      expect(fileOperations.moveFileNoClobber).not.toHaveBeenCalled();
+      expect(fs.readFileSync(item.oldVideoPath, 'utf8')).toBe('video');
+    });
+
+    it('keeps a video whose title episode another video took meanwhile in the channel\'s own show, as a duplicate', async () => {
+      const item = toTitleItem();
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+      titlePending.storeNumber.mockRejectedValue(Object.assign(new Error('taken'), {
+        code: 'EPISODE_TAKEN', holder: 'zzzzzzzzzzz', season: 1, episode: 5,
+      }));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(episodeConflicts.recordDuplicate).toHaveBeenCalledWith({
+        youtubeId: ID, channelId: 'UC1', showId: 9, season: 1, episode: 5, duplicateOf: 'zzzzzzzzzzz', downloaded: true,
+      });
+      // The run's channel show, not the one the plan named.
+      expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show, youtubeId: ID, channelId: 'UC1' }));
+      expect(episodeConflicts.recordDuplicate.mock.invocationCallOrder[0]).toBeLessThan(assignDateEpisode.mock.invocationCallOrder[0]);
+      // The channel show's number is stored and the files retargeted before any file moves.
+      expect(assignDateEpisode.mock.invocationCallOrder[0]).toBeLessThan(fileOperations.moveFileNoClobber.mock.invocationCallOrder[0]);
+      expect(new Set(fileOperations.moveFileNoClobber.mock.calls.map(([, to]) => path.dirname(to)))).toEqual(new Set([seasonDir]));
+      expect(fs.existsSync(titleDir)).toBe(false);
+      expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('video');
+      expect(Video.update).toHaveBeenCalledWith({ filePath: path.join(seasonDir, `${STEM}.mp4`), audioFilePath: null }, expect.anything());
+      expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({
+        episode: { showTitle: 'Chan', season: 2024, episode: 3151200, episodeTitle: 'Big Build' },
+      }));
+    });
+
+    // Its plan was a title-show number, which says nothing about the channel's own show.
+    it('numbers a date-numbered title episode another video took meanwhile from its upload time in the channel\'s own show', async () => {
+      const item = toTitleItem();
+      item.episode = { ...item.episode, season: 2024, episode: 3151230, source: 'date' };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+      titlePending.storeNumber.mockRejectedValue(Object.assign(new Error('taken'), {
+        code: 'EPISODE_TAKEN', holder: 'zzzzzzzzzzz', season: 2024, episode: 3151230,
+      }));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show, youtubeId: ID, planned: null }));
+    });
+
+    it('moves nothing when another video took the title episode and the run has no channel show', async () => {
+      const item = toTitleItem();
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+      titlePending.storeNumber.mockRejectedValue(Object.assign(new Error('taken'), {
+        code: 'EPISODE_TAKEN', holder: 'zzzzzzzzzzz', season: 1, episode: 5,
+      }));
+
+      const failure = mover.moveVideo(item, { show: null, showDir: null });
+
+      await expect(failure).rejects.toMatchObject({ message: COULD_NOT_MOVE });
+      await expect(failure).rejects.not.toHaveProperty('filesMoved');
+      expect([episodeConflicts.recordDuplicate.mock.calls.length, assignDateEpisode.mock.calls.length]).toEqual([0, 0]);
+      expect(fileOperations.moveFileNoClobber).not.toHaveBeenCalled();
+    });
+
+    it('records a planned duplicate before numbering it into the channel\'s own show', async () => {
+      const planned = toTvItem();
+      const item = {
+        ...planned,
+        episode: { ...planned.episode, show: channelShow, duplicate: { showId: 9, season: 1, episode: 5, duplicateOf: 'zzzzzzzzzzz' } },
+        flags: ['duplicate'],
+      };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(episodeConflicts.recordDuplicate).toHaveBeenCalledWith({
+        youtubeId: ID, channelId: 'UC1', showId: 9, season: 1, episode: 5, duplicateOf: 'zzzzzzzzzzz', downloaded: true,
+      });
+      expect(episodeConflicts.recordDuplicate.mock.invocationCallOrder[0]).toBeLessThan(assignDateEpisode.mock.invocationCallOrder[0]);
+      expect(fs.readFileSync(item.newVideoPath, 'utf8')).toBe('video');
+    });
+
+    it('numbers a channel show item into the run\'s show, whatever show the plan named', async () => {
+      const planned = toTvItem();
+      const named = { ...channelShow, id: 7, name: 'Named' };
+      const item = { ...planned, episode: { ...planned.episode, show: named } };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      await mover.moveVideo(item, { show, showDir });
+
+      expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show, channelId: 'UC1' }));
+      expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({
+        episode: expect.objectContaining({ showTitle: 'Chan' }),
+      }));
+    });
+
+    it('numbers a channel show item into the show it names when the caller passes none', async () => {
+      const planned = toTvItem();
+      const named = { ...channelShow, id: 7, name: 'Named' };
+      const item = { ...planned, episode: { ...planned.episode, show: named } };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      await mover.moveVideo(item);
+
+      expect(assignDateEpisode).toHaveBeenCalledWith(expect.objectContaining({ show: named, channelId: 'UC1' }));
+      expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({
+        episode: expect.objectContaining({ showTitle: 'Named' }),
+      }));
+    });
+
+    it('refuses a channel show item when the run has no show, whatever show the plan named', async () => {
+      const planned = toTvItem();
+      const item = { ...planned, episode: { ...planned.episode, show: { ...channelShow, id: 8 } } };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      const failure = mover.moveVideo(item, { show: null, showDir: null });
+
+      await expect(failure).rejects.toThrow(/show could not be found/);
+      await expect(failure).rejects.not.toHaveProperty('filesMoved');
+      expect(assignDateEpisode).not.toHaveBeenCalled();
+      expect(fs.readFileSync(item.oldVideoPath, 'utf8')).toBe('video');
+    });
+
+    it('refuses an item whose show is not stored yet, before touching anything', async () => {
+      const item = toTitleItem();
+      item.episode.show = { ...titleShow, id: null };
+      touch(item.oldVideoPath, 'video');
+      Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+      const failure = mover.moveVideo(item, { show, showDir });
+
+      await expect(failure).rejects.toThrow(/show could not be found/);
+      await expect(failure).rejects.not.toHaveProperty('filesMoved');
+      expect(titlePending.storeNumber).not.toHaveBeenCalled();
+    });
+  });
+
+  // A channel without title shows whose channel show row is retired: the plan
+  // would revive it, the run finds no active show. Nothing moves, as before.
+  it('refuses the videos of a channel whose show is retired, as before title shows', async () => {
+    const TvShow = require('../../../models/tvshow');
+    const VideoClassification = require('../../../models/videoclassification');
+    const retired = { id: 8, channel_id: 'UC1', kind: 'channel', name: 'Chan', folder_name: 'Chan', library_folder: 'TV', retired_at: new Date() };
+    TvShow.findOne.mockImplementation(async ({ where }) => (where.retired_at === null ? null : retired));
+    TvShow.findAll.mockResolvedValue([]);
+    VideoClassification.findAll.mockResolvedValue([]);
+    require('../../tvShows/libraryLayouts').noteFolder('TV', 'tv');
+    const videoPath = touch(path.join(sourceDir, `Chan - Big Build [${ID}].mp4`), 'video');
+    fs.writeFileSync(infoPath(), JSON.stringify({ id: ID, title: 'Big Build', timestamp: TIMESTAMP }));
+    Video.findAll.mockResolvedValue([videoRow(videoPath)]);
+    Video.findByPk.mockResolvedValue(videoRow(videoPath));
+    const plan = await require('../channelPlan').planChannel({
+      channel: { channel_id: 'UC1', title: 'Chan', folder_name: 'Chan', sub_folder: 'TV' }, subFolder: 'TV',
+    });
+    expect(plan.show).toMatchObject({ action: 'revive', id: 8 });
+
+    const failure = mover.moveVideo(plan.items[0], { show: null, showDir: null });
+
+    await expect(failure).rejects.toThrow('The video\'s show could not be found.');
+    await expect(failure).rejects.not.toHaveProperty('filesMoved');
+    expect(assignDateEpisode).not.toHaveBeenCalled();
+    expect(fileOperations.moveFileNoClobber).not.toHaveBeenCalled();
+    expect(fs.readFileSync(videoPath, 'utf8')).toBe('video');
   });
 
   // A show folder renamed only in case on a case-insensitive filesystem: both

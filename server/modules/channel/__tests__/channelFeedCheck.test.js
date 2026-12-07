@@ -9,6 +9,8 @@ jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoMo
 jest.mock('../../configModule', () => mockFactories.mockConfigModule());
 jest.mock('../../../db', () => mockFactories.mockDb());
 jest.mock('../../youtubeApi', () => mockFactories.mockYoutubeApi());
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
+jest.mock('../../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
 jest.mock('../../youtubeExistenceCheck', () => ({ lookup: jest.fn() }));
 jest.mock('../../ytDlpRunner', () => ({ run: jest.fn() }));
 jest.mock('../../download/ytdlpCommandBuilder', () => ({ buildMetadataFetchArgs: jest.fn() }));

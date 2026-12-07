@@ -1,6 +1,7 @@
 /**
  * Runs moves of downloaded files: a channel switching between Videos and TV
- * show (or to another TV shows folder), and the main folder move. One at a
+ * show (or to another TV shows folder), a change to a channel's title shows,
+ * and the main folder move. One at a
  * time under reorganizeLock, and only while no download job runs or waits,
  * no task that reads or writes downloaded files runs, and the downloads
  * folder looks available.
@@ -13,8 +14,9 @@
  * a restart interrupted holds the lock from startup and is resumed once
  * nothing else blocks it.
  *
- * The channel parts are in channelRun, the main folder parts in
- * mainFolderRun, the progress broadcasts in progressReporter.
+ * The channel parts are in channelRun (a title show move is a channel run
+ * with its own save step, titleRun), the main folder parts in mainFolderRun,
+ * the progress broadcasts in progressReporter.
  */
 
 const fs = require('fs');
@@ -30,18 +32,23 @@ const { SCHEDULES } = require('../scheduleConfig');
 const { isDownloadJob } = require('../download/jobTypes');
 const { buildSubfolderSegment } = require('../filesystem/pathBuilder');
 const { HEALTHCHECK_FILE_PREFIX } = require('../filesystem/constants');
+const { LAYOUT_TV } = require('../tvShows/constants');
 const reorganizeLock = require('./reorganizeLock');
 const runStore = require('./runStore');
 const { scopeOf } = require('./channelPlan');
 const channelRun = require('./channelRun');
 const mainFolderRun = require('./mainFolderRun');
+const titleRun = require('./titleRun');
 const { ProgressReporter } = require('./progressReporter');
 const { finishServers } = require('./followUp');
 const {
-  KIND_CHANNEL, KIND_MAIN_FOLDER, KINDS, RUN_STATUS,
+  KIND_CHANNEL, KIND_MAIN_FOLDER, KIND_TITLE_SHOWS, KINDS, CHANNEL_KINDS, RUN_STATUS,
 } = require('./constants');
 
 const { requestError } = channelRun;
+const isChannelKind = (kind) => CHANNEL_KINDS.includes(kind);
+// A run plans with the title rows as stored: the saved settings are the plan.
+const storedTitlesOf = (channel) => titleRun.titlesOf(channel, { asStored: true });
 
 const REASONS = Object.freeze({
   STARTING: 'starting',
@@ -61,6 +68,7 @@ const MESSAGES = Object.freeze({
   // Stored in place of an error's own text, which can name container paths.
   stopped: 'The move stopped before it finished. See Youtarr\'s log for the cause, then use Retry.',
   saveFailed: 'Youtarr could not save the channel\'s folder. See Youtarr\'s log.',
+  showsSaveFailed: 'Youtarr could not save the shows. See Youtarr\'s log.',
   complete: 'This move is already complete.',
 });
 // Scheduled tasks that read or write downloaded files or their rows.
@@ -84,7 +92,7 @@ const userText = (err, fallback) => (isUserFacing(err) ? err.message : fallback)
 
 function assertChangeShape(change) {
   if (!change || typeof change !== 'object' || Array.isArray(change)) throw requestError('change must be an object', 400);
-  if (!KINDS.includes(change.kind)) throw requestError('change.kind must be "channel" or "mainFolder"', 400);
+  if (!KINDS.includes(change.kind)) throw requestError('change.kind must be "channel", "mainFolder" or "titleShows"', 400);
 }
 
 const channelJob = (channel, subFolder) => ({
@@ -105,7 +113,7 @@ const mainFolderJob = (target, tvFolder) => ({
 // every video of each channel, since deletes ask the lock by video id and a
 // plan can take minutes; everything for a main folder move.
 async function lockScope(moves) {
-  if (moves.some((move) => move.kind !== KIND_CHANNEL)) return { everything: true };
+  if (moves.some((move) => !isChannelKind(move.kind))) return { everything: true };
   const videos = (await Promise.all(moves.map((move) => scopeOf(move.channelId)))).flat();
   return {
     channelIds: moves.map((move) => move.channelId),
@@ -159,7 +167,7 @@ function carriedDetail(detail) {
 // and for a main folder move the servers recorded before files first moved
 // (recorded again now, they could read moved files as the downloads folder).
 function retryDetail(prior) {
-  const detail = prior.kind === KIND_CHANNEL ? carriedDetail(prior.detail) : {};
+  const detail = isChannelKind(prior.kind) ? carriedDetail(prior.detail) : {};
   detail.movedBefore = (prior.moved || 0) + (Number(prior.detail.movedBefore) || 0);
   if (prior.kind === KIND_MAIN_FOLDER && Array.isArray(prior.detail.servers)) detail.servers = prior.detail.servers;
   return detail;
@@ -260,20 +268,21 @@ class ReorganizeRunner {
   /**
    * What a change would move, without moving anything.
    * @param {Object} change - { kind: 'channel', channelId, layout, folder? }, { kind: 'channel', channelId,
-   *   subFolder } or { kind: 'mainFolder', tvFolder }
-   * @returns {Promise<Object>} Preview; throws 400 or 404 (err.status)
+   *   subFolder }, { kind: 'titleShows', channelId, shows, overrides? } or { kind: 'mainFolder', tvFolder }
+   * @returns {Promise<Object>} Preview; throws 400, 404 or the title show save's refusal (err.status)
    */
   async preview(change) {
     assertChangeShape(change);
-    const preview = change.kind === KIND_CHANNEL
-      ? await channelRun.previewChannel(change)
-      : await mainFolderRun.previewMainFolder(change);
+    let preview;
+    if (change.kind === KIND_CHANNEL) preview = await channelRun.previewChannel(change, { titlesOf: titleRun.titlesOf });
+    else if (change.kind === KIND_TITLE_SHOWS) preview = await titleRun.previewTitleShows(change);
+    else preview = await mainFolderRun.previewMainFolder(change);
     return { ...preview, blocked: await this.blocker() };
   }
 
   /**
-   * Start a move. A channel's folder is saved before this answers; the files
-   * move in the background.
+   * Start a move. A channel's folder (or its title shows) is saved before this
+   * answers; the files move in the background.
    * @param {Object} change - See preview
    * @returns {Promise<{runId: number}>} Throws 400, 404, 409 with `code` (the blocker's reason), or
    *   the refused save's status, message and code
@@ -288,6 +297,11 @@ class ReorganizeRunner {
         to: channelRun.destinationFolderOf(subFolder),
       };
       return this._begin(channelJob(channel, subFolder), { save: true, detail });
+    }
+    if (change.kind === KIND_TITLE_SHOWS) {
+      const { channel, rawShows, rawOverrides } = await titleRun.resolveTitleChange(change);
+      const folder = channelRun.destinationFolderOf(channel.sub_folder);
+      return this._begin(titleRun.titleJob(channel, { rawShows, rawOverrides }), { save: true, detail: { from: folder, to: folder } });
     }
     const { target, tvFolder } = await mainFolderRun.resolveMainFolderChange(change);
     return this._begin(mainFolderJob(target, tvFolder), { save: false, detail: {} });
@@ -309,10 +323,10 @@ class ReorganizeRunner {
   }
 
   async _jobFromRun(run) {
-    if (run.kind === KIND_CHANNEL) {
+    if (isChannelKind(run.kind)) {
       const channel = await Channel.findOne({ where: { channel_id: run.scope } });
       if (!channel) throw requestError('Channel not found', 404);
-      return channelJob(channel, channel.sub_folder);
+      return run.kind === KIND_TITLE_SHOWS ? titleRun.titleJob(channel) : channelJob(channel, channel.sub_folder);
     }
     const { target, tvFolder } = run.detail;
     if (run.kind !== KIND_MAIN_FOLDER || !target || !tvFolder) throw requestError('This move cannot be retried.', 400);
@@ -347,9 +361,15 @@ class ReorganizeRunner {
       reorganizeLock.release(token);
       throw err;
     }
-    if (save) await this._saveChannelFolder(run, token, job);
+    if (save) await this._save(run, token, job);
     logger.info({ runId: run.id, kind: job.kind, scope: job.scope }, 'Started a move of downloaded files');
-    this._execute(run, token, job).catch((err) => {
+    // A channel saved into a TV shows folder has its videos classified for
+    // its title shows again before the plan (videos downloaded while it rested as Videos).
+    const reclassify = save && job.kind === KIND_CHANNEL && channelRun.destinationFolderOf(job.subFolder).layout === LAYOUT_TV;
+    const running = reclassify
+      ? titleRun.reclassifyAfterSave(job.channelId).then(() => this._execute(run, token, job))
+      : this._execute(run, token, job);
+    running.catch((err) => {
       logger.error({ err, runId: run.id }, 'A move of downloaded files failed');
     });
     return { runId: run.id };
@@ -358,19 +378,24 @@ class ReorganizeRunner {
   // Before start answers: a refused save ends the run failed (marked, so it
   // hides no earlier unmoved run), frees the lock and rejects the start with
   // the save's status, message and code. Nothing was switched: no video counts.
-  async _saveChannelFolder(run, token, job) {
+  // A title show job saves through its own save; a channel job saves its folder.
+  async _save(run, token, job) {
     try {
-      await channelRun.saveChannelFolder({
-        run,
-        channel: job.channel,
-        subFolder: job.subFolder,
-        saveSettings: (subFolder) => this.deps.channelSettingsModule.updateChannelSettings(
-          job.channelId, { sub_folder: subFolder }, { reorganizing: true }
-        ),
-      });
+      if (job.save) {
+        await job.save(job);
+      } else {
+        await channelRun.saveChannelFolder({
+          run,
+          channel: job.channel,
+          subFolder: job.subFolder,
+          saveSettings: (subFolder) => this.deps.channelSettingsModule.updateChannelSettings(
+            job.channelId, { sub_folder: subFolder }, { reorganizing: true }
+          ),
+        });
+      }
     } catch (err) {
       logger.warn({ err, runId: run.id, channelId: job.channelId }, 'Could not save the channel folder of a move');
-      const text = userText(err, MESSAGES.saveFailed);
+      const text = userText(err, job.kind === KIND_TITLE_SHOWS ? MESSAGES.showsSaveFailed : MESSAGES.saveFailed);
       await this._close(run, RUN_STATUS.FAILED, text, { saveRefused: true });
       reorganizeLock.release(token);
       throw Object.assign(requestError(text, err.status || 500, err.code || null), { cause: err });
@@ -385,7 +410,7 @@ class ReorganizeRunner {
     let status;
     let error = null;
     try {
-      result = job.kind === KIND_CHANNEL
+      result = isChannelKind(job.kind)
         ? await this._runChannel(run, token, job, progress)
         : await mainFolderRun.runMainFolder({
           run,
@@ -441,7 +466,7 @@ class ReorganizeRunner {
   // videos now in them refreshed, as the run would have done.
   async _withPartBeforeRestart(run, job, result) {
     try {
-      const earlier = job.kind === KIND_CHANNEL
+      const earlier = isChannelKind(job.kind)
         ? await channelRun.movedByChannelMove(run, job.channelId)
         : await mainFolderRun.movedByMainFolderMove(job.target);
       return {
@@ -461,7 +486,7 @@ class ReorganizeRunner {
     try {
       return (job ? job.kind : run.kind) === KIND_MAIN_FOLDER
         ? { videoIds: await mainFolderRun.videosLeftInMainFolder(), fromPlan: true }
-        : await channelRun.videosLeftToMove(run.scope);
+        : await channelRun.videosLeftToMove(run.scope, { titlesOf: storedTitlesOf });
     } catch (err) {
       logger.warn({ err, runId: run.id }, 'Could not count the videos a move left behind');
       return null;
@@ -476,7 +501,7 @@ class ReorganizeRunner {
   async _countLeft(run, job, { counted = [], known = null } = {}) {
     try {
       if ((job ? job.kind : run.kind) === KIND_MAIN_FOLDER) return await mainFolderRun.unitsLeftInMainFolder();
-      const left = known || await channelRun.videosLeftToMove(run.scope);
+      const left = known || await channelRun.videosLeftToMove(run.scope, { titlesOf: storedTitlesOf });
       const already = new Set(counted);
       const remaining = left.videoIds.filter((videoId) => !already.has(videoId)).length;
       return remaining === 0 && !left.fromPlan ? 1 : remaining;
@@ -496,6 +521,7 @@ class ReorganizeRunner {
         videoIds: videos.map((video) => video.id),
         youtubeIds: videos.map((video) => video.youtubeId),
       }),
+      titlesOf: storedTitlesOf,
     });
   }
 
@@ -699,7 +725,8 @@ class ReorganizeRunner {
     return {
       running,
       runId: running && active ? active.runId : null,
-      unmoved: await runStore.unmovedFor(KIND_CHANNEL, channelId),
+      // A channel move and a title show move of the channel: the latest decides.
+      unmoved: await runStore.unmovedFor([...CHANNEL_KINDS], channelId),
     };
   }
 }

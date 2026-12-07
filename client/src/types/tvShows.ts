@@ -95,7 +95,8 @@ export interface FolderDeletion {
 export interface LibraryFolderDetail {
   name: string;
   layout: LibraryLayout;
-  channels: Array<{ channelId: string; name: string; videoCount: number }>;
+  /** titleShows: the channel's active title shows, on a TV shows folder only */
+  channels: Array<{ channelId: string; name: string; videoCount: number; titleShows?: number }>;
   followers: { count: number; sample: string[] };
   playlists: Array<{ playlistId: string; name: string; videoCount: number }>;
   example: LibraryFolderExample | null;

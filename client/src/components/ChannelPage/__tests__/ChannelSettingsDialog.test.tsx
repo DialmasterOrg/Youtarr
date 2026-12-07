@@ -7,7 +7,8 @@ import { useConfig } from '../../../hooks/useConfig';
 import { DEFAULT_CONFIG } from '../../../config/configSchema';
 import { ChannelTvState } from '../../../types/tvShows';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
-import type { ChannelReorganizePreview, ReorganizeRun } from '../../../types/reorganize';
+import type { ChannelReorganizePreview, ReorganizeRun, TitleShowsReorganizePreview } from '../../../types/reorganize';
+import type { ChannelTitleShows, TitleShow } from '../../../types/titleShows';
 import WebSocketContext from '../../../contexts/WebSocketContext';
 import { createMockWebSocketContext, deliverSocketMessage } from '../../../test-utils';
 
@@ -51,6 +52,7 @@ const mockUseConfig = useConfig as jest.MockedFunction<typeof useConfig>;
 
 const LIBRARY_CHECK_URL = '/api/library-folders/check';
 const noServersCheck: LibraryCheckResponse = { servers: [], folders: [] };
+const noShows: ChannelTitleShows = { tvChannel: false, libraryFolder: null, shows: [], conflicts: [], showOnlyDownloads: false };
 
 describe('ChannelSettingsDialog', () => {
   const mockOnClose = jest.fn();
@@ -133,7 +135,7 @@ describe('ChannelSettingsDialog', () => {
     mockAxios.post.mockReset();
     mockAxios.get.mockReset();
     mockAxios.get.mockImplementation((url: string) => Promise.resolve({
-      data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : videosTvState,
+      data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.endsWith('/tv/shows') ? noShows : videosTvState,
     }));
     mockAxios.put.mockReset();
     mockAxios.isAxiosError.mockReturnValue(false);
@@ -2186,7 +2188,7 @@ describe('ChannelSettingsDialog', () => {
       await openSettingsSection('TV Show');
 
       await waitFor(() => {
-        expect(mockAxios.get).toHaveBeenCalledTimes(1);
+        expect((mockAxios.get.mock.calls as Array<[string]>).filter(([url]) => url === '/api/channels/channel123/tv')).toHaveLength(1);
       });
       expect(mockAxios.get).toHaveBeenCalledWith('/api/channels/channel123/tv', {
         headers: { 'x-access-token': 'test-token' },
@@ -2212,7 +2214,7 @@ describe('ChannelSettingsDialog', () => {
 
       test('opening TV Show for a TV channel requests the check for its folder once', async () => {
         mockAxios.get.mockImplementation((url: string) => Promise.resolve({
-          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : tvTvState,
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.endsWith('/tv/shows') ? noShows : tvTvState,
         }));
         loadSettings({ sub_folder: 'TV Shows' });
         await renderLoaded();
@@ -2232,7 +2234,7 @@ describe('ChannelSettingsDialog', () => {
 
       test('leaving the TV Show section of a TV channel does not check again', async () => {
         mockAxios.get.mockImplementation((url: string) => Promise.resolve({
-          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : tvTvState,
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.endsWith('/tv/shows') ? noShows : tvTvState,
         }));
         loadSettings({ sub_folder: 'TV Shows' });
         await renderLoaded();
@@ -2376,9 +2378,13 @@ describe('ChannelSettingsDialog', () => {
 
     test('after a refused switch from the setup form, offers the new TV folder instead of the form', async () => {
       const refusal = 'Wait for the current download to finish before switching this channel between Videos and TV show.';
-      mockAxios.get
-        .mockResolvedValueOnce({ data: { ...videosTvState, tvFolders: [] } })
-        .mockResolvedValueOnce({ data: videosTvState });
+      const queuedTvStates = [{ ...videosTvState, tvFolders: [] }, videosTvState];
+      const answerDefault = mockAxios.get.getMockImplementation();
+      mockAxios.get.mockImplementation((url: string, ...rest: unknown[]) => (
+        url === '/api/channels/channel123/tv' && queuedTvStates.length > 0
+          ? Promise.resolve({ data: queuedTvStates.shift() })
+          : answerDefault(url, ...rest)
+      ));
       mockAxios.put
         .mockRejectedValueOnce({ response: { status: 409, data: { error: refusal } } })
         .mockResolvedValueOnce({
@@ -2393,7 +2399,7 @@ describe('ChannelSettingsDialog', () => {
 
       expect(await screen.findByText(refusal)).toBeInTheDocument();
       expect(mockCreateSubfolder).toHaveBeenCalledWith('TV Shows', 'tv');
-      expect(mockAxios.get).toHaveBeenCalledTimes(2);
+      expect((mockAxios.get.mock.calls as Array<[string]>).filter(([url]) => url === '/api/channels/channel123/tv')).toHaveLength(2);
       expect(mockAxios.get).toHaveBeenLastCalledWith('/api/channels/channel123/tv', {
         headers: { 'x-access-token': 'test-token' },
       });
@@ -2540,7 +2546,8 @@ describe('ChannelSettingsDialog', () => {
 
       const mockMoveRoutes = (tvState: ChannelTvState, run: ReorganizeRun = MOVE_RUN) => {
         mockAxios.get.mockImplementation((url: string) => Promise.resolve({
-          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.startsWith('/api/tv/reorganize/runs/') ? run : tvState,
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.startsWith('/api/tv/reorganize/runs/') ? run
+            : url.endsWith('/tv/shows') ? noShows : tvState,
         }));
         mockAxios.post.mockImplementation((url: string) => {
           if (url === '/api/tv/reorganize/preview') return Promise.resolve({ data: MOVE_PREVIEW });
@@ -2885,6 +2892,402 @@ describe('ChannelSettingsDialog', () => {
             expect(screen.queryByRole('dialog', { name: 'Channel Settings', hidden: true })).not.toBeInTheDocument();
           });
           expect(screen.getByRole('dialog', { name: 'Move of Test Channel' })).toBeInTheDocument();
+        });
+      });
+    });
+
+    describe('shows block', () => {
+      const SHOWS_URL = '/api/channels/channel123/tv/shows';
+      const NEEDS_TV_LINE = 'Shows need this channel to be a TV show. Switch it to TV show above first.';
+      const PLEX_HINT = /uses the Plex NFO Series agent with "Use season titles" on/;
+      const SHOW_3: TitleShow = {
+        id: 3, name: 'Show 3', folderName: 'Show 3', libraryFolder: 'TV Shows', position: 0, retired: false, excludeTerms: [],
+        seasonNames: {}, counts: { episodes: 4, downloaded: 2, duplicates: 0, unsupported: 0 },
+        patterns: [{ text: 'Ep {episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title', compiledRegex: 'x' }],
+      };
+      const showsOf = (overrides: Partial<ChannelTitleShows> = {}): ChannelTitleShows => ({
+        tvChannel: true, libraryFolder: 'TV Shows', shows: [], conflicts: [], showOnlyDownloads: false, ...overrides,
+      });
+
+      const mockShowRoutes = (tvState: ChannelTvState, shows: ChannelTitleShows) => {
+        mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+          data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url === SHOWS_URL ? shows : tvState,
+        }));
+      };
+      const reads = (target: string) => (mockAxios.get.mock.calls as Array<[string]>).filter(([url]) => url === target).length;
+
+      test('visiting every section but TV Show requests no shows', async () => {
+        loadSettings();
+        await renderLoaded();
+
+        for (const section of ['General', 'Filters', 'Ratings', 'Tags', 'Auto-Removal'] as const) {
+          await openSettingsSection(section);
+        }
+
+        const axiosUrls = [...mockAxios.get.mock.calls, ...mockAxios.post.mock.calls, ...mockAxios.put.mock.calls]
+          .map(([url]) => String(url));
+        expect(axiosUrls.filter((url) => url.includes('/tv/shows'))).toEqual([]);
+      });
+
+      test('a Videos channel without shows costs one shows request and says shows need a TV show', async () => {
+        mockShowRoutes(videosTvState, showsOf({ tvChannel: false, libraryFolder: null }));
+        loadSettings();
+        await renderLoaded();
+
+        await openSettingsSection('TV Show');
+
+        expect(await screen.findByText(NEEDS_TV_LINE)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Add show' })).not.toBeInTheDocument();
+        expect(reads(SHOWS_URL)).toBe(1);
+      });
+
+      test('a TV channel lists its shows in its TV shows folder under the switch', async () => {
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+
+        await openSettingsSection('TV Show');
+
+        expect(await screen.findByText('__TV Shows/Show 3')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Add show' })).toBeEnabled();
+        expect(screen.getByText('Episodes go to __TV Shows/Test Channel/Season YYYY/')).toBeInTheDocument();
+      });
+
+      test("a show change that moves downloaded videos opens the dialog's review of its change", async () => {
+        const change = { kind: 'titleShows' as const, channelId: 'channel123', shows: [], overrides: [] };
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3, { ...SHOW_3, id: 5, name: 'Show 5', retired: true }] }));
+        mockAxios.post.mockImplementation((url: string) => {
+          if (url === `${SHOWS_URL}/5/restore`) {
+            return Promise.reject({ response: { status: 409, data: {
+              error: 'Downloaded videos of this channel move with this change. Review the move first.', code: 'REORGANIZE_REQUIRED', change,
+            } } });
+          }
+          return new Promise(() => undefined);
+        });
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+
+        await user.click(await screen.findByRole('button', { name: 'Restore Show 5' }));
+
+        expect(await screen.findByRole('dialog', { name: 'Review the move' })).toBeInTheDocument();
+        expect(mockAxios.post).toHaveBeenCalledWith(
+          '/api/tv/reorganize/preview',
+          { change },
+          { headers: { 'x-access-token': 'test-token' } }
+        );
+      });
+
+      test('when a show move of this channel ends, the TV state and the shows load again', async () => {
+        const socket = createMockWebSocketContext();
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        render(
+          <WebSocketContext.Provider value={socket}>
+            <ChannelSettingsDialog {...defaultProps} />
+          </WebSocketContext.Provider>
+        );
+        await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+        await openSettingsSection('TV Show');
+        await screen.findByText('__TV Shows/Show 3');
+        const tvBefore = reads('/api/channels/channel123/tv');
+        const showsBefore = reads(SHOWS_URL);
+
+        act(() => deliverSocketMessage(socket, {
+          type: 'reorganizeProgress',
+          payload: { runId: 4, kind: 'titleShows', scope: 'channel123', label: 'Test Channel', status: 'completed', total: 2, moved: 2, failed: 0 },
+        }));
+
+        await waitFor(() => expect([reads('/api/channels/channel123/tv'), reads(SHOWS_URL)]).toEqual([tvBefore + 1, showsBefore + 1]));
+      });
+
+      test('the show editor says how Plex shows season names when Plex is connected', async () => {
+        mockUseConfig.mockReturnValue(buildUseConfigResult({ plexIP: '192.168.1.20', plexApiKey: 'plex-key' }));
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+
+        await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+
+        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+      });
+
+      test('the show editor says nothing about Plex without a Plex API key', async () => {
+        mockUseConfig.mockReturnValue(buildUseConfigResult({ plexIP: '192.168.1.20', plexApiKey: '' }));
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+
+        await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+
+        expect(await screen.findByRole('dialog', { name: 'Edit Show 3' })).toBeInTheDocument();
+        expect(screen.queryByText(PLEX_HINT)).not.toBeInTheDocument();
+      });
+
+      test('reopening after closing on TV Show requests nothing under /tv while General shows', async () => {
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        const view = render(<ChannelSettingsDialog {...defaultProps} />);
+        await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument());
+        await openSettingsSection('TV Show');
+        await screen.findByText('__TV Shows/Show 3');
+        view.rerender(<ChannelSettingsDialog {...defaultProps} open={false} />);
+        const showsBefore = reads(SHOWS_URL);
+        const tvBefore = reads('/api/channels/channel123/tv');
+        loadSettings({ sub_folder: 'TV Shows' });
+
+        view.rerender(<ChannelSettingsDialog {...defaultProps} open />);
+
+        expect(await screen.findByLabelText('Subfolder')).toBeInTheDocument();
+        expect([reads(SHOWS_URL) - showsBefore, reads('/api/channels/channel123/tv') - tvBefore]).toEqual([0, 0]);
+      });
+
+      test('the show editor says how Plex shows season names with a Plex URL saved in the settings', async () => {
+        const configResult = buildUseConfigResult({ plexIP: '', plexApiKey: 'plex-key' });
+        mockUseConfig.mockReturnValue({
+          ...configResult,
+          config: { ...configResult.config, plexUrl: 'http://plex.local:32400' } as typeof configResult.config,
+        });
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+
+        await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+
+        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+      });
+
+      test('the show editor says how Plex shows season names when PLEX_URL manages Plex', async () => {
+        const configResult = buildUseConfigResult({ plexIP: '', plexApiKey: 'plex-key' });
+        mockUseConfig.mockReturnValue({ ...configResult, isPlatformManaged: { ...configResult.isPlatformManaged, plexUrl: true } });
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+
+        await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+
+        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+      });
+
+      test('the footer reads Cancel before any show change', async () => {
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        await openSettingsSection('TV Show');
+
+        await screen.findByText('__TV Shows/Show 3');
+
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+      });
+
+      test('the footer reads Close after a saved show change', async () => {
+        mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+        mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+        mockAxios.put.mockImplementation((url: string) => (url === `${SHOWS_URL}/3`
+          ? Promise.resolve({ data: showsOf({ shows: [SHOW_3] }) })
+          : new Promise(() => undefined)));
+        loadSettings({ sub_folder: 'TV Shows' });
+        await renderLoaded();
+        const user = await openSettingsSection('TV Show');
+        await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+
+        await user.click(await screen.findByRole('button', { name: 'Save show' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Show 3' })).not.toBeInTheDocument());
+        expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+        // That caption sits under the Videos / TV show switch: it is for a saved layout or folder only.
+        expect(screen.queryByText('Saved.')).not.toBeInTheDocument();
+      });
+
+      describe('a show save that needs a move, and its review', () => {
+        const REQUIRED = { error: 'Downloaded videos of this channel move with this change. Review the move first.', code: 'REORGANIZE_REQUIRED' };
+        const change = { kind: 'titleShows' as const, channelId: 'channel123', shows: [], overrides: [] };
+        const refusal = () => Promise.reject({ response: { status: 409, data: { ...REQUIRED, change } } });
+        const pending = () => new Promise(() => undefined);
+
+        const cancelReview = async (user: ReturnType<typeof userEvent.setup>) => {
+          const review = await screen.findByRole('dialog', { name: 'Review the move' });
+          await user.click(within(review).getByRole('button', { name: 'Cancel' }));
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Review the move' })).not.toBeInTheDocument());
+        };
+
+        test('cancelled after an Add, reopens the editor with every typed value', async () => {
+          mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+          mockAxios.post.mockImplementation((url: string) => (url === SHOWS_URL ? refusal() : pending()));
+          loadSettings({ sub_folder: 'TV Shows' });
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'Add show' }));
+          await user.type(await screen.findByLabelText('Show name'), 'Metal');
+          await user.type(screen.getByLabelText('Folder name'), 'Metal Folder');
+          await user.type(screen.getByLabelText('Pattern 1'), 'Metal Ep');
+          await user.type(screen.getByLabelText('Exclude titles containing'), 'Clip');
+          await user.click(screen.getByRole('button', { name: 'Name a season' }));
+          await user.type(screen.getByLabelText('Name of season 1'), 'Fury');
+          await user.click(screen.getByRole('button', { name: 'Save show' }));
+
+          await cancelReview(user);
+
+          expect(await screen.findByRole('dialog', { name: 'Add a show' })).toBeInTheDocument();
+          expect(screen.getByLabelText('Show name')).toHaveValue('Metal');
+          expect(screen.getByLabelText('Folder name')).toHaveValue('Metal Folder');
+          expect(screen.getByLabelText('Pattern 1')).toHaveValue('Metal Ep');
+          expect(screen.getByLabelText('Exclude titles containing')).toHaveValue('Clip');
+          expect(screen.getByLabelText('Name of season 1')).toHaveValue('Fury');
+        });
+
+        test('cancelled after an Edit, reopens that show with the changes, and saving sends the same request again', async () => {
+          mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3] }));
+          mockAxios.post.mockImplementation(pending);
+          mockAxios.put.mockImplementation((url: string) => (url === `${SHOWS_URL}/3` ? refusal() : pending()));
+          loadSettings({ sub_folder: 'TV Shows' });
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
+          const name = await screen.findByLabelText('Show name');
+          await user.clear(name);
+          await user.type(name, 'Show Three');
+          await user.click(screen.getByRole('button', { name: 'Save show' }));
+
+          await cancelReview(user);
+
+          expect(await screen.findByRole('dialog', { name: 'Edit Show 3' })).toBeInTheDocument();
+          expect(screen.getByLabelText('Show name')).toHaveValue('Show Three');
+          await user.click(screen.getByRole('button', { name: 'Save show' }));
+          const saves = (mockAxios.put.mock.calls as Array<[string, unknown]>).filter(([url]) => url === `${SHOWS_URL}/3`);
+          expect(saves).toHaveLength(2);
+          expect(saves[1][1]).toEqual(saves[0][1]);
+          expect(saves[0][1]).toEqual(expect.objectContaining({ id: 3, name: 'Show Three' }));
+        });
+
+        test('a started move reopens nothing; the next Add show is blank and the footer reads Close', async () => {
+          const titlePreview: TitleShowsReorganizePreview = {
+            kind: 'titleShows',
+            label: 'Test Channel',
+            needed: true,
+            change,
+            channel: { channelId: 'channel123', name: 'Test Channel', from: { layout: 'tv', libraryFolder: 'TV Shows' }, to: { layout: 'tv', libraryFolder: 'TV Shows' } },
+            shows: [{ key: 'new:1', name: 'Metal', folderName: 'Metal', action: 'create', items: 2 }],
+            totals: {
+              videos: 6, toTv: 2, toVideos: 0, otherFolders: 0, adopted: 0, downloadTime: 0, audioToTv: 0, toShows: 2, duplicates: 0,
+              moving: 2, unchanged: 4, problems: 0,
+            },
+            items: [], itemsMore: 0, problems: [], problemsMore: 0, watchState: [], blocked: null,
+          };
+          const run = {
+            id: 11, kind: 'titleShows', scope: 'channel123', label: 'Test Channel', status: 'running', total: 2, moved: 0, failed: 0,
+            error: null, startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: {}, watchState: [],
+          };
+          mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+            data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck : url.startsWith('/api/tv/reorganize/runs/') ? run
+              : url === SHOWS_URL ? showsOf({ shows: [SHOW_3] }) : tvTvState,
+          }));
+          mockAxios.post.mockImplementation((url: string) => {
+            if (url === SHOWS_URL) return refusal();
+            if (url === '/api/tv/reorganize/preview') return Promise.resolve({ data: titlePreview });
+            if (url === '/api/tv/reorganize') return Promise.resolve({ data: { runId: 11 } });
+            return pending();
+          });
+          loadSettings({ sub_folder: 'TV Shows' });
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'Add show' }));
+          await user.type(await screen.findByLabelText('Show name'), 'Metal');
+          await user.type(screen.getByLabelText('Pattern 1'), 'Metal Ep');
+          await user.click(screen.getByRole('button', { name: 'Save show' }));
+          const review = await screen.findByRole('dialog', { name: "Move Test Channel's videos to match its shows?" });
+
+          await user.click(await within(review).findByRole('button', { name: 'Move 2 videos' }));
+          const runDialog = await screen.findByRole('dialog', { name: 'Move of Test Channel' });
+          await user.click(within(runDialog).getAllByRole('button', { name: 'Close' })[0]);
+          await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move of Test Channel' })).not.toBeInTheDocument());
+
+          expect(screen.queryByRole('dialog', { name: 'Add a show' })).not.toBeInTheDocument();
+          expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+          expect(screen.queryByText('Saved.')).not.toBeInTheDocument();
+          await user.click(screen.getByRole('button', { name: 'Add show' }));
+          expect(await screen.findByLabelText('Show name')).toHaveValue('');
+        });
+
+        test('cancelled after a restore, reopens no editor', async () => {
+          mockShowRoutes(tvTvState, showsOf({ shows: [SHOW_3, { ...SHOW_3, id: 5, name: 'Show 5', retired: true }] }));
+          mockAxios.post.mockImplementation((url: string) => (url === `${SHOWS_URL}/5/restore` ? refusal() : pending()));
+          loadSettings({ sub_folder: 'TV Shows' });
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'Restore Show 5' }));
+
+          await cancelReview(user);
+
+          expect(screen.getAllByRole('dialog')).toHaveLength(1);
+          expect(screen.getByRole('dialog', { name: 'Channel Settings' })).toBeInTheDocument();
+        });
+      });
+
+      describe('a duplicate assigned by hand', () => {
+        const EPISODE_URL = '/api/videos/dupdupdup01/episode';
+        const DUPLICATE: ChannelTitleShows['conflicts'][number] = {
+          youtubeId: 'dupdupdup01', kind: 'duplicate', showId: 3, duplicateOf: 'holder00001', season: 1, episode: 4, message: null,
+          suppressed: false, title: 'Show 3 Ep 4 (reupload)', downloaded: true, videoId: 42, duplicateOfTitle: 'Show 3 Ep 4',
+        };
+        const EPISODE = {
+          channelId: 'channel123', assignable: true, shows: [{ id: 3, name: 'Show 3', seasonNames: {} }],
+          classification: {
+            showId: 3, showName: 'Show 3', kind: 'title', status: 'duplicate', season: 1, episode: 4, code: 'S01E04', source: 'title',
+            notAnEpisode: false,
+          },
+        };
+        const change = { kind: 'titleShows' as const, channelId: 'channel123', shows: [], overrides: [] };
+
+        const openAssign = async () => {
+          mockAxios.get.mockImplementation((url: string) => Promise.resolve({
+            data: url.startsWith(LIBRARY_CHECK_URL) ? noServersCheck
+              : url === SHOWS_URL ? showsOf({ shows: [SHOW_3], conflicts: [DUPLICATE] })
+                : url === EPISODE_URL ? EPISODE : tvTvState,
+          }));
+          mockAxios.post.mockImplementation(() => new Promise(() => undefined));
+          loadSettings({ sub_folder: 'TV Shows' });
+          await renderLoaded();
+          const user = await openSettingsSection('TV Show');
+          await user.click(await screen.findByRole('button', { name: 'Not a duplicate' }));
+          return user;
+        };
+
+        test('opens the episode dialog for the duplicate, which asks for its episode once', async () => {
+          await openAssign();
+
+          expect(await screen.findByRole('dialog', { name: 'Change episode' })).toBeInTheDocument();
+          expect(await screen.findByText('Now: a duplicate in Show 3.')).toBeInTheDocument();
+          expect(reads(EPISODE_URL)).toBe(1);
+        });
+
+        test('an assignment that moves files opens the settings dialog\'s one review, and closes the episode dialog', async () => {
+          mockAxios.put.mockImplementation((url: string) => (url === EPISODE_URL
+            ? Promise.reject({ response: { status: 409, data: {
+              error: 'Downloaded videos of this channel move with this change. Review the move first.', code: 'REORGANIZE_REQUIRED', change,
+            } } })
+            : new Promise(() => undefined)));
+          const user = await openAssign();
+          await screen.findByText('Now: a duplicate in Show 3.');
+
+          await user.click(screen.getByRole('button', { name: 'Assign' }));
+
+          expect(await screen.findAllByRole('dialog', { name: 'Review the move' })).toHaveLength(1);
+          expect(screen.queryByRole('dialog', { name: 'Change episode' })).not.toBeInTheDocument();
+          expect(mockAxios.post).toHaveBeenCalledWith(
+            '/api/tv/reorganize/preview',
+            { change },
+            { headers: { 'x-access-token': 'test-token' } }
+          );
         });
       });
     });

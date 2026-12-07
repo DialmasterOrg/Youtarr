@@ -13,6 +13,11 @@ export function countOf(count: number, one: string, many: string): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
 
+/** "2 shows" for a TV channel's active title shows; nothing for none. */
+export function showsCount(count: number): string | null {
+  return count > 0 ? countOf(count, 'show', 'shows') : null;
+}
+
 export function joinList(parts: string[]): string {
   if (parts.length <= 1) return parts[0] ?? '';
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;

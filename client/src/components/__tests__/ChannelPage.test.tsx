@@ -47,6 +47,7 @@ jest.mock('react-router-dom', () => ({
 }));
 
 jest.mock('axios', () => ({
+  get: jest.fn(),
   put: jest.fn(),
   isAxiosError: jest.fn(),
 }));
@@ -94,6 +95,183 @@ describe('ChannelPage Component', () => {
     });
     dialogPropsStore.current = null;
     channelVideosPropsStore.current = null;
+    axios.get.mockResolvedValue({ data: { tvChannel: true, libraryFolder: 'TV', shows: [], conflicts: [], showOnlyDownloads: false } });
+  });
+
+  describe('Shows in the channel', () => {
+    const SHOWS_URL = '/api/channels/UC123456/tv/shows';
+    const show = (id: number, name: string, retired = false) => ({
+      id, name, folderName: name, libraryFolder: 'TV', position: id, retired, excludeTerms: [], seasonNames: {}, patterns: [], counts: null,
+    });
+    const showRequests = () => axios.get.mock.calls.filter(([url]: [string]) => url === SHOWS_URL).length;
+
+    const renderChannel = async (channel: Record<string, unknown>) => {
+      mockFetch.mockResolvedValue({ ok: true, json: jest.fn().mockResolvedValue(channel) });
+      render(
+        <BrowserRouter>
+          <ChannelPage token={mockToken} />
+        </BrowserRouter>
+      );
+      await screen.findByText('Tech Channel');
+    };
+
+    beforeEach(() => {
+      axios.get.mockResolvedValue({
+        data: {
+          tvChannel: true, libraryFolder: 'TV', conflicts: [], showOnlyDownloads: false,
+          shows: [show(3, 'Beyblade'), show(4, 'Clips'), show(5, 'Old', true)],
+        },
+      });
+    });
+
+    test('asks nothing about shows for a channel saved as Videos', async () => {
+      await renderChannel({ ...mockChannel, layout: 'videos' });
+
+      expect(showRequests()).toBe(0);
+      expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
+      expect(channelVideosPropsStore.current.titleShows).toEqual([]);
+    });
+
+    test('counts a TV channel\'s active shows in the header', async () => {
+      await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+
+      expect(await screen.findByTestId('shows-chip')).toHaveTextContent('2 shows');
+      expect(showRequests()).toBe(1);
+    });
+
+    test('hands the active shows to the video list for its show filter', async () => {
+      await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+
+      await waitFor(() => {
+        expect(channelVideosPropsStore.current.titleShows).toEqual([{ id: 3, name: 'Beyblade' }, { id: 4, name: 'Clips' }]);
+      });
+    });
+
+    test('reads the shows and the list again when Channel Settings closes on a TV channel', async () => {
+      await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+      await waitFor(() => expect(showRequests()).toBe(1));
+      const refreshKey = channelVideosPropsStore.current.refreshKey;
+
+      act(() => {
+        dialogPropsStore.current.onClose();
+      });
+
+      await waitFor(() => expect(showRequests()).toBe(2));
+      expect(channelVideosPropsStore.current.refreshKey).not.toBe(refreshKey);
+    });
+
+    test('closing Channel Settings of a channel saved as Videos asks for nothing new', async () => {
+      await renderChannel({ ...mockChannel, layout: 'videos' });
+      const refreshKey = channelVideosPropsStore.current.refreshKey;
+
+      act(() => {
+        dialogPropsStore.current.onClose();
+      });
+
+      expect(showRequests()).toBe(0);
+      expect(channelVideosPropsStore.current.refreshKey).toBe(refreshKey);
+    });
+
+    test('shows no shows chip once the channel is saved as Videos', async () => {
+      await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+      await screen.findByTestId('shows-chip');
+
+      act(() => {
+        dialogPropsStore.current.onSettingsSaved?.({
+          sub_folder: 'Sports', video_quality: null, min_duration: null, max_duration: null, title_filter_regex: null, layout: 'videos',
+        });
+      });
+
+      await waitFor(() => expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument());
+      expect(channelVideosPropsStore.current.titleShows).toEqual([]);
+    });
+
+    describe('a save that changes the layout', () => {
+      const saved = (layout: 'tv' | 'videos' | undefined, sub_folder: string | null) => ({
+        sub_folder, video_quality: null, min_duration: null, max_duration: null, title_filter_regex: null, ...(layout ? { layout } : {}),
+      });
+
+      test('reloads the list once when a TV channel switches to Videos, closing included', async () => {
+        await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+        await screen.findByTestId('shows-chip');
+        const before = channelVideosPropsStore.current.refreshKey;
+
+        act(() => {
+          dialogPropsStore.current.onSettingsSaved(saved('videos', 'Sports'));
+        });
+        act(() => {
+          dialogPropsStore.current.onClose();
+        });
+
+        expect(channelVideosPropsStore.current.refreshKey).toBe(before + 1);
+      });
+
+      test('reloads the list when a Videos channel switches to TV', async () => {
+        await renderChannel({ ...mockChannel, sub_folder: 'Sports', layout: 'videos' });
+        const before = channelVideosPropsStore.current.refreshKey;
+
+        act(() => {
+          dialogPropsStore.current.onSettingsSaved(saved('tv', 'TV'));
+        });
+
+        expect(channelVideosPropsStore.current.refreshKey).toBe(before + 1);
+      });
+
+      test('reloads nothing for a save that keeps the layout', async () => {
+        await renderChannel({ ...mockChannel, sub_folder: 'TV', layout: 'tv' });
+        await screen.findByTestId('shows-chip');
+        const before = channelVideosPropsStore.current.refreshKey;
+
+        act(() => {
+          dialogPropsStore.current.onSettingsSaved(saved('tv', 'TV'));
+        });
+        act(() => {
+          dialogPropsStore.current.onSettingsSaved(saved(undefined, 'TV'));
+        });
+
+        expect(channelVideosPropsStore.current.refreshKey).toBe(before);
+      });
+    });
+
+    describe('moving to another channel', () => {
+      const OTHER_ID = 'UC999999';
+      const page = () => (
+        <BrowserRouter>
+          <ChannelPage token={mockToken} />
+        </BrowserRouter>
+      );
+      const otherShowRequests = () => axios.get.mock.calls
+        .filter(([url]: [string]) => url === `/api/channels/${OTHER_ID}/tv/shows`).length;
+
+      afterEach(() => {
+        mockParams.channel_id = 'UC123456';
+      });
+
+      test('treats the next channel as no TV channel until its info arrives', async () => {
+        mockFetch.mockResolvedValueOnce({ ok: true, json: jest.fn().mockResolvedValueOnce({ ...mockChannel, sub_folder: 'TV', layout: 'tv' }) });
+        const { rerender } = render(page());
+        await screen.findByTestId('shows-chip');
+        expect(channelVideosPropsStore.current.tvShowName).toBe('Tech Channel');
+
+        let answerOther: (value: unknown) => void = () => undefined;
+        mockFetch.mockReturnValueOnce(new Promise((resolve) => { answerOther = resolve; }));
+        mockParams.channel_id = OTHER_ID;
+        rerender(page());
+
+        expect(otherShowRequests()).toBe(0);
+        expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
+        expect(channelVideosPropsStore.current.titleShows).toEqual([]);
+        expect(channelVideosPropsStore.current.tvShowName).toBeNull();
+
+        await act(async () => {
+          answerOther({ ok: true, json: jest.fn().mockResolvedValueOnce({ uploader: 'Other Channel', channel_id: OTHER_ID, layout: 'videos' }) });
+        });
+        await screen.findByText('Other Channel');
+
+        expect(otherShowRequests()).toBe(0);
+        expect(channelVideosPropsStore.current.tvShowName).toBeNull();
+      });
+    });
   });
 
   describe('Auto-download toggles', () => {

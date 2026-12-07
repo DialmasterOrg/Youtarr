@@ -10,6 +10,10 @@
  * destination back), then the NFO and thumbnail copies are written, the old
  * NFO removed, the stored info.json and the videos row updated, and emptied
  * source folders removed.
+ *
+ * An episode item names its show (a title show or the channel's own show); a
+ * title episode's number is stored through titlePending, a channel show
+ * episode's through the date allocator.
  */
 
 const fs = require('fs');
@@ -23,9 +27,12 @@ const { unchangedSinceRead, GUARDED_COLUMNS } = require('../videoRowGuard');
 const { moveFileNoClobber } = require('../filesystem/fileOperations');
 const { isDirectoryEffectivelyEmpty, removeDirectoryResilient, isVideoDirectoryFor } = require('../filesystem/directoryManager');
 const { resolveLibraryFolder, locateEpisodeFolders, cleanupEmptyShowFolders } = require('../filesystem/showFolderCleanup');
-const { LAYOUT_TV } = require('../tvShows/constants');
+const { LAYOUT_TV, SOURCE } = require('../tvShows/constants');
 const { assignDateEpisode } = require('../tvShows/episodeAllocator');
+const episodeConflicts = require('../tvShows/episodeConflicts');
 const { retarget } = require('./channelPlan');
+const titlePending = require('./titlePending');
+const { ROW_CHANGED_MESSAGE } = require('./constants');
 
 // What to tell the user when a file can't move, by error code; any other
 // error is shown as COULD_NOT_MOVE_MESSAGE.
@@ -40,7 +47,6 @@ const MOVE_ERROR_MESSAGES = Object.freeze({
   ENOENT: 'Its file is not where Youtarr recorded it.',
 });
 
-const ROW_CHANGED_MESSAGE = 'The video changed while its files were moving; the next rescan corrects its path.';
 const FINISH_FAILED_MESSAGE = 'The video\'s files were moved, but finishing failed. Retry to finish.';
 const COULD_NOT_MOVE_MESSAGE = 'Youtarr could not move this video\'s files. See Youtarr\'s log.';
 const REFUSALS = Object.freeze({
@@ -117,18 +123,91 @@ async function loadVideo(videoId) {
   });
 }
 
+const passesShow = (target) => Object.prototype.hasOwnProperty.call(target, 'show');
+
+// The show an episode item goes to. A title episode names its own; a channel
+// show episode goes to the show the caller passes (a run passes the channel's
+// active show, null when it has none: the video is then refused), else to the
+// one it names.
+function showOf(item, target) {
+  const episode = item.episode;
+  if (episode && episode.titleNumbered) return { show: episode.show, showDir: episode.show.dir };
+  if (passesShow(target) || !episode || !episode.show) return { show: target.show || null, showDir: target.showDir || null };
+  return { show: episode.show, showDir: episode.show.dir };
+}
+
+// Where a title episode goes when another video takes its number before it is
+// stored: the channel show the caller passes, else the one the plan named.
+function channelShowOf(item, target) {
+  if (passesShow(target)) return target.show && target.show.id && target.showDir ? { show: target.show, showDir: target.showDir } : null;
+  const named = item.episode && item.episode.channelShow;
+  return named && named.id ? { show: named, showDir: named.dir } : null;
+}
+
+// A tv_shows row (channel_id) or an item's show (channelId).
+const channelIdOf = (show) => show.channelId || show.channel_id;
+
+// A duplicate is settled as a download settles it: recorded, never ignored
+// (it is downloaded), and kept as an episode of the channel's own show.
+async function recordDuplicate(item, show) {
+  const { duplicate } = item.episode;
+  await episodeConflicts.recordDuplicate({
+    youtubeId: item.youtubeId,
+    channelId: channelIdOf(show),
+    showId: duplicate.showId,
+    season: duplicate.season,
+    episode: duplicate.episode,
+    duplicateOf: duplicate.duplicateOf,
+    downloaded: true,
+  });
+}
+
 // An episode the plan numbered but that holds no number yet gets one stored
 // now, and its files follow the number the allocator actually stored.
-async function withStoredEpisode(item, { show, showDir }) {
+async function withStoredEpisode(item, { show, showDir }, channelShow = null) {
   if (!item.episode || item.episode.stored) return item;
+  if (item.episode.titleNumbered) return withStoredTitleEpisode(item, { show, showDir }, channelShow);
+  if (item.episode.duplicate) await recordDuplicate(item, show);
   const assignment = await assignDateEpisode({
     show,
     youtubeId: item.youtubeId,
-    channelId: show.channel_id,
+    channelId: channelIdOf(show),
     info: item.episode.info,
     preferred: item.episode.preferred,
+    // The number the review listed: items move in id order, not in the
+    // upload order that numbered uploads sharing a minute.
+    planned: item.episode.source === SOURCE.DATE ? { season: item.episode.season, episode: item.episode.episode } : null,
   });
   return retarget(item, assignment, showDir);
+}
+
+// When another video took the title episode after the plan, the video is a
+// duplicate and goes to the channel's own show instead: its number there is
+// stored and its files retargeted before any file moves.
+async function withStoredTitleEpisode(item, { show, showDir }, channelShow) {
+  try {
+    const assignment = await titlePending.storeNumber({
+      show, youtubeId: item.youtubeId, channelId: channelIdOf(show), assignment: item.episode, patternId: item.episode.patternId,
+    });
+    return retarget(item, assignment, showDir);
+  } catch (err) {
+    if (!titlePending.isEpisodeTaken(err) || !channelShow) throw err;
+    logger.info({ youtubeId: item.youtubeId, showId: show.id, season: err.season, episode: err.episode },
+      'Another video took this title episode; keeping the video in the channel\'s own show as a duplicate');
+    const asDuplicate = {
+      ...item,
+      episode: {
+        ...item.episode,
+        show: channelShow.show,
+        titleNumbered: false,
+        // Its planned number was a title show's: numbered from its upload time.
+        source: null,
+        patternId: null,
+        duplicate: { showId: show.id, season: err.season, episode: err.episode, duplicateOf: err.holder },
+      },
+    };
+    return withStoredEpisode(asDuplicate, channelShow);
+  }
 }
 
 async function statOrNull(filePath) {
@@ -248,8 +327,9 @@ async function cleanupSources(item) {
  * Move one video of a channel plan.
  *
  * @param {Object} item - An item of channelPlan.planChannel
- * @param {Object} target
- * @param {Object|null} target.show - tv_shows row of the channel's show (required for an episode item)
+ * @param {Object} [target] - The channel's show for a channel show episode (and for a title episode
+ *   whose number another video took); a title episode goes to the show it names
+ * @param {Object|null} target.show - tv_shows row of the channel's active show, null when it has none
  * @param {string|null} target.showDir - Its directory
  * @returns {Promise<void>} Throws with a user-facing message when the video can't move; the error's
  *   `filesMoved` is true when its files are at the destination, false when they were verified back
@@ -263,12 +343,15 @@ async function moveVideo(item, target = {}) {
   }
 }
 
-async function moveVideoFiles(item, { show = null, showDir = null }) {
+async function moveVideoFiles(item, target) {
   const video = await loadVideo(item.videoId);
   if (!video || video.removed) throw itemError(REFUSALS.notInLibrary);
-  if (item.episode && (!show || !showDir)) throw itemError(REFUSALS.noShow);
+  const { show, showDir } = showOf(item, target);
+  if (item.episode && (!show || !show.id || !showDir)) throw itemError(REFUSALS.noShow);
 
-  const planned = await withStoredEpisode(item, { show, showDir });
+  // The episode names the show it is numbered and written into.
+  const placed = item.episode ? { ...item, episode: { ...item.episode, show } } : item;
+  const planned = await withStoredEpisode(placed, { show, showDir }, channelShowOf(item, target));
   const atOld = video.filePath === planned.oldVideoPath && video.audioFilePath === planned.oldAudioPath;
   const atNew = video.filePath === planned.newVideoPath && video.audioFilePath === planned.newAudioPath;
   // Another writer changed the row since the plan: nothing moved yet.
@@ -285,7 +368,7 @@ async function moveVideoFiles(item, { show = null, showDir = null }) {
       videoPath: mediaPath,
       info,
       episode: episode
-        ? { showTitle: show.name, season: episode.season, episode: episode.episode, episodeTitle: episode.episodeTitle }
+        ? { showTitle: episode.show.name, season: episode.season, episode: episode.episode, episodeTitle: episode.episodeTitle }
         : null,
       previousNfos: planned.nfoSources,
       downloadedAt: video.last_downloaded_at,

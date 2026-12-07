@@ -30,6 +30,44 @@ describe('channelVideoQuery', () => {
     channelVideoQuery = require('../channelVideoQuery');
   });
 
+  describe('show filter', () => {
+    // Arguments up to deletedFilter, then the show filter (the last one).
+    const page = (showFilter, checkFiles = false) => channelVideoQuery.fetchNewestVideosFromDb(
+      'UC123', 50, 0, 'off', '', 'date', 'desc', checkFiles, 'video', null, null, null, null, 'off', 'off', 'off', 'off', null, 'off', showFilter
+    );
+    const stats = (showFilter) => channelVideoQuery.getChannelVideoStats(
+      'UC123', 'off', '', 'video', null, null, null, null, 'off', 'off', 'off', 'off', null, 'off', showFilter
+    );
+
+    beforeEach(() => {
+      const Video = require('../../../models/video');
+      ChannelVideo.findAll.mockResolvedValue([
+        { youtube_id: 'video1', publishedAt: '2024-01-03', toJSON() { return this; } },
+        { youtube_id: 'video2', publishedAt: '2024-01-02', toJSON() { return this; } },
+        { youtube_id: 'video3', publishedAt: '2024-01-01', toJSON() { return this; } },
+      ]);
+      Video.findAll = jest.fn().mockResolvedValue([
+        { id: 1, youtubeId: 'video1', removed: false, filePath: '/path/1.mp4' },
+        { id: 3, youtubeId: 'video3', removed: true, removed_reason: 'not_found', filePath: '/path/3.mp4' },
+      ]);
+    });
+
+    test('a show filter keeps only the show\'s videos', async () => {
+      const result = await page(new Set(['video2', 'video3']));
+      expect(result.map((video) => video.youtube_id)).toEqual(['video2', 'video3']);
+    });
+
+    test('a show filter limits the count', async () => {
+      const result = await stats(new Set(['video1']));
+      expect(result).toEqual({ totalCount: 1, oldestVideoDate: '2024-01-03' });
+    });
+
+    test('no show filter keeps every video', async () => {
+      const result = await page(null);
+      expect(result.map((video) => video.youtube_id)).toEqual(['video1', 'video2', 'video3']);
+    });
+  });
+
   describe('enrichVideosWithDownloadStatus', () => {
     test('should add download status to videos based on Videos table', async () => {
       const Video = require('../../../models/video');
