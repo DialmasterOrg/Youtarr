@@ -37,6 +37,7 @@ jest.mock('../../DownloadManager/ManualDownload/DownloadSettingsDialog', () => (
     hideRedownloadOption?: boolean;
     defaultProtect?: boolean;
     tvShowName?: string | null;
+    tvHasShows?: boolean;
     onConfirm: (settings: unknown) => void;
   }) {
     const ReactLib = require('react');
@@ -48,6 +49,7 @@ jest.mock('../../DownloadManager/ManualDownload/DownloadSettingsDialog', () => (
         'data-hide-redownload': String(props.hideRedownloadOption),
         'data-default-protect': String(props.defaultProtect),
         'data-tv-show-name': props.tvShowName ?? '',
+        'data-tv-has-shows': String(props.tvHasShows),
       },
       ReactLib.createElement('span', null, `settings-count:${props.videoCount}`),
       ReactLib.createElement(
@@ -240,6 +242,30 @@ describe('DownloadAllVideosDialog', () => {
     await user.click(screen.getByRole('button', { name: /continue/i }));
 
     expect(await screen.findByTestId('download-settings-dialog')).toHaveAttribute('data-tv-show-name', 'My Show');
+  });
+
+  test.each([
+    [true, 'true'],
+    [undefined, 'false'],
+  ])('tells the settings step whether the channel has shows (%s)', async (tvHasShows, expected) => {
+    mockHookState.preview = PREVIEW;
+    const user = userEvent.setup();
+
+    render(
+      <DownloadAllVideosDialog
+        {...baseProps}
+        tvShowName="My Show"
+        tvHasShows={tvHasShows}
+        runMetadataFetch={jest.fn().mockResolvedValue({})}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+
+    expect(await screen.findByTestId('download-settings-dialog')).toHaveAttribute('data-tv-has-shows', expected);
   });
 
   test('ignores repeat confirm clicks so only one download job is queued', async () => {

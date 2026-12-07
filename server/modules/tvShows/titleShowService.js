@@ -168,7 +168,12 @@ class TitleShowService {
     if (!show) throw serviceError(MESSAGES.showNotFound, 404);
     if (!show.retired) throw serviceError(MESSAGES.notRetired, 400);
     const active = shows.filter((entry) => !entry.retired).map(titleShowStore.toDraft);
-    return this.saveAndDescribe(channel, [...active, titleShowStore.toDraft(show)]);
+    // Back to its old place (a removal keeps the retired row's position):
+    // the first show that matches a title takes it.
+    const stored = show.position;
+    const index = Number.isInteger(stored) && stored >= 0 ? Math.min(stored, active.length) : active.length;
+    active.splice(index, 0, titleShowStore.toDraft(show));
+    return this.saveAndDescribe(channel, active);
   }
 
   async reorderShows(channel, showIds) {

@@ -62,6 +62,15 @@ describe('MissingEpisodesDialog', () => {
     expect(screen.getByText('No known video for E2.')).toBeInTheDocument();
   });
 
+  test('explains the numbers no known video holds', () => {
+    renderDialog();
+    expect(screen.getByText('No known video for E2.')).toHaveAttribute(
+      'title',
+      'Numbers between 1 and the highest episode that no known video holds: not uploaded, uploaded under another title, '
+        + 'or not listed yet (use Load More on the channel page).'
+    );
+  });
+
   test('says when a list of numbers is cut', () => {
     mockState.data = { ...MISSING, seasons: [{ ...MISSING.seasons[0], gaps: [2, 4], gapsTruncated: true }] };
     renderDialog();

@@ -62,7 +62,7 @@ export interface TitleShowConflict {
   suppressed: boolean;
   title: string | null;
   downloaded: boolean;
-  /** The videos row, for a downloaded copy */
+  /** The videos row, kept when the copy was deleted or its file is missing (`downloaded` says whether the file is there) */
   videoId: number | null;
   duplicateOfTitle: string | null;
 }

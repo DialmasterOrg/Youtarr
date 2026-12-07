@@ -67,7 +67,7 @@ function PatternRow({ index, count, pattern, compiledRegex, missingNameOrPattern
 
   return (
     <Box className="flex flex-col gap-2 rounded-[var(--radius-ui)] border border-border p-3">
-      <Box className="flex items-start gap-2">
+      <Box className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
         <TextField
           label={`Pattern ${number}`}
           size="small"
@@ -78,15 +78,17 @@ function PatternRow({ index, count, pattern, compiledRegex, missingNameOrPattern
           inputProps={{ spellCheck: false }}
           helperText={regex ? 'Python regular expression with named groups season, episode and title' : undefined}
         />
-        <IconButton aria-label={`Move pattern ${number} up`} size="small" disabled={index === 0} onClick={() => onMove(index - 1)}>
-          <ArrowUpward size={16} />
-        </IconButton>
-        <IconButton aria-label={`Move pattern ${number} down`} size="small" disabled={index === count - 1} onClick={() => onMove(index + 1)}>
-          <ArrowDownward size={16} />
-        </IconButton>
-        <IconButton aria-label={`Remove pattern ${number}`} size="small" onClick={onRemove}>
-          <Delete size={16} />
-        </IconButton>
+        <Box className="ml-auto flex shrink-0 items-start gap-2">
+          <IconButton aria-label={`Move pattern ${number} up`} size="small" disabled={index === 0} onClick={() => onMove(index - 1)}>
+            <ArrowUpward size={16} />
+          </IconButton>
+          <IconButton aria-label={`Move pattern ${number} down`} size="small" disabled={index === count - 1} onClick={() => onMove(index + 1)}>
+            <ArrowDownward size={16} />
+          </IconButton>
+          <IconButton aria-label={`Remove pattern ${number}`} size="small" onClick={onRemove}>
+            <Delete size={16} />
+          </IconButton>
+        </Box>
       </Box>
       <Box className="flex flex-wrap items-center gap-3">
         <FormControl className="min-w-[180px]">

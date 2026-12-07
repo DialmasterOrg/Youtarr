@@ -183,9 +183,46 @@ describe('titleShowService', () => {
       expect(saver.save.mock.calls[0][0].rawShows).toEqual([draftOf(4)]);
     });
 
-    it('restores a retired show at the end', async () => {
-      await service.restoreShow(channel, 5);
-      expect(saver.save.mock.calls[0][0].rawShows).toEqual([draftOf(3), draftOf(4), draftOf(5)]);
+    describe('restoring a show', () => {
+      // listTitleShows with includeRetired: active shows by position, then the retired ones.
+      const withShows = (shows) => store.listTitleShows.mockResolvedValue(shows);
+      const restoredOrder = () => saver.save.mock.calls[0][0].rawShows.map((draft) => draft.id);
+
+      it('puts a show removed from the front back at the front', async () => {
+        withShows([storedShow(4, { position: 0 }), storedShow(5, { position: 1 }), storedShow(3, { position: 0, retired: true })]);
+        await service.restoreShow(channel, 3);
+        expect(restoredOrder()).toEqual([3, 4, 5]);
+      });
+
+      it('puts a show removed from the middle back in the middle', async () => {
+        withShows([storedShow(3, { position: 0 }), storedShow(5, { position: 1 }), storedShow(4, { position: 1, retired: true })]);
+        await service.restoreShow(channel, 4);
+        expect(restoredOrder()).toEqual([3, 4, 5]);
+      });
+
+      it('keeps a show that was last at the end', async () => {
+        withShows([storedShow(3, { position: 0 }), storedShow(4, { position: 1 }), storedShow(5, { position: 2, retired: true })]);
+        await service.restoreShow(channel, 5);
+        expect(saver.save.mock.calls[0][0].rawShows).toEqual([draftOf(3), draftOf(4), draftOf(5)]);
+      });
+
+      it('puts a show whose position is past the current list at the end', async () => {
+        withShows([storedShow(3, { position: 0 }), storedShow(4, { position: 1 }), storedShow(5, { position: 7, retired: true })]);
+        await service.restoreShow(channel, 5);
+        expect(restoredOrder()).toEqual([3, 4, 5]);
+      });
+
+      it.each([
+        ['missing', undefined],
+        ['null', null],
+        ['negative', -1],
+        ['fractional', 0.5],
+        ['text', '0'],
+      ])('puts a show with a %s position at the end', async (label, position) => {
+        withShows([storedShow(3, { position: 0 }), storedShow(4, { position: 1 }), storedShow(5, { position, retired: true })]);
+        await service.restoreShow(channel, 5);
+        expect(restoredOrder()).toEqual([3, 4, 5]);
+      });
     });
 
     it('refuses to restore a show that isn\'t retired', async () => {

@@ -72,6 +72,7 @@ function ChannelVideos({
   const [modalVideo, setModalVideo] = useState<ChannelVideo | null>(null);
   const [missingShowId, setMissingShowId] = useState<number | null>(null);
   const titleShowIds = useMemo(() => titleShows.map((show) => show.id), [titleShows]);
+  const tvHasShows = tvShowName !== null && titleShows.length > 0;
 
   const {
     channelId,
@@ -278,6 +279,7 @@ function ChannelVideos({
         selectedForDeletion={selection.selectedForDeletion.length}
         {...downloadDefaults}
         tvShowName={tvShowName}
+        tvHasShows={tvHasShows}
         selectedTab={selectedTab || 'videos'}
         tabLabel={tabLabel}
         tabStats={selectedTabStats}
@@ -302,6 +304,7 @@ function ChannelVideos({
         tabLabel={tabLabel}
         {...downloadDefaults}
         tvShowName={tvShowName}
+        tvHasShows={tvHasShows}
         runMetadataFetch={listing.runMetadataFetch}
         onStarted={listing.onDownloadAllStarted}
       />

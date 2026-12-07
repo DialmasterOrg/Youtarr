@@ -12,7 +12,7 @@ const DOWNLOAD_LABELS: Record<EpisodeDownloadState, string> = {
   not_downloaded: 'Not downloaded',
 };
 
-const LOAD_ALL_NOTE = 'Load all of the channel\'s videos on its page to classify the rest too.';
+const LOAD_MORE_NOTE = 'To check more of the channel\'s videos, use Load More on its page.';
 
 export const downloadedDuplicateSuffix = (channelName: string): string =>
   ` (this copy is downloaded and is kept in ${channelName}'s own show)`;
@@ -86,7 +86,7 @@ function TitleShowPreviewTabs({ preview, showKey, loading, error, channelName }:
       {loading && <LinearProgress />}
       {error && <Alert severity="error">{error}</Alert>}
       <Typography variant="caption" color="text.secondary">
-        Based on {preview.knownVideos} known videos. {LOAD_ALL_NOTE}
+        Based on {preview.knownVideos} known videos. {LOAD_MORE_NOTE}
       </Typography>
       {preview.staysOutside > 0 && (
         <Typography variant="caption" color="text.secondary">

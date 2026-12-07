@@ -6,7 +6,7 @@ import type { MissingSeason } from '../../../../types/titleShows';
 import { useMissingEpisodes } from '../../hooks/useMissingEpisodes';
 
 const GAPS_NOTE = 'Numbers between 1 and the highest episode that no known video holds: not uploaded, uploaded under '
-  + 'another title, or not listed yet (Load all on the channel page).';
+  + 'another title, or not listed yet (use Load More on the channel page).';
 
 function seasonSummary(season: MissingSeason): string {
   const label = season.name ? `Season ${season.season}, ${season.name}` : `Season ${season.season}`;

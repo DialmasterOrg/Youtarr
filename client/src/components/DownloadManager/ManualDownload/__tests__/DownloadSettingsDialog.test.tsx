@@ -1421,6 +1421,9 @@ describe('DownloadSettingsDialog', () => {
     const EPISODE_LINE = 'Saves as an episode of My Show.';
     const REGULAR_LINE = 'Saves as a regular video in __Kids, not as an episode. It will not appear in My Show '
       + 'on your media server until this channel\'s videos are next moved.';
+    const EPISODE_LINE_WITH_SHOWS = 'Saves as an episode of My Show or one of its shows.';
+    const REGULAR_LINE_WITH_SHOWS = 'Saves as a regular video in __Kids, not as an episode. It will not appear in My Show '
+      + 'or its shows on your media server until this channel\'s videos are next moved.';
 
     beforeEach(() => {
       mockSubfolders = ['__Kids'];
@@ -1486,6 +1489,37 @@ describe('DownloadSettingsDialog', () => {
       render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
 
       expect(screen.queryAllByRole('alert').filter((alert) => alert.textContent?.includes(EPISODE_LINE))).toHaveLength(0);
+    });
+
+    test('says the download can be an episode of one of the channel\'s shows when it has shows', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows />);
+
+      expect(screen.getByText(EPISODE_LINE_WITH_SHOWS)).toBeInTheDocument();
+      expect(screen.queryByText(EPISODE_LINE)).not.toBeInTheDocument();
+    });
+
+    test('warns that a video in a chosen folder will not appear in the channel or its shows when it has shows', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getAllByRole('alert').find((alert) => alert.textContent === REGULAR_LINE_WITH_SHOWS)).toBeDefined();
+      expect(screen.queryByText(REGULAR_LINE)).not.toBeInTheDocument();
+    });
+
+    test('keeps the lines without shows when the channel has none', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows={false} />);
+
+      expect(screen.getByText(EPISODE_LINE)).toBeInTheDocument();
+      openCustomSettings();
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getByText(REGULAR_LINE)).toBeInTheDocument();
     });
 
     test('shows neither line without a show name', () => {

@@ -191,6 +191,7 @@ jest.mock('../ChannelVideosDialogs', () => ({
     defaultAudioFormatSource?: string;
     defaultProtect?: boolean;
     tvShowName?: string | null;
+    tvHasShows?: boolean;
     tabStats?: { total: number | null; loaded?: number };
     onRefreshConfirm: () => void;
   }) {
@@ -210,6 +211,7 @@ jest.mock('../ChannelVideosDialogs', () => ({
         'data-default-audio-format-source': props.defaultAudioFormatSource,
         'data-default-protect': String(props.defaultProtect),
         'data-tv-show-name': props.tvShowName ?? '',
+        'data-tv-has-shows': String(props.tvHasShows),
         'data-tab-total': props.tabStats?.total,
         'data-tab-loaded': props.tabStats?.loaded,
       },
@@ -225,12 +227,14 @@ jest.mock('../DownloadAllVideosDialog', () => ({
     tabType: string;
     defaultProtect?: boolean;
     tvShowName?: string | null;
+    tvHasShows?: boolean;
   }) {
     const React = require('react');
     return React.createElement('div', {
       'data-testid': 'download-all-dialog',
       'data-default-protect': String(props.defaultProtect),
       'data-tv-show-name': props.tvShowName ?? '',
+      'data-tv-has-shows': String(props.tvHasShows),
       'data-open': String(props.open),
       'data-tab-type': props.tabType,
     });
@@ -1138,6 +1142,27 @@ describe('ChannelVideos', () => {
       await userEvent.click(screen.getByTestId('open-video-video2'));
 
       expect(screen.getByRole('dialog', { name: 'Test Video 2' })).toHaveAttribute('data-tv-channel', 'false');
+    });
+
+    test('tells both download dialogs that a TV channel has shows', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'true');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'true');
+    });
+
+    test('tells both download dialogs that a TV channel without shows has none', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show' });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'false');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'false');
+    });
+
+    test('tells both download dialogs that a channel saved as Videos has no shows', async () => {
+      await renderWithTabsLoaded({ titleShows: SHOWS });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'false');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'false');
     });
 
     test('reloads the list when an episode is changed in the video modal', async () => {

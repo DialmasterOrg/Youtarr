@@ -40,7 +40,7 @@ describe('TitleShowPreviewTabs', () => {
   test('says how many videos the preview is based on', () => {
     renderTabs();
     expect(screen.getByText(
-      'Based on 312 known videos. Load all of the channel\'s videos on its page to classify the rest too.'
+      'Based on 312 known videos. To check more of the channel\'s videos, use Load More on its page.'
     )).toBeInTheDocument();
   });
 

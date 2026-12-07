@@ -18,6 +18,7 @@ jest.mock('../../DownloadManager/ManualDownload/DownloadSettingsDialog', () => (
       'data-default-resolution-source': props.defaultResolutionSource,
       'data-default-protect': String(props.defaultProtect),
       'data-tv-show-name': props.tvShowName ?? '',
+      'data-tv-has-shows': String(props.tvHasShows),
       onClick: () => {
         if (props.onConfirm) {
           props.onConfirm({ resolution: '1080', allowRedownload: false });
@@ -176,6 +177,18 @@ describe('ChannelVideosDialogs Component', () => {
       renderWithProviders(<ChannelVideosDialogs {...defaultProps} />);
 
       expect(screen.getByTestId('download-settings-dialog')).toHaveAttribute('data-tv-show-name', '');
+    });
+
+    test('tells DownloadSettingsDialog the channel has shows', () => {
+      renderWithProviders(<ChannelVideosDialogs {...defaultProps} tvShowName="My Show" tvHasShows />);
+
+      expect(screen.getByTestId('download-settings-dialog')).toHaveAttribute('data-tv-has-shows', 'true');
+    });
+
+    test('tells DownloadSettingsDialog the channel has no shows by default', () => {
+      renderWithProviders(<ChannelVideosDialogs {...defaultProps} tvShowName="My Show" />);
+
+      expect(screen.getByTestId('download-settings-dialog')).toHaveAttribute('data-tv-has-shows', 'false');
     });
   });
 

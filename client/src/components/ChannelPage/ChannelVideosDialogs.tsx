@@ -46,6 +46,8 @@ export interface ChannelVideosDialogsProps {
   defaultProtect?: boolean;
   // Set for a channel saved as a TV show.
   tvShowName?: string | null;
+  // The TV channel has at least one active show.
+  tvHasShows?: boolean;
   selectedTab: string;
   tabLabel: string;
   // Channel page stats for the selected tab; without a YouTube total the
@@ -81,6 +83,7 @@ function ChannelVideosDialogs({
   defaultAudioFormatSource,
   defaultProtect,
   tvShowName = null,
+  tvHasShows = false,
   selectedTab,
   tabLabel,
   tabStats,
@@ -110,6 +113,7 @@ function ChannelVideosDialogs({
         defaultAudioFormatSource={defaultAudioFormatSource}
         defaultProtect={defaultProtect}
         tvShowName={tvShowName}
+        tvHasShows={tvHasShows}
         mode="manual"
         token={token}
       />

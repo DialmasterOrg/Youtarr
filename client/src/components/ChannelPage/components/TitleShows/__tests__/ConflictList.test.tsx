@@ -37,11 +37,54 @@ describe('ConflictList', () => {
     expect(screen.getByText('Duplicate of S01E20: BEYBLADE EN Episode 20 (2020). You ignored it.')).toBeInTheDocument();
   });
 
+  test('says a duplicate whose downloaded copy is gone is no longer downloaded', () => {
+    renderList([conflict({ suppressed: false, videoId: 8 })]);
+    expect(screen.getByText(
+      'Duplicate of S01E20: BEYBLADE EN Episode 20 (2020). This copy is no longer downloaded.'
+    )).toBeInTheDocument();
+  });
+
+  test('says the user ignored a duplicate that was never downloaded', () => {
+    renderList([conflict({ suppressed: false, videoId: null })]);
+    expect(screen.getByText('Duplicate of S01E20: BEYBLADE EN Episode 20 (2020). You ignored it.')).toBeInTheDocument();
+  });
+
+  test('says Youtarr ignored a duplicate even when it has a videos row', () => {
+    renderList([conflict({ suppressed: true, videoId: 8 })]);
+    expect(screen.getByText(
+      'Duplicate of S01E20: BEYBLADE EN Episode 20 (2020). Ignored, so it isn\'t downloaded.'
+    )).toBeInTheDocument();
+  });
+
+  test('adds no period after a holder title ending in a question mark before the no longer downloaded state', () => {
+    renderList([conflict({ suppressed: false, videoId: 8, duplicateOfTitle: 'Who won?' })]);
+    expect(screen.getByText('Duplicate of S01E20: Who won? This copy is no longer downloaded.')).toBeInTheDocument();
+  });
+
   test('says a downloaded duplicate is kept in the channel\'s own show', () => {
     renderList([conflict({ downloaded: true, videoId: 8, suppressed: false })]);
     expect(screen.getByText(
       'Duplicate of S01E20: BEYBLADE EN Episode 20 (2020). Downloaded duplicate: kept as an episode of Beyblade Official\'s own show.'
     )).toBeInTheDocument();
+  });
+
+  test.each([
+    ['a period', 'Tonight at 10:30/9:30c.'],
+    ['an exclamation mark', 'The finale is here!'],
+    ['a question mark', 'Who won?'],
+  ])('adds no period after a holder title ending in %s', (_ending, holderTitle) => {
+    renderList([conflict({ duplicateOfTitle: holderTitle })]);
+    expect(screen.getByText(`Duplicate of S01E20: ${holderTitle} Ignored, so it isn't downloaded.`)).toBeInTheDocument();
+  });
+
+  test('ignores trailing spaces when the holder title ends in a period', () => {
+    renderList([conflict({ duplicateOfTitle: 'Tonight at 10:30/9:30c.  ' })]);
+    expect(screen.getByText('Duplicate of S01E20: Tonight at 10:30/9:30c. Ignored, so it isn\'t downloaded.')).toBeInTheDocument();
+  });
+
+  test('adds a period after a holder title ending in a letter', () => {
+    renderList([conflict({ duplicateOfTitle: 'The finale' })]);
+    expect(screen.getByText('Duplicate of S01E20: The finale. Ignored, so it isn\'t downloaded.')).toBeInTheDocument();
   });
 
   test('names the holder by its id when its title is unknown', () => {

@@ -83,6 +83,8 @@ interface DownloadSettingsDialogProps {
   // The show of a channel saved as a TV show (channel page only). Without a
   // destination override its videos are saved as episodes, which are video-only.
   tvShowName?: string | null;
+  // The channel has at least one active show inside it, so an episode may land in one.
+  tvHasShows?: boolean;
 }
 
 const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
@@ -102,7 +104,8 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
   token = null,
   hideRedownloadOption = false,
   defaultProtect = false,
-  tvShowName = null
+  tvShowName = null,
+  tvHasShows = false
 }) => {
   const [useCustomSettings, setUseCustomSettings] = useState(false);
   // Override controls default to "no override" (null) so that simply opening
@@ -396,13 +399,16 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
           {tvShowName && chosenFolder === null && (
             <Box className="flex items-center gap-2 mb-4">
               <TvIcon size={16} className="shrink-0 text-muted-foreground" />
-              <Typography variant="body2">{`Saves as an episode of ${tvShowName}.`}</Typography>
+              <Typography variant="body2">
+                {tvHasShows ? `Saves as an episode of ${tvShowName} or one of its shows.` : `Saves as an episode of ${tvShowName}.`}
+              </Typography>
             </Box>
           )}
           {tvShowName && chosenFolder !== null && (
             <Alert severity="warning" className="mb-4">
               {`Saves as a regular video in ${describeOverrideFolder(chosenFolder)}, not as an episode. `
-                + `It will not appear in ${tvShowName} on your media server until this channel's videos are next moved.`}
+                + `It will not appear in ${tvShowName}${tvHasShows ? ' or its shows' : ''} `
+                + 'on your media server until this channel\'s videos are next moved.'}
             </Alert>
           )}
 

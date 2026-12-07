@@ -6,6 +6,7 @@ import { TitleShowConflict } from '../../../../types/titleShows';
 const NOT_CHECKED_LINE = 'Its title could not be checked against the shows. Check again; if it keeps failing, see Youtarr\'s log.';
 const IGNORED_STATE = 'Ignored, so it isn\'t downloaded.';
 const USER_IGNORED_STATE = 'You ignored it.';
+const NO_LONGER_DOWNLOADED_STATE = 'This copy is no longer downloaded.';
 
 export const downloadedDuplicateState = (channelName: string): string =>
   `Downloaded duplicate: kept as an episode of ${channelName}'s own show.`;
@@ -18,10 +19,13 @@ function episodeCode(season: number | null, episode: number | null): string {
 function describe(conflict: TitleShowConflict, channelName: string): string {
   if (conflict.kind === 'classification_error') return NOT_CHECKED_LINE;
   const holder = conflict.duplicateOfTitle || conflict.duplicateOf;
-  const state = conflict.downloaded
-    ? downloadedDuplicateState(channelName)
-    : conflict.suppressed ? IGNORED_STATE : USER_IGNORED_STATE;
-  return `Duplicate of ${episodeCode(conflict.season, conflict.episode)}: ${holder}. ${state}`;
+  let state = USER_IGNORED_STATE;
+  if (conflict.downloaded) state = downloadedDuplicateState(channelName);
+  else if (conflict.suppressed) state = IGNORED_STATE;
+  // A videos row without a downloaded file: the copy was deleted or its file is missing.
+  else if (conflict.videoId !== null) state = NO_LONGER_DOWNLOADED_STATE;
+  const period = /[.!?]$/.test((holder ?? '').trimEnd()) ? '' : '.';
+  return `Duplicate of ${episodeCode(conflict.season, conflict.episode)}: ${holder}${period} ${state}`;
 }
 
 interface ConflictListProps {

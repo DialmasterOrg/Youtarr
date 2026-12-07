@@ -234,7 +234,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    * /api/channels/{channelId}/tv/shows/{showId}/restore:
    *   post:
    *     summary: Restore a removed title show
-   *     description: Adds the show back after the channel's active shows, with its folder name; title-numbered episodes get their numbers back.
+   *     description: Adds the show back at the position it had among the channel's shows (last when that is past the end of the list), with its folder name; title-numbered episodes get their numbers back.
    *     tags: [TV Shows]
    *     parameters:
    *       - in: path

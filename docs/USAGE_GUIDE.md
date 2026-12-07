@@ -690,7 +690,7 @@ An episode's file is named with its code, then the episode title from `{title}` 
 
 ### The preview
 
-Under **Preview** the editor shows what the show would do with the channel's videos Youtarr knows ("Based on 120 known videos. Load all of the channel's videos on its page to classify the rest too."):
+Under **Preview** the editor shows what the show would do with the channel's videos Youtarr knows ("Based on 120 known videos. To check more of the channel's videos, use Load More on its page."):
 
 - **Episodes**: each video with the episode it would get, and whether it is **Downloaded**, **Queued** or **Not downloaded**.
 - **Duplicates**: videos whose episode number another video holds (see [Duplicates](#duplicates)).
@@ -712,7 +712,7 @@ A downloaded video whose file is outside the downloads folder joins its show, bu
 
 ### Remove and restore a show
 
-The remove button (trash icon) beside a show asks first: "Remove Hermitcraft? Its downloaded episodes go back to Grian's own show. If you restore it later, episodes numbered from their titles get the same numbers again; numbers you assigned by hand, and "next number" episodes, are numbered anew." When the show has downloaded episodes, removing it opens the move review. A removed show is listed under **Removed shows** with **Restore**, and its folder name stays reserved for it.
+The remove button (trash icon) beside a show asks first: "Remove Hermitcraft? Its downloaded episodes go back to Grian's own show. If you restore it later, episodes numbered from their titles get the same numbers again; numbers you assigned by hand, and "next number" episodes, are numbered anew." When the show has downloaded episodes, removing it opens the move review. A removed show is listed under **Removed shows** with **Restore**, and its folder name stays reserved for it. A restored show returns to its old place in the list.
 
 ### Duplicates
 
@@ -720,6 +720,7 @@ When two uploads claim the same episode (a re-upload, a remaster), one video get
 
 - A copy you haven't downloaded is ignored, so automatic downloads and Download All skip it ("Ignored, so it isn't downloaded.", or "You ignored it." when you had ignored it yourself). If it stops being a duplicate, Youtarr takes back only the ignore it set.
 - A copy you already downloaded is never ignored or deleted. It is kept as an episode of the channel's own show ("Downloaded duplicate: kept as an episode of Grian's own show."). A move review that sends a video there says so ("1 downloaded video holds an episode number another video already has. It goes to Grian's own show and is listed as a duplicate.").
+- A copy you downloaded and then deleted, or whose file is missing, stays listed. It reads "This copy is no longer downloaded.", unless Youtarr has ignored it ("Ignored, so it isn't downloaded.").
 
 Each duplicate offers **Use this copy instead** (it takes the episode number; the video that held it usually becomes the duplicate), **Not a duplicate** (opens **Change episode** to give it a number of its own), and, for a downloaded copy, **Delete this copy**.
 
@@ -754,7 +755,7 @@ A video already saved in the channel's own show stays there when it is downloade
 
 A video Youtarr downloaded for another channel, such as a collaboration both channels list, stays that channel's: it never becomes an episode of this channel's shows.
 
-When you pick a folder in the download dialog for one of the channel's videos, the video is saved as a regular video in that folder, also when it belongs to a show. The dialog warns: "Saves as a regular video in __Videos, not as an episode. It will not appear in Grian on your media server until this channel's videos are next moved." The channel's next move (a show change or a switch) takes it to its show.
+When you pick a folder in the download dialog for one of the channel's videos, the video is saved as a regular video in that folder, also when it belongs to a show. The dialog warns: "Saves as a regular video in __Videos, not as an episode. It will not appear in Grian or its shows on your media server until this channel's videos are next moved." The channel's next move (a show change or a switch) takes it to its show.
 
 ### Switching the channel to Videos and back
 
