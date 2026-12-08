@@ -51,7 +51,7 @@ export function makePageValue(overrides: Partial<LibraryPageValue> = {}): Librar
 /** The tree renderInPage renders, for rerender with a new page value. */
 export function inPage(ui: React.ReactElement, value: LibraryPageValue = makePageValue(), route = '/settings/library') {
   return (
-    <MemoryRouter initialEntries={[route]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[route]}>
       <TooltipProvider>
         <LibraryPageProvider value={value}>
           <Routes>

@@ -87,7 +87,7 @@ describe('TvFolderSetup', () => {
     const refusal =
       'Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.';
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError(refusal, 'MAIN_FOLDER_IN_USE'))} onSwitch={jest.fn()} />
       </MemoryRouter>
     );
