@@ -2,6 +2,7 @@
 paths:
   - "server/modules/reorganize/**/*"
   - "server/modules/constants/nasFolders.js"
+  - "server/modules/videoOwner.js"
   - "server/routes/tvReorganize.js"
   - "server/models/reorganizerun.js"
   - "server/models/watchstatushold.js"
@@ -50,7 +51,8 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - For a date-numbered item the mover hands the review's number to the allocator as `planned`: the run moves in id order, the review numbers by upload second, and videos sharing a minute would otherwise swap numbers.
 - A file anywhere under the channel's folder in the target Videos folder is in place and never renamed, whatever its name, so a move back to Videos touches only what sits elsewhere.
 - An episode is in place only when it holds a stored number in its planned show and sits in that show's season folder under its stored file stem; otherwise it is an item, so its number gets stored.
-- A video has one owner, the channel its classification names, else the row's `channel_id`: a VEVO or Topic upload kept by its owner's show is never claimed by two TV channels.
+- A video has one owner (`videoOwner`): the channel its classification names, else `videos.owner_channel_id`, else the row's `channel_id`. Moves, the has-downloads check, title planner and video dialog share it, so a VEVO or Topic upload is never claimed twice.
+- `adoptableRows`: an older download (no stored owner or classification, untracked uploader) has no link, so the channel listing it, else the one whose unique folder name holds it, takes it; another `channels` lister blocks it. TV installs only.
 - A merge into an existing folder never replaces a file: files are grouped by the `[id]` in their names and a group moves all or none; a group meeting another file stays at the source as a collision.
 - Across filesystems a folder is copied to `.reorganize.part` and renamed into place; the source then loses only files whose size and mtime still match the pre-copy snapshot, so a file written during the copy survives.
 - When a move across filesystems cannot remove its source, it deletes its own copy again (a folder: the copies of what the source still holds), so a refused source never leaves a file in two places.

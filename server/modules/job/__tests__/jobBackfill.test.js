@@ -578,6 +578,26 @@ describe('jobBackfill', () => {
         expect(Video.create).toHaveBeenCalledWith(expect.objectContaining({ youtubeId: 'video-1', age_limit: 0 }));
       });
 
+      test.each([
+        ['keeps the owner the info.json carries on a recreated row', { _owner_channel_id: 'UCartist' }, 'UCartist'],
+        ['recreates a row with no owner when the info.json has none', {}, null],
+      ])('%s', async (_label, stamp, expected) => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) return 'youtube video-1\n';
+          return JSON.stringify({
+            id: 'video-1', uploader: 'Artist VEVO', title: 'Video 1', channel_id: 'UCvevo', ...stamp,
+          });
+        });
+        Video.findAll.mockResolvedValue([]);
+        Video.findOne.mockResolvedValue(null);
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(Video.create).toHaveBeenCalledWith(expect.objectContaining({
+          youtubeId: 'video-1', channel_id: 'UCvevo', owner_channel_id: expected,
+        }));
+      });
+
       test('recreates a lost audio-only row from the audio file found on disk', async () => {
         const mp3Path = '/test/output/Channel 1/Video 1 [video-1].mp3';
         videosModule.scanForVideoFiles.mockResolvedValue({

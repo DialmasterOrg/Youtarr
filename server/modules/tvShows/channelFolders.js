@@ -14,6 +14,7 @@ const { buildSubfolderSegment } = require('../filesystem/pathBuilder');
 const { ROOT_SENTINEL, GLOBAL_DEFAULT_SENTINEL } = require('../filesystem/constants');
 const { LAYOUT_TV } = require('./constants');
 const libraryLayouts = require('./libraryLayouts');
+const { ownedWhere, adoptableRows } = require('../videoOwner');
 
 /**
  * The registry spelling of the TV folder the channel's own sub_folder names.
@@ -84,17 +85,21 @@ async function tvChannelIdsAmong(channelIds) {
 }
 
 /**
- * Whether the channel has a present video, its own or one classified to it
- * (a VEVO/Topic upload keeps the uploader's id on its videos row).
- * @param {string} channelId
+ * Whether the channel has a present video: one it owns by its row (its own,
+ * or a VEVO/Topic upload stored for it), one classified to it, or an older
+ * download it takes (videoOwner.adoptableRows), as a move's scope does.
+ * @param {{channel_id: string, folder_name?: string|null, uploader?: string|null}} channel - channels row
  * @returns {Promise<boolean>}
  */
-async function channelHasDownloads(channelId) {
-  if ((await Video.count({ where: { channel_id: channelId, removed: false } })) > 0) return true;
+async function channelHasDownloads(channel) {
+  const channelId = channel.channel_id;
+  if ((await Video.count({ where: { ...ownedWhere(channelId), removed: false } })) > 0) return true;
   const episodes = await VideoClassification.findAll({ where: { channel_id: channelId }, attributes: ['youtube_id'] });
-  if (episodes.length === 0) return false;
-  const youtubeIds = episodes.map((row) => row.youtube_id);
-  return (await Video.count({ where: { youtubeId: youtubeIds, removed: false } })) > 0;
+  if (episodes.length > 0) {
+    const youtubeIds = episodes.map((row) => row.youtube_id);
+    if ((await Video.count({ where: { youtubeId: youtubeIds, removed: false } })) > 0) return true;
+  }
+  return (await adoptableRows(channel, ['id'])).length > 0;
 }
 
 module.exports = {

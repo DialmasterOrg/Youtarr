@@ -8,7 +8,8 @@ jest.mock('../../configModule', () => ({
 jest.mock('../../../models/video', () => ({ findByPk: jest.fn(), update: jest.fn(), findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn(), findByPk: jest.fn(), create: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findOne: jest.fn(), findAll: jest.fn() }));
-jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
+// No channels row: these plans take no older downloads (videoOwner.adoptableRows).
+jest.mock('../../../models/channel', () => ({ findAll: jest.fn(), findOne: jest.fn(async () => null) }));
 jest.mock('../../../models/subfolder', () => ({ findAll: jest.fn() }));
 jest.mock('../movieNameRenderer', () => ({ renderMovieNames: jest.fn() }));
 jest.mock('../../sidecarWriter', () => ({ writeVideoSidecars: jest.fn().mockResolvedValue([]) }));

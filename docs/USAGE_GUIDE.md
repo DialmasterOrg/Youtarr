@@ -34,7 +34,7 @@ Video listings and the video preview show **Queued…** while a known video is w
 
 Scheduled channel sweeps discover videos as they run, so per-video activity appears once yt-dlp identifies the video. Explicit selections, playlist downloads, and channel **Download all** can show their known queued videos immediately.
 
-A video of a channel saved as a TV show is saved as an episode (of the channel's own show or one of its shows), also when you queue it from Manual Download, Find Videos on YouTube, a playlist or the Videos page, unless you pick a folder in **Override Destination**, which saves it as a regular video there. For such an episode, Youtarr changes an MP3 download type to video when it already knows the video's channel: from a playlist, the Videos page or a Manual Download URL it does; for a Find Videos on YouTube result it has never listed it does not, and the MP3 is saved in the season folder, where TV libraries do not show it.
+A video of a channel saved as a TV show is saved as an episode (of the channel's own show or one of its shows), also when you queue it from Manual Download, Find Videos on YouTube, a playlist or the Videos page, unless you pick a folder in **Override Destination**, which saves it as a regular video there. For such an episode, Youtarr changes an MP3 download type to video when it already knows the video's channel: from a playlist, the Videos page or a Manual Download URL it usually does. It does not for a video a second channel uploaded (an artist's VEVO or Topic channel) that Youtarr saved as a regular video, when you download it again from the Videos page, nor for a playlist video whose channel the playlist's list did not name, nor for a Find Videos on YouTube result it has never listed. When it does not, the MP3 is saved in the season folder, where TV libraries do not show it.
 
 1. **Navigate to the Downloads page**
    - Click "Downloads" in the navigation menu
@@ -548,6 +548,8 @@ Open the channel page and click **Edit** (the gear button) in the **Channel Sett
 - on **General**, pick a TV shows folder in **Subfolder** (for a TV channel, another TV shows folder or a Videos folder) and click **Save**. The other settings you changed are saved with the move.
 
 For a channel with downloaded videos, the TV Show section says "This channel has downloaded videos. Switching moves them; you review the move first.", and switching opens the review. A channel with no downloaded videos switches at once ("Switching saves right away.").
+
+Videos that YouTube shows on the channel but a second channel uploaded (an artist's VEVO or Topic channel) belong to the channel and move with it. For ones downloaded before this version, Youtarr goes by the channel's video list in Youtarr and by the channel's folder: if one is left behind, open the channel's page and use **Load More** to list it; the channel's next move then takes it.
 
 **Note:** TV shows are video-only. A channel with an MP3 download type has to change it to Video Only before it can become a TV show. A TV channel moving back to a Videos folder can take an MP3 download type afterwards: save the folder change first, and choose MP3 once the move has finished.
 

@@ -26,6 +26,7 @@ const episodePlacement = require('./tvShows/episodePlacement');
 const episodeConflicts = require('./tvShows/episodeConflicts');
 const { episodeFileName } = require('./tvShows/episodeNaming');
 const { LAYOUT_TV } = require('./tvShows/constants');
+const { walkedChannelIdOf, storedOwnerIds } = require('./videoOwner');
 
 // Match the server's log level, including a level chosen in Settings. Quietly:
 // this process starts at LOG_LEVEL for every video, and its output is relayed
@@ -358,13 +359,27 @@ function parseOwnerChannelMapEnv() {
   }
 }
 
+// The channel a video already belongs to (videoOwner): its classification's
+// channel, else the owner stored on its row; null for a first download. A
+// failed read answers null, so the lookup keeps the answer it had without it.
+async function storedOwnerChannelId(youtubeId) {
+  try {
+    return (await storedOwnerIds([youtubeId])).get(youtubeId) || null;
+  } catch (err) {
+    logger.warn({ err, youtubeId }, 'Post-process: stored owner channel lookup failed');
+    return null;
+  }
+}
+
 // Find the tracked channel that owns this video when no explicit owner was
-// passed (manual URL paste, channel auto-download). `channelvideos` records
+// passed (manual URL paste, channel auto-download), or when the explicit
+// owner has no channels row. `channelvideos` records
 // every channel that listed a video; for a VEVO/Topic upload that includes both
 // the untracked auto-channel (the video's own channel_id) and the
 // subscribed/artist channel. Prefer the video's own channel_id when tracked,
-// otherwise any tracked associated channel; never an untracked id.
-async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
+// then the channel whose tab the job walked (an unlisted VEVO upload on the
+// artist's tab), then any tracked associated channel; never an untracked id.
+async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId, walkedChannelId = null) {
   if (!youtubeId || youtubeId === 'default') {
     return null;
   }
@@ -376,8 +391,8 @@ async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
       where: { youtube_id: youtubeId },
       attributes: ['channel_id'],
     });
-    // Video's own channel first, then the channels that listed it.
-    const candidates = [metadataChannelId, ...rows.map((r) => r.channel_id)].filter(Boolean);
+    // Video's own channel first, then the walked channel, then the channels that listed it.
+    const candidates = [metadataChannelId, walkedChannelId, ...rows.map((r) => r.channel_id)].filter(Boolean);
     const unique = [...new Set(candidates)];
     if (unique.length === 0) {
       return null;
@@ -396,6 +411,23 @@ async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
     for (const candidate of unique) {
       if (enabledIds.has(candidate)) {
         return candidate;
+      }
+    }
+    // No enabled candidate: a re-download (the Videos page passes the
+    // uploader's id) keeps the owner stored for the video, so a VEVO episode
+    // stays an episode. Read only here, so the common path pays nothing.
+    const storedOwnerId = await storedOwnerChannelId(youtubeId);
+    if (storedOwnerId && !unique.includes(storedOwnerId)) {
+      const [stored] = await Channel.findAll({
+        where: { channel_id: [storedOwnerId] },
+        attributes: ['channel_id', 'enabled'],
+      });
+      if (stored && stored.enabled) {
+        return storedOwnerId;
+      }
+      if (stored) {
+        trackedIds.add(storedOwnerId);
+        unique.push(storedOwnerId);
       }
     }
     for (const candidate of unique) {
@@ -548,8 +580,8 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
     const explicitOwnerChannelId = ownerChannelId || mappedOwnerChannelId;
     const trackedOwnerChannelId = explicitOwnerChannelId
       ? null
-      : await resolveTrackedOwnerChannelId(id, metadataChannelId);
-    const lookupChannelId = explicitOwnerChannelId || trackedOwnerChannelId || metadataChannelId;
+      : await resolveTrackedOwnerChannelId(id, metadataChannelId, walkedChannelIdOf(jsonData));
+    let lookupChannelId = explicitOwnerChannelId || trackedOwnerChannelId || metadataChannelId;
 
     // Always look up channel to apply default rating (independent of subfolder)
     let channelRecord = null;
@@ -557,12 +589,23 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
       try {
         // Use the centralized models export to ensure proper associations/initialization
         const { Channel } = require('../models');
-
-        const channelId = lookupChannelId;
-        channelRecord = await Channel.findOne({
-          where: { channel_id: channelId },
+        const findChannel = (candidateId) => Channel.findOne({
+          where: { channel_id: candidateId },
           attributes: ['id', 'channel_id', 'sub_folder', 'title', 'uploader', 'folder_name', 'default_rating', 'enabled', 'skip_video_folder', 'additional_tags', 'description']
         });
+
+        channelRecord = await findChannel(lookupChannelId);
+        // An explicit owner with no channels row (the Videos page passes the
+        // uploader's id, untracked for a VEVO upload) falls through to the
+        // tracked owner lookup instead of ending it.
+        if (!channelRecord && explicitOwnerChannelId) {
+          const fallbackChannelId = await resolveTrackedOwnerChannelId(id, metadataChannelId, walkedChannelIdOf(jsonData));
+          if (fallbackChannelId) {
+            lookupChannelId = fallbackChannelId;
+            channelRecord = await findChannel(fallbackChannelId);
+          }
+        }
+        const channelId = lookupChannelId;
 
         logger.info({ channelId, ownerProvided: !!ownerChannelId, found: !!channelRecord }, 'Post-process channel lookup');
         if (channelRecord) {
@@ -600,6 +643,12 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
       } catch (err) {
         logger.error({ err }, 'Post-process error looking up channel');
       }
+    }
+
+    // The owner when it is not the uploader, saved with the info.json so the
+    // row (and a row recovery or library repair rebuilds) keeps its channel.
+    if (channelRecord && channelRecord.channel_id && channelRecord.channel_id !== metadataChannelId) {
+      jsonData._owner_channel_id = channelRecord.channel_id;
     }
 
     // Only an enabled channel contributes routing settings (rating, subfolder). A disabled

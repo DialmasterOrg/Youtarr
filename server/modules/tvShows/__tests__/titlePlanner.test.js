@@ -2,12 +2,16 @@ jest.mock('../../../models/video', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
+jest.mock('../../configModule', () => ({ directoryPath: '/d' }));
+jest.mock('../libraryLayouts', () => ({ hasTvFolders: jest.fn(() => false), isTvFolder: jest.fn(() => false) }));
 jest.mock('../titleShowStore', () => ({ listTitleShows: jest.fn(), highWaterMarks: jest.fn() }));
 jest.mock('../titleMatcher', () => ({
   ...jest.requireActual('../titleMatcher'),
   matchVideos: jest.fn(),
 }));
 
+const { Op } = require('sequelize');
 const { MATCH_KIND, UNSUPPORTED_REASON } = jest.requireActual('../titleMatcher');
 
 const CHANNEL_ID = 'UCDrqiuwNRbEahL1UEB0hkKQ';
@@ -395,6 +399,112 @@ describe('titlePlanner', () => {
         const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
 
         expect(plan.entries.map((entry) => entry.youtubeId)).toEqual(['a']);
+      });
+
+      describe('with a TV shows folder', () => {
+        let Channel;
+
+        beforeEach(() => {
+          require('../libraryLayouts').hasTvFolders.mockReturnValue(true);
+          Channel = require('../../../models/channel');
+          Channel.findAll.mockResolvedValue([]);
+        });
+
+        it('takes a listed older download whose uploader has no channels row', async () => {
+          Video.findAll.mockResolvedValue([otherDownload({ channel_id: 'UCvevo' })]);
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(plan.entries).toEqual([expect.objectContaining({ youtubeId: 'a', downloaded: true })]);
+          expect(Channel.findAll).toHaveBeenCalledTimes(1);
+          expect(Channel.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ['UCvevo'] } }));
+        });
+
+        it('another channels row lists it too: left out of the plan (not this channel\'s, not classified)', async () => {
+          const listing = [{ youtube_id: 'a', title: 'BEYBLADE EN Episode 20: x', publishedAt: null, youtube_removed: false, availability: null }];
+          ChannelVideo.findAll.mockImplementation(async ({ where }) => (where.channel_id
+            ? listing
+            : [{ youtube_id: 'a', channel_id: CHANNEL_ID }, { youtube_id: 'a', channel_id: 'UCartist2' }]));
+          Channel.findAll.mockResolvedValue([{ channel_id: 'UCartist2' }]);
+          Video.findAll.mockResolvedValue([otherDownload({ channel_id: 'UCvevo' })]);
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(titleMatcher.matchVideos.mock.calls[0][1].map((entry) => entry.youtubeId)).not.toContain('a');
+          expect(plan.entries.map((entry) => entry.youtubeId)).not.toContain('a');
+          expect(plan.videos.map((entry) => entry.youtubeId)).not.toContain('a');
+          expect(Channel.findAll).toHaveBeenCalledTimes(1);
+        });
+
+        it('still leaves out a listed download whose uploader has a channels row', async () => {
+          Channel.findAll.mockResolvedValue([{ channel_id: 'UCother' }]);
+          Video.findAll.mockResolvedValue([otherDownload()]);
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(plan.entries.map((entry) => entry.youtubeId)).not.toContain('a');
+          expect(plan.videos.map((entry) => entry.youtubeId)).not.toContain('a');
+        });
+
+        it('leaves out a listed download stored for another channel, with no channels query', async () => {
+          Video.findAll.mockResolvedValue([otherDownload({ channel_id: 'UCvevo', owner_channel_id: 'UCartist' })]);
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(plan.videos.map((entry) => entry.youtubeId)).not.toContain('a');
+          expect(Channel.findAll).not.toHaveBeenCalled();
+        });
+
+        it('takes an unlisted download stored for this channel', async () => {
+          ChannelVideo.findAll.mockResolvedValue([]);
+          Video.findAll.mockResolvedValue([otherDownload({ youtubeId: 'n', channel_id: 'UCvevo', owner_channel_id: CHANNEL_ID })]);
+          titleMatcher.matchVideos.mockImplementation(async (drafts, videos) => new Map(videos.map((entry) => [entry.youtubeId, numbered('new:0', 3)])));
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(Video.findAll.mock.calls[0][0].where).toEqual({
+            [Op.or]: [{ [Op.or]: [{ owner_channel_id: CHANNEL_ID }, { channel_id: CHANNEL_ID, owner_channel_id: null }] }],
+          });
+          expect(plan.entries).toEqual([expect.objectContaining({ youtubeId: 'n', downloaded: true })]);
+          expect(Channel.findAll).not.toHaveBeenCalled();
+        });
+
+        it('leaves out an unlisted download of this uploader stored for another channel', async () => {
+          ChannelVideo.findAll.mockResolvedValue([]);
+          Video.findAll.mockResolvedValue([otherDownload({ youtubeId: 'n', channel_id: CHANNEL_ID, owner_channel_id: 'UCartist' })]);
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(plan.videos).toEqual([]);
+        });
+
+        it('asks about uploaders once for a listing of 5,000 videos', async () => {
+          const listing = Array.from({ length: 5000 }, (_, index) => ({
+            youtube_id: `v${index}`, title: `t${index}`, publishedAt: null, youtube_removed: false, availability: null,
+          }));
+          ChannelVideo.findAll.mockResolvedValue(listing);
+          Video.findAll.mockResolvedValue(listing.slice(0, 30).map((row, index) => otherDownload({
+            id: index + 1, youtubeId: row.youtube_id, channel_id: index % 2 ? 'UCvevo' : 'UCtopic',
+          })));
+          titleMatcher.matchVideos.mockResolvedValue(new Map());
+
+          const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+          expect(plan.knownVideos).toBe(5000);
+          expect(ChannelVideo.findAll).toHaveBeenCalledTimes(2);
+          expect(Channel.findAll).toHaveBeenCalledTimes(1);
+          expect(Video.findAll).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      it('asks nothing about uploaders without a TV shows folder', async () => {
+        const Channel = require('../../../models/channel');
+        Video.findAll.mockResolvedValue([otherDownload({ channel_id: 'UCvevo' })]);
+
+        const plan = await planner.planChannel({ channel, drafts: [draftShow('new:0')] });
+
+        expect(plan.entries.map((entry) => entry.youtubeId)).not.toContain('a');
+        expect(Channel.findAll).not.toHaveBeenCalled();
       });
     });
 

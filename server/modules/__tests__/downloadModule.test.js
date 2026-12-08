@@ -52,7 +52,11 @@ jest.mock('../channelDownloadGrouper', () => ({
   generateDownloadGroups: jest.fn()
 }));
 jest.mock('../tvShows/channelFolders', () => ({
-  channelTvFolder: jest.fn(() => null)
+  channelTvFolder: jest.fn(() => null),
+  tvChannelIdsAmong: jest.fn(async () => new Set())
+}));
+jest.mock('../videoOwner', () => ({
+  storedOwnerIds: jest.fn(async () => new Map())
 }));
 jest.mock('../../logger', () => ({
   info: jest.fn(),
@@ -2408,6 +2412,91 @@ describe('DownloadModule', () => {
           expect.objectContaining({ channelId: 'UCkids' }),
           expect.any(String)
         );
+      });
+    });
+
+    // The Videos page sends the uploader's id, which has no channels row for a
+    // VEVO upload; the post-processor then files the video under its stored owner.
+    describe('for a channel id with no channels row', () => {
+      const VIDEO_URL = 'https://www.youtube.com/watch?v=aaaaaaaaaaa';
+      let channelFolders;
+      let videoOwner;
+      let libraryLayouts;
+      const download = (audioFormat) => downloadModule.doSpecificDownloads({
+        body: { urls: [VIDEO_URL], channelId: 'UCvevo', overrideSettings: { audioFormat } },
+      });
+
+      beforeEach(() => {
+        jobModuleMock.getJob.mockReturnValue({ status: 'In Progress' });
+        ChannelModelMock.findOne.mockResolvedValue(null);
+        channelFolders = require('../tvShows/channelFolders');
+        videoOwner = require('../videoOwner');
+        libraryLayouts = require('../tvShows/libraryLayouts');
+        libraryLayouts.noteFolder('TV Shows', 'tv');
+      });
+
+      it('downloads video for an MP3 type when the stored owner is a TV channel', async () => {
+        videoOwner.storedOwnerIds.mockResolvedValue(new Map([['aaaaaaaaaaa', 'UCtv']]));
+        channelFolders.tvChannelIdsAmong.mockResolvedValue(new Set(['UCtv']));
+
+        await download('mp3_only');
+
+        expect(videoOwner.storedOwnerIds).toHaveBeenCalledWith(['aaaaaaaaaaa']);
+        expect(channelFolders.tvChannelIdsAmong).toHaveBeenCalledWith(['UCtv']);
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('1080', false, null, false, { cookiesEnabled: true, membersFilter: null });
+      });
+
+      it('keeps the MP3 type when the stored owner is a Videos channel', async () => {
+        videoOwner.storedOwnerIds.mockResolvedValue(new Map([['aaaaaaaaaaa', 'UCkids']]));
+        channelFolders.tvChannelIdsAmong.mockResolvedValue(new Set());
+
+        await download('mp3_only');
+
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('1080', false, 'mp3_only', false, { cookiesEnabled: true, membersFilter: null });
+      });
+
+      it('keeps the MP3 type, asking nothing more, when the video has no stored owner', async () => {
+        await download('mp3_only');
+
+        expect(videoOwner.storedOwnerIds).toHaveBeenCalledTimes(1);
+        expect(channelFolders.tvChannelIdsAmong).not.toHaveBeenCalled();
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('1080', false, 'mp3_only', false, { cookiesEnabled: true, membersFilter: null });
+      });
+
+      it('asks nothing without a TV shows folder', async () => {
+        libraryLayouts.reset();
+
+        await download('mp3_only');
+
+        expect(videoOwner.storedOwnerIds).not.toHaveBeenCalled();
+        expect(channelFolders.tvChannelIdsAmong).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing for a video download type', async () => {
+        await download(null);
+
+        expect(videoOwner.storedOwnerIds).not.toHaveBeenCalled();
+        expect(channelFolders.tvChannelIdsAmong).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing and keeps the MP3 type for a job with no channel id (the grouper decided per URL)', async () => {
+        videoOwner.storedOwnerIds.mockResolvedValue(new Map([['aaaaaaaaaaa', 'UCtv']]));
+        channelFolders.tvChannelIdsAmong.mockResolvedValue(new Set(['UCtv']));
+
+        await downloadModule.doSpecificDownloads({
+          body: { urls: [VIDEO_URL], overrideSettings: { audioFormat: 'mp3_only' } },
+        });
+
+        expect(videoOwner.storedOwnerIds).not.toHaveBeenCalled();
+        expect(YtdlpCommandBuilderMock.getBaseCommandArgsForManualDownload).toHaveBeenCalledWith('1080', false, 'mp3_only', false, { cookiesEnabled: true, membersFilter: null });
+      });
+
+      it('asks nothing when the channel id has a channels row', async () => {
+        ChannelModelMock.findOne.mockResolvedValue({ video_quality: null, audio_format: null, sub_folder: 'Kids' });
+
+        await download('mp3_only');
+
+        expect(videoOwner.storedOwnerIds).not.toHaveBeenCalled();
       });
     });
 

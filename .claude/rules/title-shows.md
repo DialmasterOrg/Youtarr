@@ -8,6 +8,7 @@ paths:
   - "server/modules/tvShows/episodeConflicts.js"
   - "server/modules/tvShows/archiveSuppressor.js"
   - "server/modules/tvShows/titlePlanner.js"
+  - "server/modules/videoOwner.js"
   - "server/modules/tvShows/titlePreview.js"
   - "server/modules/tvShows/titleRowWriter.js"
   - "server/modules/tvShows/titleShowSaver.js"
@@ -56,7 +57,8 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - Typing `{season}` into a pattern still at the default Fixed season 1 switches it to From the title (never on load): a fixed season ignores the capture, all seasons then collide, and losers not downloaded get ignored.
 - Regex patterns refuse backreferences and conditional groups, because the filter form unnames groups and joins a show's patterns, which renumbers them; global flags must lead the pattern, since the filter form scopes them into a group.
 - Every compiled regex, filter form, joined show filter and exclude term is compiled in Python before a save or preview: yt-dlp does not catch a bad match-filter regex, and the whole run would end.
-- The title planner skips a listed video another channel owns (its classification's channel, else its Videos row's, as in moves): a row naming this channel would make it this channel's, and a move would take that file.
+- The title planner skips a listed video another channel owns by the owner rule (`videoOwner`), since a move would take that file. An older unclassified download counts as its own only by `unclaimedRows`, as in moves.
+- The video dialog's owner for a video with no classification or stored owner is its uploader's `channels` row, else the one `channels` row listing it; with two listers it answers none, as moves do.
 - A classification error stores no text, and the API answers `message: null`: Python's message can carry container paths. The client shows its own fixed sentence.
 
 ## Numbering
@@ -73,7 +75,7 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - `classifyNew` leaves out new videos whose files would have to move and plans again until none would: planning them would spend `order` numbers and record duplicates of a video that then holds nothing.
 - A title episode is date-numbered (eight-digit episode) exactly when its source is `date`, in the row writer, `titlePending` and the post-processor alike, so every path builds the same file stem and an episode in place stays in place.
 - A downloaded channel-show episode whose title a show matches as unsupported or as a duplicate keeps its channel-show row and number, so its file stays; the show list's unsupported count, read from rows, misses it.
-- A video with a Videos row leaving its title show keeps a numberless `released` row, even while missing (a rescan can find the file): for a VEVO, Topic or collaboration upload it is the only tie to the channel.
+- A video with a Videos row leaving its title show keeps a numberless `released` row, even while missing (a rescan can find it): for another channel's upload with no stored owner it can be the only tie.
 
 ## Duplicates and complete.list
 

@@ -18,8 +18,13 @@ const titleShowStore = require('./titleShowStore');
 const { matchVideos } = require('./titleMatcher');
 const { planNumbers } = require('./titleNumbering');
 const { KIND_TITLE_SHOW, STATUS: ROW_STATUS } = require('./constants');
+const libraryLayouts = require('./libraryLayouts');
+const { ownedWhere, ownerIdOf, unclaimedRows } = require('../videoOwner');
 
 const MEMBERS_ONLY = 'subscriber_only';
+const DOWNLOAD_ATTRIBUTES = [
+  'id', 'youtubeId', 'youTubeVideoName', 'originalDate', 'channel_id', 'owner_channel_id', 'filePath', 'audioFilePath', 'removed',
+];
 const PLACEMENT_LAYOUT = 'layout';
 
 function showKeyOfRow(show) {
@@ -56,6 +61,20 @@ function isOutside(filePath, downloadsDir) {
   return !relative || relative.startsWith('..') || path.isAbsolute(relative);
 }
 
+// Unclassified downloads with no stored owner whose uploader, and every other
+// channel listing them, have no channels row: downloads from before owners
+// were stored, which this channel lists or owns by its row, so they count as
+// its own, by the same rule as a move's scope (videoOwner.unclaimedRows). Two
+// queries, only when such a download exists and only with a TV shows folder.
+async function adoptedIds(videos, classified, downloadById, channelId) {
+  if (!libraryLayouts.hasTvFolders()) return new Set();
+  const candidates = videos
+    .map((entry) => downloadById.get(entry.youtubeId))
+    .filter((download) => download && !classified.has(download.youtubeId) && !download.owner_channel_id
+      && download.channel_id && download.channel_id !== channelId);
+  return new Set((await unclaimedRows(channelId, candidates)).map((download) => download.youtubeId));
+}
+
 /**
  * Load a channel's videos and their stored classifications.
  * @param {Object} channel - channels row
@@ -72,8 +91,8 @@ async function loadChannelState(channel, { downloadsDir = null } = {}) {
   });
   const listedIds = listing.map((row) => row.youtube_id);
   const downloads = await Video.findAll({
-    where: { [Op.or]: [{ channel_id: channelId }, ...(listedIds.length ? [{ youtubeId: listedIds }] : [])] },
-    attributes: ['id', 'youtubeId', 'youTubeVideoName', 'originalDate', 'channel_id', 'filePath', 'audioFilePath', 'removed'],
+    where: { [Op.or]: [ownedWhere(channelId), ...(listedIds.length ? [{ youtubeId: listedIds }] : [])] },
+    attributes: DOWNLOAD_ATTRIBUTES,
     raw: true,
   });
   const downloadById = new Map(downloads.map((row) => [row.youtubeId, row]));
@@ -106,7 +125,7 @@ async function loadChannelState(channel, { downloadsDir = null } = {}) {
     });
   }
   for (const row of downloads) {
-    if (row.channel_id === channelId) addVideo(row.youtubeId, { title: row.youTubeVideoName, publishedAtMs: null, available: true });
+    if (ownerIdOf(row) === channelId) addVideo(row.youtubeId, { title: row.youTubeVideoName, publishedAtMs: null, available: true });
   }
   // Episodes classified for this channel that it neither lists nor downloaded
   // under its id (a VEVO or Topic upload) still hold their numbers.
@@ -117,7 +136,7 @@ async function loadChannelState(channel, { downloadsDir = null } = {}) {
   if (unlisted.length) {
     const elsewhere = await Video.findAll({
       where: { youtubeId: unlisted.map((row) => row.youtube_id) },
-      attributes: ['id', 'youtubeId', 'youTubeVideoName', 'originalDate', 'channel_id', 'filePath', 'audioFilePath', 'removed'],
+      attributes: DOWNLOAD_ATTRIBUTES,
       raw: true,
     });
     for (const row of elsewhere) downloadById.set(row.youtubeId, row);
@@ -131,16 +150,18 @@ async function loadChannelState(channel, { downloadsDir = null } = {}) {
   const rows = videos.length
     ? await VideoClassification.findAll({ where: { youtube_id: videos.map((entry) => entry.youtubeId) } })
     : [];
-  // A video has one owner, as for every move: the channel its classification
-  // names, else the channel on its Videos row. A listed video another channel
-  // owns is left out entirely: a row naming this channel would make it this
-  // channel's, and its next move would take the other channel's file.
+  // A video has one owner, as for every move (videoOwner): the channel its
+  // classification names, else the owner stored on its Videos row, else the
+  // channel on that row. A listed video another channel owns is left out
+  // entirely: a row naming this channel would make it this channel's, and its
+  // next move would take the other channel's file.
   const classified = new Map(rows.map((row) => [row.youtube_id, row]));
+  const adopted = await adoptedIds(videos, classified, downloadById, channelId);
   const ownerOf = (youtubeId) => {
     const row = classified.get(youtubeId);
     if (row) return row.channel_id;
-    const download = downloadById.get(youtubeId);
-    return download && download.channel_id ? download.channel_id : channelId;
+    if (adopted.has(youtubeId)) return channelId;
+    return ownerIdOf(downloadById.get(youtubeId)) || channelId;
   };
   const foreign = new Set(videos.map((entry) => entry.youtubeId).filter((youtubeId) => ownerOf(youtubeId) !== channelId));
   const ownRows = rows.filter((row) => row.channel_id === channelId);

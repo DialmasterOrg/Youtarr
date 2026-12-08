@@ -12,9 +12,11 @@ jest.mock('../libraryLayouts', () => ({
   layoutOf: jest.fn(),
 }));
 jest.mock('../../configModule', () => ({ directoryPath: '/downloads' }));
-jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
-jest.mock('../../../models/video', () => ({ count: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findAll: jest.fn(), count: jest.fn() }));
+jest.mock('../../../models/video', () => ({ count: jest.fn(), findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
+jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn() }));
+jest.mock('../../../logger');
 
 describe('channelFolders', () => {
   let folders;
@@ -129,29 +131,70 @@ describe('channelFolders', () => {
   });
 
   describe('channelHasDownloads', () => {
-    test('is true for a present row by channel id', async () => {
+    const channel = { channel_id: 'UC1', folder_name: 'Chan', uploader: 'Chan' };
+    let ChannelVideo;
+
+    beforeEach(() => {
+      ChannelVideo = require('../../../models/channelvideo');
+      ChannelVideo.findAll.mockResolvedValue([]);
+      Video.findAll.mockResolvedValue([]);
+      Channel.findAll.mockResolvedValue([]);
+      Channel.count.mockResolvedValue(0);
+    });
+
+    test('is true for a present row the channel owns', async () => {
       Video.count.mockResolvedValue(1);
-      expect(await folders.channelHasDownloads('UC1')).toBe(true);
+      expect(await folders.channelHasDownloads(channel)).toBe(true);
+      expect(Video.count).toHaveBeenCalledWith({
+        where: {
+          [Op.or]: [{ owner_channel_id: 'UC1' }, { channel_id: 'UC1', owner_channel_id: null }],
+          removed: false,
+        },
+      });
       expect(VideoClassification.findAll).not.toHaveBeenCalled();
     });
 
     test('is true when only a classified video row is present', async () => {
       Video.count.mockImplementation(async ({ where }) => (where.youtubeId ? 1 : 0));
       VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'v1' }]);
-      expect(await folders.channelHasDownloads('UC1')).toBe(true);
+      expect(await folders.channelHasDownloads(channel)).toBe(true);
       expect(Video.count).toHaveBeenLastCalledWith({ where: { youtubeId: ['v1'], removed: false } });
     });
 
     test('is false when every row is removed', async () => {
       Video.count.mockResolvedValue(0);
       VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'v1' }]);
-      expect(await folders.channelHasDownloads('UC1')).toBe(false);
+      expect(await folders.channelHasDownloads(channel)).toBe(false);
     });
 
     test('is false with no classified videos', async () => {
       Video.count.mockResolvedValue(0);
       VideoClassification.findAll.mockResolvedValue([]);
-      expect(await folders.channelHasDownloads('UC1')).toBe(false);
+      expect(await folders.channelHasDownloads(channel)).toBe(false);
+    });
+
+    test('is true when its only download is an older VEVO upload it lists', async () => {
+      Video.count.mockResolvedValue(0);
+      VideoClassification.findAll.mockResolvedValue([]);
+      ChannelVideo.findAll.mockImplementation(async ({ where }) => (where.channel_id
+        ? [{ youtube_id: 'vevo1' }]
+        : [{ youtube_id: 'vevo1', channel_id: 'UC1' }]));
+      Video.findAll.mockImplementation(async ({ where }) => (where.youtubeId
+        ? [{ id: 1, youtubeId: 'vevo1', channel_id: 'UCvevo', filePath: '/downloads/__Kids/Chan/a [vevo1].mp4', audioFilePath: null }]
+        : []));
+
+      expect(await folders.channelHasDownloads(channel)).toBe(true);
+    });
+
+    test('reads no listing for older downloads without a TV shows folder', async () => {
+      layouts.hasTvFolders.mockReturnValue(false);
+      Video.count.mockResolvedValue(0);
+      VideoClassification.findAll.mockResolvedValue([]);
+
+      expect(await folders.channelHasDownloads(channel)).toBe(false);
+      expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      expect(Video.findAll).not.toHaveBeenCalled();
+      expect(Channel.count).not.toHaveBeenCalled();
     });
   });
 });

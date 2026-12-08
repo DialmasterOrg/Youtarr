@@ -8,12 +8,16 @@ jest.mock('../configModule', () => ({
   getDefaultSubfolder: jest.fn().mockReturnValue(null),
 }));
 jest.mock('../tvShows/channelFolders', () => ({ tvChannelIdsAmong: jest.fn() }));
+jest.mock('../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn(() => false), isTvFolder: jest.fn(() => false) }));
+jest.mock('../../models/videoclassification', () => ({ findAll: jest.fn() }));
 jest.mock('../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const Video = require('../../models/video');
 const ChannelVideo = require('../../models/channelvideo');
 const Channel = require('../../models/channel');
 const { tvChannelIdsAmong } = require('../tvShows/channelFolders');
+const libraryLayouts = require('../tvShows/libraryLayouts');
+const VideoClassification = require('../../models/videoclassification');
 const logger = require('../../logger');
 const grouper = require('../manualDownloadGrouper');
 
@@ -28,6 +32,8 @@ beforeEach(() => {
   ChannelVideo.findAll.mockResolvedValue([]);
   Channel.findAll.mockResolvedValue([]);
   tvChannelIdsAmong.mockResolvedValue(new Set());
+  libraryLayouts.hasTvFolders.mockReturnValue(false);
+  VideoClassification.findAll.mockResolvedValue([]);
 });
 
 test('one global-settings group when nothing is attributable', async () => {
@@ -183,6 +189,85 @@ describe('MP3 download types for TV channels', () => {
 
     expect(groups).toEqual([{ resolution: '720', audioFormat: 'mp3_only', urls: [URL_A] }]);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  describe('a re-download of a video no subscribed channel claims (a VEVO upload)', () => {
+    // The uploader UCvevo has no channels row; the video was filed for UCartist.
+    const storedFor = (ownerId) => {
+      Video.findAll.mockImplementation(async ({ where }) => (where.owner_channel_id
+        ? (ownerId ? [{ youtubeId: 'aaaaaaaaaaa', owner_channel_id: ownerId }] : [])
+        : [{ youtubeId: 'aaaaaaaaaaa', channel_id: 'UCvevo' }]));
+    };
+
+    beforeEach(() => {
+      libraryLayouts.hasTvFolders.mockReturnValue(true);
+      tvChannelIdsAmong.mockImplementation(async (ids) => new Set(ids.filter((id) => id === 'UCartist')));
+    });
+
+    test('downgrades an MP3 type when its stored owner is a TV channel', async () => {
+      storedFor('UCartist');
+
+      const groups = await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(groups).toEqual([{ resolution: '1080', audioFormat: null, urls: [URL_A] }]);
+      expect(tvChannelIdsAmong).toHaveBeenLastCalledWith(['UCartist']);
+      expect(logger.warn).toHaveBeenCalledWith({ downgraded: 1 }, expect.any(String));
+    });
+
+    test('downgrades an MP3 type when its classification names a TV channel', async () => {
+      storedFor(null);
+      VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'aaaaaaaaaaa', channel_id: 'UCartist' }]);
+
+      const groups = await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(groups).toEqual([{ resolution: '1080', audioFormat: null, urls: [URL_A] }]);
+    });
+
+    test('keeps the MP3 type when its stored owner is a Videos channel', async () => {
+      storedFor('UCkids');
+
+      const groups = await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(groups).toEqual([{ resolution: '1080', audioFormat: 'mp3_only', urls: [URL_A] }]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    test('keeps the MP3 type when it has no stored owner, as before', async () => {
+      storedFor(null);
+
+      const groups = await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(groups).toEqual([{ resolution: '1080', audioFormat: 'mp3_only', urls: [URL_A] }]);
+      expect(tvChannelIdsAmong).toHaveBeenCalledTimes(1);
+    });
+
+    test('asks nothing more without a TV shows folder', async () => {
+      libraryLayouts.hasTvFolders.mockReturnValue(false);
+      storedFor('UCartist');
+
+      await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      expect(Video.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    test('asks nothing more for a video download type', async () => {
+      storedFor('UCartist');
+
+      await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: null } });
+
+      expect(VideoClassification.findAll).not.toHaveBeenCalled();
+      expect(Video.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    test('asks nothing more for a video with an enabled channel', async () => {
+      storedFor('UCartist');
+      Channel.findAll.mockResolvedValue([{ ...HD_CHANNEL, channel_id: 'UCvevo' }]);
+
+      await grouper.buildGroups({ urls: [URL_A], overrideSettings: { audioFormat: 'mp3_only' } });
+
+      expect(VideoClassification.findAll).not.toHaveBeenCalled();
+    });
   });
 
   test('keeps the MP3 type when the download names a folder', async () => {

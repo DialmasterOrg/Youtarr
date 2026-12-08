@@ -56,6 +56,7 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - A TV folder's own directory is never removed by the orphan sweep or the post-delete cleanup: a media server library points at it.
 - Show folder cleanup keeps a show folder that present videos are on record in, like channel folders: the wrong-mount checks read the first folder under a library folder as the channel folder.
 - A folder change with a TV folder on either side is never saved for a channel with downloads: the save answers 409 `REORGANIZE_REQUIRED` with the resolved change, and only the move saves it (`reorganizing`), so no file stays behind.
+- `channelHasDownloads` counts the videos a channel owns by the owner rule (`videoOwner`), adopted older downloads included, so a channel whose downloads all came from a second channel (VEVO, Topic) still gets its move.
 - Every TV Show section switch goes through the layout `PUT`: `REORGANIZE_REQUIRED` opens the review with the server's change, `Choose a Videos folder.` opens the picker, so a channel with no remembered Videos folder never dead-ends.
 - A channel coming back to TV brings its retired show row back (same id, name and `external_key`) in the new folder instead of a second row, so its episodes keep their numbers.
 - Asking the layout route for the layout a channel already has, with no folder, saves nothing: a resolved other folder (the remembered Videos folder, the default) would move the channel's files.

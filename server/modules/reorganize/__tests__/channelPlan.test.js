@@ -9,7 +9,8 @@ jest.mock('../../configModule', () => ({
 jest.mock('../../../models/video', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findOne: jest.fn(), findAll: jest.fn() }));
-jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findAll: jest.fn(), findOne: jest.fn(), count: jest.fn() }));
+jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/subfolder', () => ({ findAll: jest.fn() }));
 jest.mock('../movieNameRenderer', () => ({ renderMovieNames: jest.fn() }));
 
@@ -24,12 +25,30 @@ const SECOND = 'bcdefghijkl';
 const TIMESTAMP = 1710504000;
 const STEM = `S2024E03151200 - Big Build [${ID}]`;
 
+// A LIKE pattern as a regex: `\` escapes the next character; the database folds case.
+function likeRegex(pattern) {
+  let source = '';
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === '\\') {
+      index += 1;
+      source += pattern[index].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    } else if (char === '%') source += '.*';
+    else if (char === '_') source += '.';
+    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`, 'i');
+}
+
 // The plain where clauses the planner and showStore send, evaluated like the database would.
 function matchesWhere(row, where) {
   const fieldsMatch = Object.entries(where).every(([key, value]) => {
     if (value === null) return row[key] === null || row[key] === undefined;
     if (Array.isArray(value)) return value.includes(row[key]);
-    if (typeof value === 'object' && Op.ne in value) return row[key] !== null && row[key] !== undefined;
+    if (typeof value === 'object' && Op.ne in value) {
+      return row[key] !== null && row[key] !== undefined && row[key] !== value[Op.ne];
+    }
+    if (typeof value === 'object' && Op.like in value) return typeof row[key] === 'string' && likeRegex(value[Op.like]).test(row[key]);
     return row[key] === value;
   });
   return fieldsMatch && (!where[Op.or] || where[Op.or].some((part) => matchesWhere(row, part)));
@@ -44,6 +63,8 @@ describe('reorganize channelPlan', () => {
   let videoRows;
   let classificationRows;
   let showRows;
+  let channelRows;
+  let listingRows;
 
   const touch = (relativePath, content = 'x') => {
     const full = path.join(downloads, relativePath);
@@ -90,9 +111,17 @@ describe('reorganize channelPlan', () => {
     videoRows = [];
     classificationRows = [];
     showRows = [];
+    channelRows = [channel];
+    listingRows = [];
     const Video = require('../../../models/video');
     const VideoClassification = require('../../../models/videoclassification');
     const TvShow = require('../../../models/tvshow');
+    const Channel = require('../../../models/channel');
+    const ChannelVideo = require('../../../models/channelvideo');
+    Channel.findOne.mockImplementation(async ({ where }) => channelRows.find((row) => matchesWhere(row, where)) || null);
+    Channel.findAll.mockImplementation(async ({ where }) => channelRows.filter((row) => matchesWhere(row, where)));
+    Channel.count.mockResolvedValue(0);
+    ChannelVideo.findAll.mockImplementation(async ({ where }) => listingRows.filter((row) => matchesWhere(row, where)));
     Video.findAll.mockImplementation(async ({ where }) => videoRows.filter((row) => matchesWhere(row, where)));
     VideoClassification.findAll.mockImplementation(async ({ where }) => classificationRows.filter((row) => matchesWhere(row, where)));
     TvShow.findOne.mockImplementation(async ({ where }) => showRows.find((row) => matchesWhere(row, where)) || null);
@@ -148,6 +177,117 @@ describe('reorganize channelPlan', () => {
       videoRows = [videoRow(path.join(root, 'elsewhere', `Away [${ID}].mp4`))];
 
       await expect(planner.scopeOf('UC1')).resolves.toEqual([]);
+    });
+
+    describe('the owner a download stores', () => {
+      const VEVO = 'UCvevo';
+
+      it('gives a row its stored owner, not its uploader', async () => {
+        videoRows = [videoRow(touch(`__Kids/Chan/Song [${ID}].mp4`), { channel_id: VEVO, owner_channel_id: 'UC1' })];
+        channelRows = [channel, { channel_id: VEVO, folder_name: 'Vevo' }];
+
+        const [ownerScope, uploaderScope] = [await planner.scopeOf('UC1'), await planner.scopeOf(VEVO)];
+
+        expect([ownerScope.map((row) => row.youtubeId), uploaderScope]).toEqual([[ID], []]);
+      });
+
+      it('leaves out a row of this uploader stored for another channel', async () => {
+        videoRows = [videoRow(touch(`__Kids/Chan/Song [${ID}].mp4`), { owner_channel_id: 'UC2' })];
+
+        const [uploaderScope, ownerScope] = [await planner.scopeOf('UC1'), await planner.scopeOf('UC2')];
+
+        expect([uploaderScope, ownerScope.map((row) => row.youtubeId)]).toEqual([[], [ID]]);
+      });
+
+      it('judges a classified row by its classification whatever its owner says', async () => {
+        videoRows = [videoRow(touch(`__Kids/Chan/Song [${ID}].mp4`), { channel_id: VEVO, owner_channel_id: 'UC1' })];
+        classificationRows = [storedEpisode({ channel_id: 'UC2', show_id: 8 })];
+        channelRows = [channel, { channel_id: 'UC2', folder_name: 'Two' }];
+
+        const [storedOwnerScope, classifiedScope] = [await planner.scopeOf('UC1'), await planner.scopeOf('UC2')];
+
+        expect([storedOwnerScope, classifiedScope.map((row) => row.youtubeId)]).toEqual([[], [ID]]);
+      });
+    });
+
+    describe('downloads made before owners were stored', () => {
+      const VEVO = 'UCvevo';
+
+      it('takes a listed download of an untracked uploader', async () => {
+        videoRows = [videoRow(touch(`__Other/Vevo/Song [${ID}].mp4`), { channel_id: VEVO })];
+        listingRows = [{ youtube_id: ID, channel_id: 'UC1' }];
+
+        const rows = await planner.scopeOf('UC1');
+
+        expect(rows.map((row) => row.youtubeId)).toEqual([ID]);
+      });
+
+      it('takes an unlisted download in a Videos folder under the channel\'s folder name', async () => {
+        videoRows = [videoRow(touch(`__Other/Chan/Song [${ID}].mp4`), { channel_id: VEVO })];
+
+        const rows = await planner.scopeOf('UC1');
+
+        expect(rows.map((row) => row.youtubeId)).toEqual([ID]);
+      });
+
+      it('never takes a download whose uploader has a channels row', async () => {
+        videoRows = [videoRow(touch(`__Other/Chan/Song [${ID}].mp4`), { channel_id: VEVO })];
+        listingRows = [{ youtube_id: ID, channel_id: 'UC1' }];
+        channelRows = [channel, { channel_id: VEVO, folder_name: 'Vevo', enabled: false }];
+
+        await expect(planner.scopeOf('UC1')).resolves.toEqual([]);
+      });
+
+      it('never puts a download two channels list in either scope', async () => {
+        videoRows = [videoRow(touch(`__Other/Vevo/Song [${ID}].mp4`), { channel_id: VEVO })];
+        listingRows = [{ youtube_id: ID, channel_id: 'UC1' }, { youtube_id: ID, channel_id: 'UC2' }];
+        channelRows = [channel, { channel_id: 'UC2', folder_name: 'Two' }];
+
+        await expect(Promise.all([planner.scopeOf('UC1'), planner.scopeOf('UC2')])).resolves.toEqual([[], []]);
+      });
+
+      it('leaves out a taken download whose files are outside the downloads folder', async () => {
+        videoRows = [videoRow(path.join(root, 'elsewhere', `Away [${ID}].mp4`), { channel_id: VEVO })];
+        listingRows = [{ youtube_id: ID, channel_id: 'UC1' }];
+
+        await expect(planner.scopeOf('UC1')).resolves.toEqual([]);
+      });
+
+      it('costs the same queries for a listing of 5,000 videos', async () => {
+        const Video = require('../../../models/video');
+        const Channel = require('../../../models/channel');
+        const ChannelVideo = require('../../../models/channelvideo');
+        const VideoClassification = require('../../../models/videoclassification');
+        listingRows = Array.from({ length: 5000 }, (_, index) => ({ youtube_id: `v${String(index).padStart(10, '0')}`, channel_id: 'UC1' }));
+        videoRows = listingRows.slice(0, 20).map((row, index) => videoRow(
+          touch(`__Other/Vevo/Song [${row.youtube_id}].mp4`), { id: index + 1, youtubeId: row.youtube_id, channel_id: VEVO }
+        ));
+
+        const rows = await planner.scopeOf('UC1');
+
+        expect(rows).toHaveLength(20);
+        expect({
+          videos: Video.findAll.mock.calls.length,
+          listings: ChannelVideo.findAll.mock.calls.length,
+          channelsFindOne: Channel.findOne.mock.calls.length,
+          channelsCount: Channel.count.mock.calls.length,
+          channelsFindAll: Channel.findAll.mock.calls.length,
+          classifications: VideoClassification.findAll.mock.calls.length,
+        }).toEqual({ videos: 3, listings: 2, channelsFindOne: 1, channelsCount: 1, channelsFindAll: 1, classifications: 2 });
+      });
+
+      it('runs no query for them without a TV shows folder', async () => {
+        const Channel = require('../../../models/channel');
+        const ChannelVideo = require('../../../models/channelvideo');
+        const libraryLayouts = require('../../tvShows/libraryLayouts');
+        libraryLayouts.reset();
+        videoRows = [videoRow(touch(`__Other/Chan/Song [${ID}].mp4`), { channel_id: VEVO })];
+        listingRows = [{ youtube_id: ID, channel_id: 'UC1' }];
+
+        await expect(planner.scopeOf('UC1')).resolves.toEqual([]);
+        expect(Channel.findOne).not.toHaveBeenCalled();
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -1103,6 +1243,9 @@ describe('reorganize channelPlan', () => {
 
   describe('a channel without title shows (Review Focus 1)', () => {
     // The queries a plan ran before title shows existed: they must not change.
+    // The second videos read looks for older downloads the channel takes by
+    // its folder name (videoOwner.adoptableRows); it has nothing to do with
+    // title shows.
     const callCounts = () => {
       const Video = require('../../../models/video');
       const VideoClassification = require('../../../models/videoclassification');
@@ -1127,7 +1270,7 @@ describe('reorganize channelPlan', () => {
     it('plans to a TV shows folder with the same queries as before', async () => {
       await planTo('TV');
 
-      expect(callCounts()).toEqual({ videos: 1, classifications: 4, showFindOne: 1, showFindAll: 0 });
+      expect(callCounts()).toEqual({ videos: 2, classifications: 4, showFindOne: 1, showFindAll: 0 });
     });
 
     it('counts no upload-day episode, with no new query', async () => {
@@ -1136,7 +1279,7 @@ describe('reorganize channelPlan', () => {
       const plan = await planTo('TV');
 
       expect(plan.totals.uploadDateOnly).toBe(0);
-      expect(callCounts()).toEqual({ videos: 1, classifications: 4, showFindOne: 1, showFindAll: 0 });
+      expect(callCounts()).toEqual({ videos: 2, classifications: 4, showFindOne: 1, showFindAll: 0 });
     });
 
     it('plans to a Videos folder with the same queries as before', async () => {
@@ -1146,7 +1289,7 @@ describe('reorganize channelPlan', () => {
 
       await planTo('Kids', { ...channel, sub_folder: 'TV' });
 
-      expect(callCounts()).toEqual({ videos: 1, classifications: 2, showFindOne: 0, showFindAll: 0 });
+      expect(callCounts()).toEqual({ videos: 2, classifications: 2, showFindOne: 0, showFindAll: 0 });
     });
   });
 

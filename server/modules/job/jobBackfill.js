@@ -229,6 +229,7 @@ class JobBackfill {
             description: info.description,
             originalDate: info.upload_date,
             channel_id: info.channel_id,
+            owner_channel_id: info._owner_channel_id || null,
             media_type: info.media_type || 'video',
             content_rating: info.content_rating || null,
             age_limit: info.age_limit ?? null,

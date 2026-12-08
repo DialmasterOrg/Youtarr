@@ -9,7 +9,10 @@ const YtdlpCommandBuilder = require('./download/ytdlpCommandBuilder');
 const tempPathManager = require('./download/tempPathManager');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
 const channelFolders = require('./tvShows/channelFolders');
+const libraryLayouts = require('./tvShows/libraryLayouts');
+const { isMp3Format } = require('./tvShows/constants');
 const { coerceAudioFormat } = require('./tvShows/routing');
+const videoOwner = require('./videoOwner');
 const episodeConflicts = require('./tvShows/episodeConflicts');
 const {
   MANUAL_DOWNLOAD_LABEL, EXTERNAL_REQUEST_JOB_LABEL, playlistJobLabel, playlistRetryJobLabel, autoRetryJobLabel,
@@ -811,6 +814,17 @@ class DownloadModule {
     }
   }
 
+  // Whether a video among these URLs already belongs to a TV channel by its
+  // stored owner (videoOwner.storedOwnerIds), so it will be saved as an episode.
+  async storedOwnerIsTvChannel(urls) {
+    const youtubeIds = (urls || []).flatMap((url) => {
+      try { return [normalizeUrlToVideoId(url).id]; } catch { return []; }
+    });
+    const owners = await videoOwner.storedOwnerIds(youtubeIds);
+    if (owners.size === 0) return false;
+    return (await channelFolders.tvChannelIdsAmong([...new Set(owners.values())])).size > 0;
+  }
+
   /**
    * @param {Object} reqOrJobData - request (body) or job data
    * @param {boolean} [isNextJob]
@@ -908,12 +922,26 @@ class DownloadModule {
         const subfolderFallback = overrideSettings.subfolderFallback !== undefined ? overrideSettings.subfolderFallback : null;
         const ratingFallback = overrideSettings.ratingFallback !== undefined ? overrideSettings.ratingFallback : null;
         // Use override audioFormat if explicitly provided (even if null), otherwise fall back to channel's audio_format setting
+        const requestedAudioFormat = overrideSettings.audioFormat !== undefined
+          ? overrideSettings.audioFormat
+          : (channelRecord && channelRecord.audio_format) || null;
+        let ownerIsTvChannel = channelFolders.channelTvFolder(channelRecord) !== null;
+        // A channel id with no channels row (the Videos page sends the
+        // uploader's, untracked for a VEVO upload): the post-processor files
+        // the video under its stored owner, so an MP3 type is predicted from
+        // that owner. Asked only for an MP3 type with a TV shows folder.
+        if (!ownerIsTvChannel && channelId && !channelRecord && !subfolderOverride
+          && isMp3Format(requestedAudioFormat) && libraryLayouts.hasTvFolders()) {
+          try {
+            ownerIsTvChannel = await this.storedOwnerIsTvChannel(urls);
+          } catch (ownerErr) {
+            logger.warn({ err: ownerErr, jobId, channelId }, 'Could not read the stored owners of the videos to download');
+          }
+        }
         const audio = coerceAudioFormat({
-          audioFormat: overrideSettings.audioFormat !== undefined
-            ? overrideSettings.audioFormat
-            : (channelRecord && channelRecord.audio_format) || null,
+          audioFormat: requestedAudioFormat,
           hardOverride: subfolderOverride,
-          ownerIsTvChannel: channelFolders.channelTvFolder(channelRecord) !== null,
+          ownerIsTvChannel,
         });
         if (audio.downgraded) {
           logger.warn({ jobId, channelId }, 'MP3 download type downgraded to video for videos saved as TV episodes');

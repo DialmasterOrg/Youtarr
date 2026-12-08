@@ -133,9 +133,12 @@ const mockEpisodeConflicts = {
 
 jest.mock('../tvShows/episodeConflicts', () => mockEpisodeConflicts);
 
-// Loaded by the real routing (through channelFolders), never queried by it.
-jest.mock('../../models/video', () => ({}));
-jest.mock('../../models/videoclassification', () => ({}));
+// Loaded by the real routing (through channelFolders), never queried by it;
+// the owner lookup reads a re-downloaded video's stored owner from them.
+const mockVideoModel = { findAll: jest.fn(() => Promise.resolve([])) };
+const mockVideoClassification = { findAll: jest.fn(() => Promise.resolve([])) };
+jest.mock('../../models/video', () => mockVideoModel);
+jest.mock('../../models/videoclassification', () => mockVideoClassification);
 
 jest.mock('../../logger');
 
@@ -203,6 +206,8 @@ describe('videoDownloadPostProcessFiles', () => {
     Channel.findOne.mockResolvedValue(null);
     Channel.findAll.mockResolvedValue([]);
     ChannelVideo.findAll.mockResolvedValue([]);
+    mockVideoModel.findAll.mockResolvedValue([]);
+    mockVideoClassification.findAll.mockResolvedValue([]);
     process.env.YOUTARR_JOB_ID = 'test-job-id';
     configModule.__setConfig({
       writeChannelPosters: false,
@@ -1659,6 +1664,287 @@ describe('videoDownloadPostProcessFiles', () => {
       expect(Channel.findOne).toHaveBeenCalledWith(
         expect.objectContaining({ where: { channel_id: 'UCenabledchannel' } })
       );
+    });
+
+    describe('the channel whose tab the job walked', () => {
+      const ARTIST = 'UCartistartistartistart1';
+      const tempVideoDir = '/tmp/youtarr-downloads/Channel/Video Title [abc123]';
+      const tempVideoPath = `${tempVideoDir}/Video Title [abc123].mp4`;
+      const tempJsonPath = `${tempVideoDir}/Video Title [abc123].info.json`;
+      const artistRecord = {
+        id: 7, channel_id: ARTIST, sub_folder: 'Music', title: 'Artist', uploader: 'Artist', folder_name: 'Artist', default_rating: null, enabled: true
+      };
+      const uploaderRecord = {
+        id: 8, channel_id: 'channel123', sub_folder: 'Uploads', title: 'Channel', uploader: 'Channel', folder_name: 'Channel', default_rating: null, enabled: true
+      };
+      const savedInfo = () => fs.writeFileSync.mock.calls
+        .filter(([target]) => target === '/mock/jobs/info/abc123.info.json')
+        .map(([, content]) => JSON.parse(content))
+        .pop();
+
+      // The info.json of a scheduled channel download: channel123 uploaded
+      // it; the job walked the artist's tab.
+      function infoWith(fields) {
+        fs.readFileSync.mockReturnValue(JSON.stringify({
+          id: 'abc123', upload_date: '20240131', title: 'Video Title', uploader: 'Channel', channel_id: 'channel123', ...fields
+        }));
+      }
+
+      function channelsRows(rows) {
+        Channel.findAll.mockImplementation(async ({ where }) => rows.filter((row) => where.channel_id.includes(row.channel_id)));
+        Channel.findOne.mockImplementation(async ({ where }) => {
+          const row = rows.find((candidate) => candidate.channel_id === where.channel_id);
+          return row ? { ...row } : null;
+        });
+      }
+
+      beforeEach(() => {
+        process.argv = ['node', 'script', tempVideoPath];
+        tempPathManager.isTempPath.mockReturnValue(true);
+        tempPathManager.convertTempToFinal.mockImplementation((p) => p.replace('/tmp/youtarr-downloads', '/library'));
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p.includes('/library/__'));
+        infoWith({ playlist_id: ARTIST, playlist_channel_id: ARTIST });
+      });
+
+      it('saves an unlisted upload into the walked channel\'s folder and stamps that owner', async () => {
+        channelsRows([artistRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ['channel123', ARTIST] } }));
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ARTIST } }));
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Music/Channel/Video Title [abc123]');
+        expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+        const firstWrite = fs.writeFileSync.mock.calls.find(([target]) => target === tempJsonPath);
+        expect(JSON.parse(firstWrite[1])._owner_channel_id).toBe(ARTIST);
+      });
+
+      it('plans an unlisted upload as an episode of the walked TV channel', async () => {
+        const stem = 'S2024E01310000 - Video Title [abc123]';
+        const seasonDir = '/library/__TV Shows/Artist/Season 2024';
+        channelsRows([{ ...artistRecord, sub_folder: 'TV Shows' }]);
+        mockLibraryLayouts.tvFolderName.mockImplementation((name) => (name === 'TV Shows' ? 'TV Shows' : null));
+        mockEpisodePlacement.planEpisode.mockResolvedValue({
+          show: { id: 5, channel_id: ARTIST, name: 'Artist', folder_name: 'Artist', library_folder: 'TV Shows', external_key: ARTIST },
+          assignment: { season: 2024, episode: 1310000, dateNumbered: true, episodeTitle: 'Video Title', fileStem: stem },
+          showDir: '/library/__TV Shows/Artist',
+          seasonDir,
+          stem,
+        });
+        fs.existsSync.mockImplementation((p) => p === tempJsonPath || p === `${seasonDir}/${stem}.mp4`);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(mockEpisodePlacement.planEpisode).toHaveBeenCalledWith(expect.objectContaining({
+          youtubeId: 'abc123',
+          channelId: ARTIST,
+          libraryFolder: 'TV Shows',
+        }));
+        expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+      });
+
+      it('keeps the video with its uploader when both channels are subscribed', async () => {
+        channelsRows([uploaderRecord, artistRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: 'channel123' } }));
+        expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Uploads/Channel/Video Title [abc123]');
+        expect(savedInfo()).not.toHaveProperty('_owner_channel_id');
+      });
+
+      it('takes the enabled walked channel over the disabled uploader channel', async () => {
+        channelsRows([{ ...uploaderRecord, enabled: false }, artistRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ARTIST } }));
+        expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+      });
+
+      it('tries the walked channel before the channels that list the video', async () => {
+        const LISTER = 'UClisterlisterlisterlis1';
+        ChannelVideo.findAll.mockResolvedValue([{ channel_id: LISTER }]);
+        channelsRows([artistRecord, { ...artistRecord, id: 9, channel_id: LISTER }]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ['channel123', ARTIST, LISTER] } }));
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ARTIST } }));
+      });
+
+      it('never counts a playlist walk', async () => {
+        infoWith({ playlist_id: 'PLabcdefabcdefabcdefabcdefabcdefab', playlist_channel_id: ARTIST });
+        channelsRows([artistRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ['channel123'] } }));
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: 'channel123' } }));
+        expect(savedInfo()).not.toHaveProperty('_owner_channel_id');
+      });
+
+      it('runs the same two queries as before when the info.json has no playlist fields', async () => {
+        infoWith({});
+        channelsRows([uploaderRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(ChannelVideo.findAll).toHaveBeenCalledTimes(1);
+        expect(Channel.findAll).toHaveBeenCalledTimes(1);
+        expect(Channel.findAll).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ['channel123'] } }));
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: 'channel123' } }));
+        expect(savedInfo()).not.toHaveProperty('_owner_channel_id');
+      });
+
+      it('stamps an explicit owner that is not the uploader', async () => {
+        infoWith({});
+        process.env.YOUTARR_OWNER_CHANNEL_ID = ARTIST;
+        channelsRows([artistRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+      });
+
+      it('stamps nothing when no channel row was found', async () => {
+        infoWith({});
+        channelsRows([]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(savedInfo()).not.toHaveProperty('_owner_channel_id');
+      });
+
+      // The Videos page passes the uploader's id as the explicit owner.
+      describe('a re-download whose explicit owner has no channels row', () => {
+        beforeEach(() => {
+          infoWith({});
+          process.env.YOUTARR_OWNER_CHANNEL_ID = 'channel123';
+        });
+
+        it('plans a VEVO episode as an episode of its classification\'s show again', async () => {
+          const stem = 'S2024E01310000 - Video Title [abc123]';
+          const seasonDir = '/library/__TV Shows/Artist/Season 2024';
+          channelsRows([{ ...artistRecord, sub_folder: 'TV Shows' }]);
+          mockVideoClassification.findAll.mockResolvedValue([{ youtube_id: 'abc123', channel_id: ARTIST }]);
+          mockLibraryLayouts.tvFolderName.mockImplementation((name) => (name === 'TV Shows' ? 'TV Shows' : null));
+          mockEpisodePlacement.planEpisode.mockResolvedValue({
+            show: { id: 5, channel_id: ARTIST, name: 'Artist', folder_name: 'Artist', library_folder: 'TV Shows', external_key: ARTIST },
+            assignment: { season: 2024, episode: 1310000, dateNumbered: true, episodeTitle: 'Video Title', fileStem: stem },
+            showDir: '/library/__TV Shows/Artist',
+            seasonDir,
+            stem,
+          });
+          fs.existsSync.mockImplementation((p) => p === tempJsonPath || p === `${seasonDir}/${stem}.mp4`);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(mockEpisodePlacement.planEpisode).toHaveBeenCalledWith(expect.objectContaining({ channelId: ARTIST, libraryFolder: 'TV Shows' }));
+          expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+        });
+
+        it('saves a video into the folder of the owner stored on its row', async () => {
+          channelsRows([artistRecord]);
+          mockVideoModel.findAll.mockResolvedValue([{ youtubeId: 'abc123', owner_channel_id: ARTIST }]);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Music/Channel/Video Title [abc123]');
+          expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+        });
+
+        it('takes an enabled channel that lists the video before the stored owner', async () => {
+          const LISTER = 'UClisterlisterlisterlis1';
+          ChannelVideo.findAll.mockResolvedValue([{ channel_id: LISTER }]);
+          channelsRows([{ ...artistRecord, id: 9, channel_id: LISTER }, artistRecord]);
+          mockVideoClassification.findAll.mockResolvedValue([{ youtube_id: 'abc123', channel_id: ARTIST }]);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(Channel.findOne).toHaveBeenLastCalledWith(expect.objectContaining({ where: { channel_id: LISTER } }));
+          expect(mockVideoClassification.findAll).not.toHaveBeenCalled();
+        });
+
+        it('keeps the disabled channel that lists the video when the stored owner cannot be read', async () => {
+          const LISTER = 'UClisterlisterlisterlis1';
+          const failure = new Error('db down');
+          ChannelVideo.findAll.mockResolvedValue([{ channel_id: LISTER }]);
+          channelsRows([{ ...artistRecord, id: 9, channel_id: LISTER, enabled: false }]);
+          mockVideoClassification.findAll.mockRejectedValue(failure);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(Channel.findOne).toHaveBeenLastCalledWith(expect.objectContaining({ where: { channel_id: LISTER } }));
+          expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ err: failure, youtubeId: 'abc123' }), expect.any(String));
+        });
+
+        it('files a video the owner map names by an id with no channels row under the enabled channel that lists it', async () => {
+          delete process.env.YOUTARR_OWNER_CHANNEL_ID;
+          process.env.YOUTARR_OWNER_CHANNEL_MAP = JSON.stringify({ abc123: 'channel123' });
+          ChannelVideo.findAll.mockResolvedValue([{ channel_id: ARTIST }]);
+          channelsRows([artistRecord]);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/__Music/Channel/Video Title [abc123]');
+          expect(savedInfo()._owner_channel_id).toBe(ARTIST);
+        });
+
+        it('saves a video with no stored owner as before', async () => {
+          channelsRows([]);
+
+          await loadModule();
+          await settleAsync();
+
+          expect(fs.move).toHaveBeenCalledWith(tempVideoDir, '/library/Channel/Video Title [abc123]');
+          expect(savedInfo()).not.toHaveProperty('_owner_channel_id');
+        });
+      });
+
+      it('keeps an explicit owner that has a channels row, with no other query', async () => {
+        infoWith({});
+        process.env.YOUTARR_OWNER_CHANNEL_ID = ARTIST;
+        channelsRows([artistRecord]);
+        mockVideoClassification.findAll.mockResolvedValue([{ youtube_id: 'abc123', channel_id: 'UCelsewhere' }]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(Channel.findOne).toHaveBeenCalledTimes(1);
+        expect(Channel.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { channel_id: ARTIST } }));
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+        expect(Channel.findAll).not.toHaveBeenCalled();
+        expect(mockVideoClassification.findAll).not.toHaveBeenCalled();
+        expect(mockVideoModel.findAll).not.toHaveBeenCalled();
+      });
+
+      it('reads no stored owner when the video\'s own channel is enabled', async () => {
+        infoWith({});
+        channelsRows([uploaderRecord]);
+
+        await loadModule();
+        await settleAsync();
+
+        expect(ChannelVideo.findAll).toHaveBeenCalledTimes(1);
+        expect(Channel.findAll).toHaveBeenCalledTimes(1);
+        expect(mockVideoClassification.findAll).not.toHaveBeenCalled();
+        expect(mockVideoModel.findAll).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -17,6 +17,7 @@ jest.mock('../../modules/sidecarWriter', () => ({ writeShowMetadata: jest.fn() }
 jest.mock('../../modules/download/videoActivity', () => ({ isActive: jest.fn(() => false) }));
 jest.mock('../../modules/titleFilterRegex', () => ({ checkPatterns: jest.fn(), classifyTitles: jest.fn() }));
 jest.mock('../../modules/tvShows/channelFolders', () => ({ channelTvFolder: jest.fn(() => 'TV Shows'), showDirectory: jest.fn() }));
+jest.mock('../../modules/tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn(() => true) }));
 jest.mock('../../modules/tvShows/titleShowStore', () => ({
   listTitleShows: jest.fn(), toDraft: jest.fn(), assertOwnShows: jest.fn(), assertFolderNamesFree: jest.fn(), highWaterMarks: jest.fn(),
 }));

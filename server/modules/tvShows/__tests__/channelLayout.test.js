@@ -1,5 +1,6 @@
-jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
-jest.mock('../../../models/video', () => ({ count: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findAll: jest.fn(), count: jest.fn() }));
+jest.mock('../../../models/video', () => ({ count: jest.fn(), findAll: jest.fn() }));
+jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/tvshowpattern', () => ({}));
@@ -60,6 +61,10 @@ describe('channelLayout', () => {
     channelLayout = require('../channelLayout');
     TvShow.findAll.mockResolvedValue([]);
     Video.count.mockResolvedValue(0);
+    Video.findAll.mockResolvedValue([]);
+    require('../../../models/channel').findAll.mockResolvedValue([]);
+    require('../../../models/channel').count.mockResolvedValue(0);
+    require('../../../models/channelvideo').findAll.mockResolvedValue([]);
     VideoClassification.findAll.mockResolvedValue([]);
     configModule.getDefaultSubfolder.mockReturnValue('Videos');
     setTvFolders(['TV Shows', 'Kids TV']);
@@ -109,6 +114,18 @@ describe('channelLayout', () => {
     test('counts an owned episode classified to the channel as a download', async () => {
       Video.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
       VideoClassification.findAll.mockResolvedValue([{ youtube_id: 'abc' }]);
+      await expect(check({ newSubFolder: 'TV Shows' })).rejects.toMatchObject(moveRequired('TV Shows'));
+    });
+
+    test('asks for a move when the channel\'s only downloads are older VEVO uploads it lists', async () => {
+      const ChannelVideo = require('../../../models/channelvideo');
+      ChannelVideo.findAll.mockImplementation(async ({ where }) => (where.channel_id
+        ? [{ youtube_id: 'vevo1' }]
+        : [{ youtube_id: 'vevo1', channel_id: 'UC1' }]));
+      Video.findAll.mockImplementation(async ({ where }) => (where.youtubeId
+        ? [{ id: 1, youtubeId: 'vevo1', channel_id: 'UCvevo', filePath: '/data/__Kids/Mark Rober/a [vevo1].mp4', audioFilePath: null }]
+        : []));
+
       await expect(check({ newSubFolder: 'TV Shows' })).rejects.toMatchObject(moveRequired('TV Shows'));
     });
 
@@ -458,6 +475,20 @@ describe('channelLayout', () => {
       const state = await channelLayout.getChannelTvState({ ...channel, sub_folder: 'TV Shows' });
       expect(state).toMatchObject({ layout: 'tv', show: null, hasDownloads: true, canSwitch: true });
       expect(state).not.toHaveProperty('reorganize');
+    });
+
+    test('has downloads for a channel whose only downloads are older second-channel uploads it lists', async () => {
+      const ChannelVideo = require('../../../models/channelvideo');
+      ChannelVideo.findAll.mockImplementation(async ({ where }) => (where.channel_id
+        ? [{ youtube_id: 'vevo1' }]
+        : [{ youtube_id: 'vevo1', channel_id: 'UC1' }]));
+      Video.findAll.mockImplementation(async ({ where }) => (where.youtubeId
+        ? [{ id: 1, youtubeId: 'vevo1', channel_id: 'UCvevo', filePath: '/data/__Kids/Mark Rober/a [vevo1].mp4', audioFilePath: null }]
+        : []));
+
+      const state = await channelLayout.getChannelTvState(channel);
+
+      expect(state).toMatchObject({ layout: 'videos', hasDownloads: true });
     });
 
     test('carries the channel\'s move state and cannot switch while a move covers it', async () => {

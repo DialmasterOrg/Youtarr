@@ -1,11 +1,12 @@
-jest.mock('../../../models/channel', () => ({ findOne: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findOne: jest.fn(), findAll: jest.fn(async () => []) }));
 jest.mock('../../../models/video', () => ({ findOne: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findByPk: jest.fn() }));
 jest.mock('../../../models/episodeconflict', () => ({ findByPk: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findByPk: jest.fn(), findAll: jest.fn(async () => []) }));
 jest.mock('../../../models/tvshowpattern', () => ({}));
 jest.mock('../../../models/tvshowseason', () => ({}));
-jest.mock('../../../models/channelvideo', () => ({ findOne: jest.fn() }));
+jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn(async () => []) }));
+jest.mock('../libraryLayouts', () => ({ hasTvFolders: jest.fn(() => true) }));
 jest.mock('../channelFolders', () => ({
   channelTvFolder: jest.fn(() => 'TV Shows'),
   showDirectory: (show) => `/data/__TV Shows/${show.folder_name}`,
@@ -402,15 +403,97 @@ describe('titleShowService', () => {
     it('finds the owner of an unclassified video through its download or listing', async () => {
       VideoClassification.findByPk.mockResolvedValue(null);
       Video.findOne.mockResolvedValue(null);
-      ChannelVideo.findOne.mockResolvedValue({ channel_id: CHANNEL_ID });
+      ChannelVideo.findAll.mockResolvedValue([{ channel_id: CHANNEL_ID }]);
+      Channel.findAll.mockResolvedValue([channel]);
       expect((await service.getVideoEpisode('abc')).channelId).toBe(CHANNEL_ID);
     });
 
     it('is not assignable without a tracked channel', async () => {
       VideoClassification.findByPk.mockResolvedValue(null);
       Video.findOne.mockResolvedValue(null);
-      ChannelVideo.findOne.mockResolvedValue(null);
+      ChannelVideo.findAll.mockResolvedValue([]);
       expect(await service.getVideoEpisode('abc')).toEqual({ channelId: null, assignable: false, classification: null, shows: [] });
+    });
+
+    describe('a download another channel uploaded (VEVO, Topic)', () => {
+      const trackedOnly = () => Channel.findOne.mockImplementation(async ({ where }) => (
+        [].concat(where.channel_id).includes(CHANNEL_ID) ? channel : null
+      ));
+
+      it('answers the owner stored on its row', async () => {
+        trackedOnly();
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: CHANNEL_ID });
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBe(CHANNEL_ID);
+        expect(Channel.findOne).toHaveBeenCalledWith({ where: { channel_id: CHANNEL_ID } });
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      });
+
+      it('answers its classification\'s channel over the owner stored on its row', async () => {
+        Channel.findOne.mockImplementation(async ({ where }) => (where.channel_id === 'UCother' ? { ...channel, channel_id: 'UCother' } : null));
+        VideoClassification.findByPk.mockResolvedValue({ youtube_id: 'abc', channel_id: 'UCother', show_id: 3, status: 'assigned', season: 1, episode: 2, source: 'title', title_opt_out: false });
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: CHANNEL_ID });
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBe('UCother');
+      });
+
+      it('answers the one channels row that lists an older download', async () => {
+        trackedOnly();
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: null });
+        ChannelVideo.findAll.mockResolvedValue([{ channel_id: 'UCvevo' }, { channel_id: CHANNEL_ID }]);
+        Channel.findAll.mockResolvedValue([channel]);
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBe(CHANNEL_ID);
+        expect(Channel.findAll).toHaveBeenCalledWith({
+          where: { channel_id: ['UCvevo', CHANNEL_ID] },
+          order: [['enabled', 'DESC'], ['id', 'ASC']],
+        });
+      });
+
+      it('answers the channel when two channels rows of that one channel id list it, the enabled row first', async () => {
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue(null);
+        ChannelVideo.findAll.mockResolvedValue([{ channel_id: CHANNEL_ID }]);
+        const disabledCopy = { ...channel, id: 2, enabled: false };
+        Channel.findAll.mockResolvedValue([channel, disabledCopy]);
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBe(CHANNEL_ID);
+        expect(store.listTitleShows).toHaveBeenCalledWith(CHANNEL_ID);
+      });
+
+      it('two different channels list it: no owner', async () => {
+        trackedOnly();
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: null });
+        ChannelVideo.findAll.mockResolvedValue([{ channel_id: CHANNEL_ID }, { channel_id: 'UCartist2' }]);
+        Channel.findAll.mockResolvedValue([channel, { ...channel, channel_id: 'UCartist2' }]);
+
+        expect(await service.getVideoEpisode('abc')).toEqual({ channelId: null, assignable: false, classification: null, shows: [] });
+        expect(ChannelVideo.findAll).toHaveBeenCalledTimes(1);
+        expect(Channel.findAll).toHaveBeenCalledTimes(1);
+      });
+
+      it('answers its uploader when the uploader has a channels row', async () => {
+        Channel.findOne.mockImplementation(async ({ where }) => (where.channel_id === 'UCvevo' ? { ...channel, channel_id: 'UCvevo' } : null));
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: null });
+        ChannelVideo.findAll.mockResolvedValue([{ channel_id: CHANNEL_ID }]);
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBe('UCvevo');
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      });
+
+      it('answers no channel for an older download, with no listing query, without a TV shows folder', async () => {
+        require('../libraryLayouts').hasTvFolders.mockReturnValue(false);
+        trackedOnly();
+        VideoClassification.findByPk.mockResolvedValue(null);
+        Video.findOne.mockResolvedValue({ channel_id: 'UCvevo', owner_channel_id: null });
+
+        expect((await service.getVideoEpisode('abc')).channelId).toBeNull();
+        expect(ChannelVideo.findAll).not.toHaveBeenCalled();
+      });
     });
 
     it('is not assignable for a video of a resting channel', async () => {
@@ -492,7 +575,7 @@ describe('titleShowService', () => {
     it('refuses a video with no known channel as one whose channel has no shows', async () => {
       VideoClassification.findByPk.mockResolvedValue(null);
       Video.findOne.mockResolvedValue(null);
-      ChannelVideo.findOne.mockResolvedValue(null);
+      ChannelVideo.findAll.mockResolvedValue([]);
       await expect(service.assignEpisode(VIDEO_ID, { showId: 3, season: 1, episode: 1 })).rejects.toMatchObject({
         status: 400, message: 'This video\'s channel has no shows.',
       });

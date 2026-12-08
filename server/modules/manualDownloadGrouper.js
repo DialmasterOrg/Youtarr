@@ -6,7 +6,10 @@ const playlistDownloadGrouper = require('./playlistDownloadGrouper');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
 const youtubeUrlParser = require('./youtubeUrlParser');
 const { tvChannelIdsAmong } = require('./tvShows/channelFolders');
+const libraryLayouts = require('./tvShows/libraryLayouts');
+const { isMp3Format } = require('./tvShows/constants');
 const { coerceAudioFormat } = require('./tvShows/routing');
+const { storedOwnerIds } = require('./videoOwner');
 
 /**
  * Buckets manually pasted URLs by their resolved pre-download settings
@@ -21,7 +24,7 @@ const { coerceAudioFormat } = require('./tvShows/routing');
  * videoDownloadPostProcessFiles. The one exception is TV: an MP3 type is
  * downgraded to video for a URL whose predicted owner is a TV channel (the
  * enabled owner, else the first candidate that is a TV channel, subscribed or
- * not), since it will be saved as an episode.
+ * not, else the video's stored owner), since it will be saved as an episode.
  */
 class ManualDownloadGrouper {
   extractYoutubeId(url) {
@@ -64,9 +67,7 @@ class ManualDownloadGrouper {
       tvChannelIdsAmong(allCandidates),
     ]);
 
-    const groups = new Map();
-    let downgraded = 0;
-    for (const url of urls) {
+    const plans = urls.map((url) => {
       const id = idByUrl.get(url);
       const candidates = id ? candidatesFor(id) : [];
       const ownerId = candidates.find((candidate) => channelMap.has(candidate));
@@ -81,12 +82,20 @@ class ManualDownloadGrouper {
       // Preserve the executor's audio contract: an explicitly provided
       // audioFormat wins even when it is null (= force video-only). The
       // generic resolver treats null as "no override".
+      const audioFormat = overrideSettings.audioFormat !== undefined
+        ? overrideSettings.audioFormat
+        : resolved.audioFormat;
+      return { url, id, ownerId, predictedOwnerId, resolved, audioFormat };
+    });
+    const storedTvIds = await this.storedTvOwnerIds(plans, tvOwners, overrideSettings);
+
+    const groups = new Map();
+    let downgraded = 0;
+    for (const { url, id, predictedOwnerId, resolved, audioFormat: requestedAudioFormat } of plans) {
       const audio = coerceAudioFormat({
-        audioFormat: overrideSettings.audioFormat !== undefined
-          ? overrideSettings.audioFormat
-          : resolved.audioFormat,
+        audioFormat: requestedAudioFormat,
         hardOverride: overrideSettings.subfolder,
-        ownerIsTvChannel: tvOwners.has(predictedOwnerId),
+        ownerIsTvChannel: tvOwners.has(predictedOwnerId) || storedTvIds.has(id),
       });
       if (audio.downgraded) downgraded += 1;
       const { audioFormat } = audio;
@@ -101,6 +110,22 @@ class ManualDownloadGrouper {
       logger.warn({ downgraded }, 'MP3 download type downgraded to video for videos saved as TV episodes');
     }
     return Array.from(groups.values());
+  }
+
+  // Ids of MP3 downloads with no enabled channel and no TV candidate whose
+  // stored owner (videoOwner.storedOwnerIds) is a TV channel: the
+  // post-processor files such a video under that owner, as an episode. Asked
+  // only for an MP3 type with a TV shows folder and no folder named.
+  async storedTvOwnerIds(plans, tvOwners, overrideSettings) {
+    if (overrideSettings.subfolder || !libraryLayouts.hasTvFolders()) return new Set();
+    const ids = plans
+      .filter((plan) => plan.id && !plan.ownerId && !tvOwners.has(plan.predictedOwnerId) && isMp3Format(plan.audioFormat))
+      .map((plan) => plan.id);
+    if (ids.length === 0) return new Set();
+    const owners = await storedOwnerIds(ids);
+    if (owners.size === 0) return new Set();
+    const tvStoredOwners = await tvChannelIdsAmong([...new Set(owners.values())]);
+    return new Set([...owners].filter(([, ownerId]) => tvStoredOwners.has(ownerId)).map(([youtubeId]) => youtubeId));
   }
 }
 

@@ -19,7 +19,9 @@ const path = require('path');
 const { Op } = require('sequelize');
 const Video = require('../../models/video');
 const VideoClassification = require('../../models/videoclassification');
+const Channel = require('../../models/channel');
 const configModule = require('../configModule');
+const { ownedWhere, adoptableRows } = require('../videoOwner');
 const videoInfoStore = require('../videoInfoStore');
 const downloadSettingsResolver = require('../download/downloadSettingsResolver');
 const { GUARDED_COLUMNS } = require('../videoRowGuard');
@@ -42,7 +44,7 @@ const { numberPending, isDateNumbered } = require('./titlePending');
 const { PROBLEM, FLAG } = require('./constants');
 
 const VIDEO_ATTRIBUTES = [
-  'id', 'youtubeId', 'channel_id', 'youTubeVideoName', 'youTubeChannelName', 'originalDate', 'removed',
+  'id', 'youtubeId', 'channel_id', 'owner_channel_id', 'youTubeVideoName', 'youTubeChannelName', 'originalDate', 'removed',
   ...GUARDED_COLUMNS,
 ];
 
@@ -51,29 +53,46 @@ function compareIds(a, b) {
   return a < b ? -1 : 1;
 }
 
+// Downloads made before owners were stored that the channel takes
+// (videoOwner.adoptableRows); none without a TV shows folder.
+async function adoptedRows(channelId) {
+  if (!libraryLayouts.hasTvFolders()) return [];
+  const channel = await Channel.findOne({
+    where: { channel_id: channelId },
+    attributes: ['channel_id', 'folder_name', 'uploader'],
+    raw: true,
+  });
+  if (!channel) return [];
+  return (await adoptableRows(channel, VIDEO_ATTRIBUTES)).filter((row) => pathsInDownloads(row).length > 0);
+}
+
 /**
  * The channel's present videos, each once, when a stored path is inside the
- * downloads folder. A video has one owner: the channel its classification
- * names (a VEVO or Topic upload keeps the uploader's id on its row), else the
- * channel on its row.
+ * downloads folder. A video has one owner (videoOwner): the channel its
+ * classification names, else the owner stored on its row (a VEVO or Topic
+ * upload keeps the uploader's id in channel_id), else the channel on its row.
+ * Downloads from before owners were stored follow adoptableRows.
  * @param {string} channelId
  * @returns {Promise<Array<Object>>} raw videos rows
  */
 async function scopeOf(channelId) {
   const classified = await VideoClassification.findAll({ where: { channel_id: channelId }, attributes: ['youtube_id'] });
   const classifiedHere = new Set(classified.map((row) => row.youtube_id));
-  const matches = [{ channel_id: channelId }];
+  const matches = [ownedWhere(channelId)];
   if (classifiedHere.size > 0) matches.push({ youtubeId: [...classifiedHere] });
   const rows = (await Video.findAll({ where: { removed: false, [Op.or]: matches }, attributes: VIDEO_ATTRIBUTES, raw: true }))
     .filter((row) => pathsInDownloads(row).length > 0);
 
+  let owned = rows;
   const unclassifiedHere = rows.filter((row) => !classifiedHere.has(row.youtubeId)).map((row) => row.youtubeId);
-  if (unclassifiedHere.length === 0) return rows;
-  const classifiedElsewhere = new Set((await VideoClassification.findAll({
-    where: { youtube_id: unclassifiedHere },
-    attributes: ['youtube_id'],
-  })).map((row) => row.youtube_id));
-  return rows.filter((row) => !classifiedElsewhere.has(row.youtubeId));
+  if (unclassifiedHere.length > 0) {
+    const classifiedElsewhere = new Set((await VideoClassification.findAll({
+      where: { youtube_id: unclassifiedHere },
+      attributes: ['youtube_id'],
+    })).map((row) => row.youtube_id));
+    owned = rows.filter((row) => !classifiedElsewhere.has(row.youtubeId));
+  }
+  return [...owned, ...await adoptedRows(channelId)];
 }
 
 async function storedClassifications(videos) {

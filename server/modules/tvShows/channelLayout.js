@@ -80,7 +80,7 @@ async function checkChannelSettingsChange({
   }
 
   if (folderChanged && involvesTv) {
-    if (!reorganizing && await channelFolders.channelHasDownloads(channel.channel_id)) {
+    if (!reorganizing && await channelFolders.channelHasDownloads(channel)) {
       throw Object.assign(guardError(subscribing ? MESSAGES.moveRequiredWhenSubscribing : MESSAGES.moveRequired, 409), {
         code: REORGANIZE_REQUIRED_CODE,
         change: { kind: KIND_CHANNEL, channelId: channel.channel_id, subFolder: newSubFolder },
@@ -217,7 +217,7 @@ async function getChannelTvState(channel, { reorganize } = {}) {
   const tvFolder = channelFolders.channelTvFolder(channel);
   const [show, hasDownloads] = await Promise.all([
     tvFolder ? showStore.findChannelShow(channel.channel_id) : null,
-    channelFolders.channelHasDownloads(channel.channel_id),
+    channelFolders.channelHasDownloads(channel),
   ]);
   return {
     layout: tvFolder ? LAYOUT_TV : LAYOUT_VIDEOS,

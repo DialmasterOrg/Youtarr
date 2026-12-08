@@ -9,7 +9,7 @@ jest.mock('../../configModule', () => ({
 jest.mock('../../../models/video', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/tvshow', () => ({ findOne: jest.fn(), findAll: jest.fn() }));
-jest.mock('../../../models/channel', () => ({ findOne: jest.fn(), findAll: jest.fn() }));
+jest.mock('../../../models/channel', () => ({ findOne: jest.fn(), findAll: jest.fn(), count: jest.fn() }));
 jest.mock('../../../models/subfolder', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videowatchstatus', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/channelvideo', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
@@ -37,7 +37,9 @@ function matchesWhere(row, where) {
   const fieldsMatch = Object.entries(where).every(([key, value]) => {
     if (value === null) return row[key] === null || row[key] === undefined;
     if (Array.isArray(value)) return value.includes(row[key]);
-    if (typeof value === 'object' && Op.ne in value) return row[key] !== null && row[key] !== undefined;
+    if (typeof value === 'object' && Op.ne in value) {
+      return row[key] !== null && row[key] !== undefined && row[key] !== value[Op.ne];
+    }
     return row[key] === value;
   });
   return fieldsMatch && (!where[Op.or] || where[Op.or].some((part) => matchesWhere(row, part)));
@@ -117,6 +119,10 @@ describe('reorganize titleRun', () => {
     TvShow.findAll.mockImplementation(async ({ where }) => showRows.filter((row) => matchesWhere(row, where)));
     Channel = require('../../../models/channel');
     Channel.findOne.mockImplementation(async ({ where }) => (where.channel_id === 'UC1' ? channelRow : null));
+    // UCother uploads the collaboration videos below: a channel Youtarr knows.
+    Channel.findAll.mockImplementation(async ({ where }) => [channelRow, { channel_id: 'UCother', folder_name: 'Other' }]
+      .filter((row) => matchesWhere(row, where)));
+    Channel.count.mockResolvedValue(0);
     require('../../../models/videowatchstatus').findAll.mockResolvedValue([]);
 
     const libraryLayouts = require('../../tvShows/libraryLayouts');

@@ -18,6 +18,7 @@ const videoActivity = require('../download/videoActivity');
 const sidecarWriter = require('../sidecarWriter');
 const logger = require('../../logger');
 const { channelTvFolder, showDirectory } = require('./channelFolders');
+const libraryLayouts = require('./libraryLayouts');
 const titleShowStore = require('./titleShowStore');
 const titleShowSaver = require('./titleShowSaver');
 const titleShowQueries = require('./titleShowQueries');
@@ -225,19 +226,36 @@ class TitleShowService {
     return result;
   }
 
-  // The tracked channel a video belongs to: its classification's owner, else
-  // the channel it was downloaded or listed under.
+  // The tracked channel a video belongs to, by the owner rule moves use
+  // (videoOwner): its classification's channel, else the owner stored on its
+  // download, else the channel it was downloaded under when that channel has
+  // a row, else a channel that lists it. An older download of an untracked
+  // uploader reaches the listers only with a TV shows folder.
   async ownerChannelOf(youtubeId, classification) {
-    let channelId = classification ? classification.channel_id : null;
-    if (!channelId) {
-      const download = await Video.findOne({ where: { youtubeId }, attributes: ['channel_id'] });
-      channelId = download ? download.channel_id : null;
+    if (classification && classification.channel_id) {
+      return Channel.findOne({ where: { channel_id: classification.channel_id } });
     }
-    if (!channelId) {
-      const listed = await ChannelVideo.findOne({ where: { youtube_id: youtubeId }, attributes: ['channel_id'] });
-      channelId = listed ? listed.channel_id : null;
+    const download = await Video.findOne({ where: { youtubeId }, attributes: ['channel_id', 'owner_channel_id'] });
+    if (download && download.owner_channel_id) {
+      return Channel.findOne({ where: { channel_id: download.owner_channel_id } });
     }
-    return channelId ? Channel.findOne({ where: { channel_id: channelId } }) : null;
+    if (download && download.channel_id) {
+      const uploader = await Channel.findOne({ where: { channel_id: download.channel_id } });
+      if (uploader || !libraryLayouts.hasTvFolders()) return uploader;
+    }
+    return this.trackedListerOf(youtubeId);
+  }
+
+  // The channel that lists the video, when exactly one channel id with a
+  // channels row does (an install can hold two rows of one id; the enabled
+  // row answers): with two channels, the video is neither's, as for a move
+  // (videoOwner.unclaimedRows).
+  async trackedListerOf(youtubeId) {
+    const listers = await ChannelVideo.findAll({ where: { youtube_id: youtubeId }, attributes: ['channel_id'], raw: true });
+    const channelIds = [...new Set(listers.map((row) => row.channel_id).filter(Boolean))];
+    if (channelIds.length === 0) return null;
+    const tracked = await Channel.findAll({ where: { channel_id: channelIds }, order: [['enabled', 'DESC'], ['id', 'ASC']] });
+    return new Set(tracked.map((row) => row.channel_id)).size === 1 ? tracked[0] : null;
   }
 
   /**
