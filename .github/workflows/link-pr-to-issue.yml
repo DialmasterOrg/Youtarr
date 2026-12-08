@@ -1,0 +1,103 @@
+name: Link PR to referenced issues when opened
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [dev]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+env:
+  LINK_FROM_TITLE: "true"
+  LINK_FROM_BODY: "true"
+  LINK_FROM_BRANCH: "true"
+  # Comment on the issue so the PR shows up on its timeline
+  COMMENT_ON_ISSUE: "true"
+  # Maximum number of issues to link/comment on per PR; the rest are skipped
+  MAX_ISSUE_COMMENTS: "5"
+
+jobs:
+  link:
+    # Skip PRs from forks (the token is read-only there) and PRs opened by
+    # bots (Dependabot PRs quote issues from other repos, which would match
+    # issues here with the same number)
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Link PR to referenced issues
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const title = pr.title ?? '';
+            const body = pr.body ?? '';
+            const max = Number.parseInt(process.env.MAX_ISSUE_COMMENTS ?? '5', 10) || 5;
+            const candidates = new Set();
+
+            // 1. Issue number in the branch name (checked first, as it is the
+            //    strongest signal when a PR lists many issues)
+            if (process.env.LINK_FROM_BRANCH === 'true') {
+              const m = pr.head.ref.match(/(?:^|\/)(?:issue-?|gh-)?(\d+)(?=[-_\/]|$)/i);
+              if (m) candidates.add(Number(m[1]));
+            }
+
+            // 2. "<keyword> #123" in the title and/or body. A bare "#123" in
+            //    passing does not count, and neither does a cross-repo
+            //    reference like "owner/repo#123" (the "#" must follow the
+            //    keyword directly). Lists work: "Refs: #12, #13 and #14".
+            const refRe =
+              /\b(?:refs?|references?|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b\s*:?\s+((?:#\d+\b(?:\s*(?:,|&|and)\s*)?)+)/gi;
+            const sources = [];
+            if (process.env.LINK_FROM_TITLE === 'true') sources.push(title);
+            if (process.env.LINK_FROM_BODY === 'true') sources.push(body);
+            for (const match of sources.join('\n').matchAll(refRe)) {
+              for (const num of match[1].matchAll(/#(\d+)/g)) {
+                candidates.add(Number(num[1]));
+              }
+            }
+
+            candidates.delete(pr.number);
+
+            // Keep only numbers that are real issues (not PRs) in this repo,
+            // stopping once the limit is reached
+            const ordered = [...candidates];
+            const issues = [];
+            let checked = 0;
+            for (const issue_number of ordered) {
+              if (issues.length >= max) break;
+              checked++;
+              try {
+                const { data } = await github.rest.issues.get({ owner, repo, issue_number });
+                if (!data.pull_request) issues.push(data.number);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+
+            const skipped = ordered.length - checked;
+            if (skipped > 0) {
+              core.warning(`Limit of ${max} issues reached, skipped ${skipped} more reference(s).`);
+            }
+
+            if (issues.length === 0) {
+              core.info('No referenced issues found.');
+              return;
+            }
+            core.info(`Referenced issues: ${issues.map((n) => `#${n}`).join(', ')}`);
+
+            // 3. Comment on each issue so the PR appears on its timeline
+            if (process.env.COMMENT_ON_ISSUE === 'true') {
+              for (const issue_number of issues) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number,
+                  body: `🔗 Pull request #${pr.number} (${pr.title}) by @${pr.user.login} references this issue.`,
+                });
+                core.info(`Commented on #${issue_number}`);
+              }
+            }
