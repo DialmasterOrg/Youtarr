@@ -55,7 +55,6 @@ async function plexLibrariesHolding(libraryFolders) {
     const { folders } = await libraryCheck.check({ folders: libraryFolders, serverTypes: [PLEX_SERVER_TYPE] });
     const ids = folders
       .flatMap((folder) => folder.servers)
-      .filter((server) => server.serverType === PLEX_SERVER_TYPE)
       .flatMap((server) => server.libraries)
       .filter((library) => library.relation !== RELATION_INSIDE)
       .map((library) => library.id);

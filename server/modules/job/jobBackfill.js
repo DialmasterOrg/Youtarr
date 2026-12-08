@@ -17,6 +17,8 @@ const { unchangedSinceRead } = require('../videoRowGuard');
 const { REMOVAL_REASONS, removedColumns, presentColumns } = require('../videoRemovalState');
 const videosModule = require('../videosModule');
 const reorganizeLock = require('../reorganize/reorganizeLock');
+const libraryLayouts = require('../tvShows/libraryLayouts');
+const episodeConflicts = require('../tvShows/episodeConflicts');
 const logger = require('../../logger');
 
 // Library repair looks for an existing row's missing file at its guessed .mp4 path, then these.
@@ -88,6 +90,21 @@ class JobBackfill {
 
   isArchiveRepairRunning() {
     return Boolean(this._archiveRepairRunning);
+  }
+
+  // Youtarr writes the complete.list line of a duplicate episode it never
+  // downloads, so that line has no info.json by design. Only an install with
+  // a TV shows folder has such lines, so others run no query. A failed lookup
+  // keeps every id: it must not fail the repair.
+  async _withoutSuppressedDuplicates(ids) {
+    if (ids.length === 0 || !libraryLayouts.hasTvFolders()) return ids;
+    try {
+      const suppressed = await episodeConflicts.archiveSuppressedIds(ids);
+      return ids.filter((id) => !suppressed.has(id));
+    } catch (err) {
+      logger.debug({ err }, 'Could not read the duplicate episodes Youtarr added to complete.list');
+      return ids;
+    }
   }
 
   // Backfill Videos and channelvideos tables from complete.list and jobs info JSON
@@ -319,8 +336,9 @@ class JobBackfill {
       }
 
       logger.info({ videosUpserts, channelVideosUpserts }, 'Backfill complete');
-      if (missingInfoIds.length > 0) {
-        logger.warn({ missingCount: missingInfoIds.length, missingIds: missingInfoIds.join(', ') }, 'Backfill skipped due to missing info.json');
+      const unexplainedMissingIds = await this._withoutSuppressedDuplicates(missingInfoIds);
+      if (unexplainedMissingIds.length > 0) {
+        logger.warn({ missingCount: unexplainedMissingIds.length, missingIds: unexplainedMissingIds.join(', ') }, 'Backfill skipped due to missing info.json');
       }
       const failures = failedWrites > 0 ? `; ${failedWrites} write${failedWrites === 1 ? '' : 's'} failed` : '';
       const unverified = recreatedUnverified > 0

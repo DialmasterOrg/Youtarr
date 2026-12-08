@@ -288,10 +288,8 @@ function validateSources({ groups, seasonSource, seasonFixed = null, episodeSour
 }
 
 module.exports = {
-  PATTERN_KIND,
   SEASON_SOURCE,
   EPISODE_SOURCE,
-  GROUP_NAMES,
   PatternError,
   compilePattern,
   buildShowFilter,

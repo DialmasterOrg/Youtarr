@@ -2,7 +2,7 @@ import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import WebSocketContext from '../../../../../contexts/WebSocketContext';
 import { createMockWebSocketContext, deliverSocketMessage } from '../../../../../test-utils';
-import { RUN_REFETCH_MIN_MS, useReorganizeRun } from '../useReorganizeRun';
+import { RUN_REFETCH_MIN_MS, WATCH_RESTORE_REFRESH_MS, useReorganizeRun } from '../useReorganizeRun';
 
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 
@@ -17,12 +17,15 @@ const progress = (fields: Record<string, unknown> = {}) => ({
   payload: { runId: 3, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'running', total: 10, moved: 1, failed: 0, ...fields },
 });
 
-function setup(runId: number | null = 3) {
+function setup(runId: number | null = 3, options?: { refreshWatchRestores: boolean }) {
   const socket = createMockWebSocketContext();
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <WebSocketContext.Provider value={socket}>{children}</WebSocketContext.Provider>
   );
-  const view = renderHook(({ id }: { id: number | null }) => useReorganizeRun('token', id), { wrapper, initialProps: { id: runId } });
+  const view = renderHook(
+    ({ id }: { id: number | null }) => useReorganizeRun('token', id, options),
+    { wrapper, initialProps: { id: runId } }
+  );
   return { socket, ...view };
 }
 
@@ -125,6 +128,140 @@ describe('useReorganizeRun', () => {
 
       expect(axios.get).not.toHaveBeenCalled();
       expect(result.current.run).toEqual(RUN);
+    });
+  });
+
+  describe('watch state restores still waiting', () => {
+    const waiting = { serverType: 'jellyfin', held: 2, restored: 0, pending: 2, unchanged: 0 };
+    const restored = { serverType: 'jellyfin', held: 2, restored: 2, pending: 0, unchanged: 0 };
+    const DONE = { ...RUN, status: 'completed', moved: 10, total: 10 };
+    const REFRESH = { refreshWatchRestores: true };
+    const tick = () => act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS); });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(async () => {
+      await act(async () => { jest.runOnlyPendingTimers(); });
+      jest.useRealTimers();
+    });
+
+    test('reads the run again every 30 seconds and shows the new counts', async () => {
+      axios.get.mockResolvedValueOnce({ data: { ...DONE, watchState: [waiting] } })
+        .mockResolvedValueOnce({ data: { ...DONE, watchState: [{ ...waiting, restored: 1, pending: 1 }] } });
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run?.watchState).toEqual([waiting]));
+
+      await act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS - 1); });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      await act(async () => { jest.advanceTimersByTime(1); });
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(result.current.run?.watchState).toEqual([{ ...waiting, restored: 1, pending: 1 }]);
+    });
+
+    test('stops once nothing is waiting', async () => {
+      axios.get.mockResolvedValueOnce({ data: { ...DONE, watchState: [waiting] } })
+        .mockResolvedValueOnce({ data: { ...DONE, watchState: [restored] } });
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run?.watchState).toEqual([waiting]));
+
+      await tick();
+      expect(result.current.run?.watchState).toEqual([restored]);
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+
+    test('reads nothing again when nothing is waiting', async () => {
+      axios.get.mockResolvedValue({ data: { ...DONE, watchState: [restored] } });
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('reads nothing again while the move still runs', async () => {
+      axios.get.mockResolvedValue({ data: { ...RUN, watchState: [waiting] } });
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('reads nothing again for a caller that does not show the restores', async () => {
+      axios.get.mockResolvedValue({ data: { ...DONE, watchState: [waiting] } });
+      const { result } = setup(3);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+      expect(jest.getTimerCount()).toBe(0);
+
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('sets no timer while a library edit is To do, and refreshes once none is', async () => {
+      const edit = {
+        serverType: 'jellyfin', serverName: 'Jellyfin', downloadsPath: '/yt', libraryId: '1', libraryName: 'Youtarr',
+        location: '/yt', state: 'todo', videosFolders: ['Videos'],
+      };
+      const mainRun = (state: string) => ({ ...DONE, kind: 'mainFolder', scope: '', libraryEdits: [{ ...edit, state }], watchState: [waiting] });
+      axios.get.mockResolvedValue({ data: mainRun('todo') });
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+      expect(jest.getTimerCount()).toBe(0);
+      await tick();
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      axios.get.mockResolvedValue({ data: mainRun('done') });
+      await act(async () => { await result.current.refetch(); });
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(3);
+    });
+
+    test('sends no second read while the last one has not answered', async () => {
+      axios.get.mockResolvedValueOnce({ data: { ...DONE, watchState: [waiting] } })
+        .mockReturnValueOnce(new Promise(() => {}));
+      const { result } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    });
+
+    test('stops when the dialog closes', async () => {
+      axios.get.mockResolvedValue({ data: { ...DONE, watchState: [waiting] } });
+      const { result, rerender } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+
+      rerender({ id: null });
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('stops when unmounted', async () => {
+      axios.get.mockResolvedValue({ data: { ...DONE, watchState: [waiting] } });
+      const { result, unmount } = setup(3, REFRESH);
+      await waitFor(() => expect(result.current.run).not.toBeNull());
+
+      unmount();
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
     });
   });
 

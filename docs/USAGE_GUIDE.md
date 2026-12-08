@@ -34,6 +34,8 @@ Video listings and the video preview show **Queued…** while a known video is w
 
 Scheduled channel sweeps discover videos as they run, so per-video activity appears once yt-dlp identifies the video. Explicit selections, playlist downloads, and channel **Download all** can show their known queued videos immediately.
 
+A video of a channel saved as a TV show is saved as an episode (of the channel's own show or one of its shows), also when you queue it from Manual Download, Find Videos on YouTube, a playlist or the Videos page, unless you pick a folder in **Override Destination**, which saves it as a regular video there. For such an episode, Youtarr changes an MP3 download type to video when it already knows the video's channel: from a playlist, the Videos page or a Manual Download URL it does; for a Find Videos on YouTube result it has never listed it does not, and the MP3 is saved in the season folder, where TV libraries do not show it.
+
 1. **Navigate to the Downloads page**
    - Click "Downloads" in the navigation menu
 
@@ -527,6 +529,7 @@ Create separate media server libraries for different content types (e.g., kids c
      - Library 1: `/path/to/downloads/__kids`
      - Library 2: `/path/to/downloads/__music`
      - Library 3: `/path/to/downloads` (for channels without a subfolder)
+   - A new Videos folder (added with **Add folder** on **Settings -> Library folders**, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add it to its library after that.
 
 4. **Apply restrictions and sharing**
    - Configure library-specific access controls in your media server
@@ -535,14 +538,14 @@ Create separate media server libraries for different content types (e.g., kids c
 
 ## Moving Existing Downloads
 
-A channel saves either movie-style in a Videos folder or as a TV show in a TV shows folder. Setting up TV shows folders and their libraries is covered in the TV Shows section for [Plex](media-servers/plex.md#tv-shows), [Jellyfin](media-servers/jellyfin.md#tv-shows), [Emby](media-servers/emby.md#tv-shows) and [Kodi](media-servers/kodi.md#tv-shows). When a channel that already has downloaded videos switches between the two, or to another TV shows folder, Youtarr moves those videos to where the channel saves now. A change to a TV channel's shows can move downloaded videos too (see [Shows inside a channel](#shows-inside-a-channel)). You review every move before anything moves.
+A channel saves either as regular videos in a Videos folder or as a TV show in a TV shows folder. Setting up TV shows folders and their libraries is covered in the TV Shows section for [Plex](media-servers/plex.md#tv-shows), [Jellyfin](media-servers/jellyfin.md#tv-shows), [Emby](media-servers/emby.md#tv-shows) and [Kodi](media-servers/kodi.md#tv-shows). When a channel that already has downloaded videos switches between the two, or to another TV shows folder, Youtarr moves those videos to where the channel saves now. A change to a TV channel's shows can move downloaded videos too (see [Shows inside a channel](#shows-inside-a-channel)). You review every move before anything moves.
 
 ### Switching a channel that has downloads
 
-Open the channel page and click the settings icon (gear), then either:
+Open the channel page and click **Edit** (the gear button) in the **Channel Settings** bar, then either:
 
 - open **TV Show** and click **Videos** or **TV show** under **Show this channel as**, or
-- on **General**, pick a TV shows folder in **Subfolder** (for a TV channel, another TV shows folder or a Videos folder) and click **Save**. The other settings you changed are saved first.
+- on **General**, pick a TV shows folder in **Subfolder** (for a TV channel, another TV shows folder or a Videos folder) and click **Save**. The other settings you changed are saved with the move.
 
 For a channel with downloaded videos, the TV Show section says "This channel has downloaded videos. Switching moves them; you review the move first.", and switching opens the review. A channel with no downloaded videos switches at once ("Switching saves right away.").
 
@@ -560,7 +563,7 @@ The review (for example **Move Rick Astley to TV show?**) shows what moves befor
 - What happens to watch state on each media server (see [Watch state after a move](#watch-state-after-a-move)).
 - **Your steps afterwards**: what each connected media server needs for the folder the videos move into.
 
-The button says how many videos move, for example **Move 10 videos**; **Cancel** moves nothing, but a review opened by **Save** in Channel Settings keeps the other changes it already saved (when you press the move button, or at once when you changed the download type away from MP3). When nothing has to move, the review says "Nothing has to move.", the button is **Switch** and only the setting is saved.
+The button says how many videos move, for example **Move 10 videos**; **Cancel** moves nothing. A review opened by **Save** in Channel Settings saves your other changes when you press the move button, so **Cancel** leaves them unsaved; when you changed the download type away from MP3, they are saved before the review instead, and **Cancel** keeps them. When nothing has to move, the review says "Nothing has to move.", the button is **Switch** and only the setting is saved.
 
 Youtarr does not start a move while something else uses your downloads: downloads in progress or waiting in the queue, the rescan, library repair, automatic video removal, the watch status sync, a yt-dlp update, a media server playlist sync, or another move. It also refuses while the downloads folder looks unavailable, for example a network share that is not mounted. The review says what is in the way, keeps the move button disabled, and checks again every 5 seconds.
 
@@ -579,7 +582,7 @@ Each video moves completely or not at all: Youtarr never leaves a video's files 
 - All moved: "Youtarr moved 10 videos."
 - Some did not move: "2 videos not moved yet", each with its title and its reason (for example a permission problem, a file another program has open, not enough free space, or another file already at its new place), and **Retry**.
 - None moved, and no earlier try of the move moved any either: "This channel is set to TV show, but its existing videos are still in __Videos. Retry, or switch it back to Videos." A **Retry** that moves none after an earlier try moved some says how many are not moved yet.
-- Youtarr asks each connected media server to scan ("Youtarr asked Jellyfin to scan."). If it cannot, the result gives the step to do by hand, for example "open the library card menu and choose Scan library" on Jellyfin.
+- Youtarr asks each connected media server to scan ("Youtarr asked Jellyfin to scan."). If it cannot, the result gives the step to do by hand, for example "go to Dashboard > Libraries, open the library's menu (the three dots) and choose Scan library" on Jellyfin.
 
 **Retry** moves what is left to where the channel's settings say it belongs now. Until then the channel's **TV Show** settings show the count ("2 videos not moved yet.") with **Retry** and **See why**, and in a Youtarr page that was open when the move ended, a banner shows it too, with **View**, until you close it.
 
@@ -629,7 +632,7 @@ A media server can see a moved file as a new, unwatched item. Youtarr restores t
 - **Plex** keeps watch state when a file moves inside one library, as in the main folder move with one library on your whole downloads folder ("Plex keeps watch state through this move."). A channel switched between Videos and TV show moves into another library, where Plex sees new items: Youtarr restores the Plex owner's watch state, not that of other Plex accounts ("Only the Plex owner's watch state is restored on Plex.").
 - **Jellyfin** and **Emby** show every moved file as new, inside one library too. Youtarr restores the played state and resume position of every user whose watch status it syncs.
 
-Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync. It never writes over a state that is at least as watched, or over a watch made after the move. The move's result and the top of **Settings -> Library folders** show how far it is, for example "Watch state: 2 of 3 restored on Jellyfin; waiting for Jellyfin to scan the new files." If a server still lists the files at their old place with their watch state (a folder mounted where the old one was), the result says so. A video still not restored after 14 days is given up, and Youtarr logs a warning.
+Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync. It never writes over a state that is at least as watched, or over a watch made after the move. The move's result and the top of **Settings -> Library folders** show how far it is, and update while they stay open (the result of a main folder move only with **Check again** while one of its library edits is still **To do**), for example "Watch state: 2 of 3 restored on Jellyfin; waiting for Jellyfin to scan the new files." If a server still lists the files at their old place with their watch state (a folder mounted where the old one was), the result says so. A video still not restored after 14 days is given up, and Youtarr logs a warning.
 
 Narrowing a library (editing which folders it shows) keeps the watch state of the videos it still shows, on Plex, Jellyfin and Emby.
 
@@ -648,7 +651,7 @@ The **Add a show** editor has:
 - **Show name** and **Folder name** (left empty, the folder takes the show's name). There is no folder to pick: the line under the folder name says where the episodes go, for example "Episodes are saved in __TV Shows/Hermitcraft/." Two shows can't use one folder name in a TV shows folder. When the name is taken, Youtarr offers another one (`Use "Hermitcraft (Grian)"`), or **Restore the removed show** when a removed show of this channel used it.
 - **Title patterns**: one or more patterns, tried in order (see [Title patterns](#title-patterns)), each with its **Season** and **Episode** (see [Season and episode numbers](#season-and-episode-numbers)). **Add a pattern** adds another.
 - **Exclude titles containing**: one term per line. A title containing any of them never joins this show (another show can still take it), for example `Official Trailer`.
-- **Season names**: **Name a season** adds a **Season** (0 to 199, or an upload year from 1928 to 2500) and its **Name**, so your media server shows "V-Force" instead of "Season 2". Plex needs a setting for this; see [On your media server](#on-your-media-server).
+- **Season names**: **Name a season** adds a **Season** (0 to 199, or an upload year from 1928 to 2500) and its **Name**, so your media server shows "V-Force" instead of "Season 2". Plex needs a setting for this, and for a show Plex already lists, **Refresh Metadata**; see [On your media server](#on-your-media-server).
 - **Preview**: what the show would do, updated as you type (see [The preview](#the-preview)).
 
 **Save show** saves the show. While it can't, the reason is beside it: "Name the show.", "Write a pattern." or "Fix the season names."
@@ -666,7 +669,9 @@ A pattern describes the titles of the series, in a simple syntax:
 
 For example, `Hermitcraft {season}: Episode {episode} - {title}` reads "Hermitcraft 10: Episode 43 - The Big Build" as season 10, episode 43, "The Big Build". A new pattern starts with its **Season** at **Fixed season** 1; writing `{season}` into it sets **Season** to **From the title ({season})** for you (see [Season and episode numbers](#season-and-episode-numbers)).
 
-**Edit as regular expression** shows the pattern as a Python regular expression with the named groups `season`, `episode` and `title` (and `episode_end` and `part`). The button works once the preview has read the pattern, so name the show and write a simple pattern first. **Use the simple syntax** brings back the simple pattern you had: changes made to the expression are not carried back, and a pattern saved as a regular expression has no simple form to go back to. A regular expression is case-sensitive unless it starts with `(?i)` (one switched from a simple pattern does). Channel downloads use the same expression with its groups unnamed, so saving refuses:
+**Edit as regular expression** shows the pattern as a Python regular expression with the named groups `season`, `episode` and `title` (and `episode_end` and `part`). The button works once the preview has read the pattern, so name the show and write a simple pattern first. **Use the simple syntax** brings back the simple pattern you had: changes made to the expression are not carried back, and a pattern saved as a regular expression has no simple form to go back to.
+
+A regular expression is case-sensitive unless it starts with `(?i)` (one switched from a simple pattern does). Channel downloads use the same expression with its groups unnamed, so saving refuses:
 
 - backreferences, such as `(?P=episode)` or `\1`, and conditional groups, such as `(?(1)...)`
 - flags such as `(?i)` anywhere but at the start
@@ -742,7 +747,7 @@ With **Only download videos that belong to a show** on, "Channel downloads skip 
 
 ### On the channel page
 
-- A **1 show** or **2 shows** chip in the channel's header and on the Channels page.
+- A **1 show** or **2 shows** chip in the channel's header and on the Channels & Playlists page.
 - Under **Filters** above the video list, a **Show** filter: **All videos**, or one show's episodes. With a show chosen, **Missing episodes** lists per season the episodes not downloaded yet and the numbers no known video holds ("No known video for E7, E12.").
 - A video not downloaded yet that already has its number in a show carries a chip with that code (its tooltip reads, for example, "Planned TV episode: Hermitcraft, S10E44, once downloaded").
 - On **Settings -> Library folders**, the channel's entry in a TV shows folder counts its shows, for example "Grian 12 episodes - 2 shows".
@@ -755,7 +760,7 @@ A video already saved in the channel's own show stays there when it is downloade
 
 A video Youtarr downloaded for another channel, such as a collaboration both channels list, stays that channel's: it never becomes an episode of this channel's shows.
 
-When you pick a folder in the download dialog for one of the channel's videos, the video is saved as a regular video in that folder, also when it belongs to a show. The dialog warns: "Saves as a regular video in __Videos, not as an episode. It will not appear in Grian or its shows on your media server until this channel's videos are next moved." The channel's next move (a show change or a switch) takes it to its show.
+When you pick a folder in **Override Destination** in the download dialog for one of the channel's videos, the video is saved as a regular video in that folder, also when it belongs to a show. The dialog warns: "Saves as a regular video in __Videos, not as an episode. It will not appear in Grian or its shows on your media server until this channel's videos are next moved." The channel's next move (a show change or a switch) takes it to its show.
 
 ### Switching the channel to Videos and back
 

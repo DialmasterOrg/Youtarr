@@ -6,6 +6,7 @@ import WebSocketContext from '../../../../contexts/WebSocketContext';
 import { createMockWebSocketContext, deliverSocketMessage } from '../../../../test-utils';
 import ReorganizeDialog from '../ReorganizeDialog';
 import { BLOCKED_RECHECK_MS } from '../hooks/useReorganizePreview';
+import { WATCH_RESTORE_REFRESH_MS } from '../hooks/useReorganizeRun';
 import type {
   ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeChange, ReorganizeRun, TitleShowsReorganizePreview,
 } from '../../../../types/reorganize';
@@ -365,7 +366,7 @@ describe('ReorganizeDialog', () => {
       },
       libraryEdits: [{ ...EDIT, state }],
     });
-    const HINT = 'If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.';
+    const HINT = 'If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.';
 
     test('asks the server of an edit that turned Done to scan, once, and says so under the edit', async () => {
       axios.get.mockResolvedValue({ data: resultWith('todo') });
@@ -378,7 +379,7 @@ describe('ReorganizeDialog', () => {
 
       const edits = screen.getByRole('list', { name: 'Library edits' });
       expect(await within(edits).findByText('Youtarr asked Jellyfin to scan. If videos do not show up: '
-        + 'open the library card menu and choose Scan library.')).toBeInTheDocument();
+        + 'go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
       expect(within(edits).queryByText(HINT)).not.toBeInTheDocument();
       expect(axios.post).toHaveBeenCalledTimes(1);
       expect(axios.post).toHaveBeenCalledWith('/api/library-folders/scan', { serverType: 'jellyfin', folders: ['Videos', 'Kids'] },
@@ -399,6 +400,66 @@ describe('ReorganizeDialog', () => {
 
       expect(axios.post).not.toHaveBeenCalled();
       expect(screen.getByText(HINT)).toBeInTheDocument();
+    });
+  });
+
+  describe('a watch state restore still waiting in the result', () => {
+    const waiting = { serverType: 'jellyfin', held: 2, restored: 0, pending: 2, unchanged: 0 };
+    const EDIT = {
+      serverType: 'jellyfin' as const, serverName: 'Jellyfin', downloadsPath: 'Q:\\Y', libraryId: '1', libraryName: 'Youtarr',
+      location: 'Q:\\Y', state: 'todo' as const, videosFolders: ['Videos', 'Kids'],
+    };
+    const mainResult = (state: 'todo' | 'done') => ({
+      ...RUN, id: 9, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 1, moved: 1,
+      detail: {
+        target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true, videos: 3,
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', downloadsPath: 'Q:\\Y', rootLibraries: [] }],
+      },
+      libraryEdits: [{ ...EDIT, state }],
+      watchState: [waiting],
+    });
+    const runReads = (id: number) => axios.get.mock.calls.filter(([url]: [string]) => url === `/api/tv/reorganize/runs/${id}`).length;
+    const scanRequests = () => axios.post.mock.calls.filter(([url]: [string]) => url === '/api/library-folders/scan').length;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(async () => {
+      await act(async () => { jest.runOnlyPendingTimers(); });
+      jest.useRealTimers();
+    });
+
+    test('reads a finished channel run again after 30 seconds', async () => {
+      axios.get.mockResolvedValue({ data: { ...RUN, status: 'completed', moved: 2, watchState: [waiting] } });
+      renderDialog({ change: null, initialRunId: 7 });
+      expect(await screen.findByText('Youtarr moved 2 videos.')).toBeInTheDocument();
+      expect(runReads(7)).toBe(1);
+
+      await act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS); });
+
+      expect(runReads(7)).toBe(2);
+    });
+
+    test('leaves a library edit To do for Check again, which then asks the server to scan once', async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      axios.get.mockResolvedValue({ data: mainResult('todo') });
+      axios.post.mockResolvedValue({ data: { serverType: 'jellyfin', ok: true, error: null } });
+      renderDialog({ change: null, initialRunId: 9 });
+      expect(await screen.findByText('To do')).toBeInTheDocument();
+
+      // The user edits the library on the server; more than 30 seconds pass before they press Check again.
+      axios.get.mockResolvedValue({ data: mainResult('done') });
+      await act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS); });
+      expect(runReads(9)).toBe(1);
+      expect(screen.getByText('To do')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+      await waitFor(() => expect(scanRequests()).toBe(1));
+      expect(await screen.findByText('Youtarr asked Jellyfin to scan. If videos do not show up: '
+        + 'go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
+      expect(scanRequests()).toBe(1);
     });
   });
 

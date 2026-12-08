@@ -154,21 +154,9 @@ async function recordError({ youtubeId, channelId, transaction = null }) {
 }
 
 /**
- * Forget a video's classification error. An error that took over a released
- * row and still owes the removal of Youtarr's line becomes that released row
- * again, so the removal is not lost.
- */
-async function clearError(youtubeId, { transaction = null } = {}) {
-  const row = await EpisodeConflict.findByPk(youtubeId, { transaction });
-  if (!row || row.kind !== KIND_ERROR) return;
-  if (row.archive_pending === ARCHIVE_REMOVE) await row.update({ kind: KIND_RELEASED }, { transaction });
-  else await row.destroy({ transaction });
-}
-
-/**
  * Forget a channel's classification errors: its titles just classified.
  * Errors still owing the removal of Youtarr's line become released rows
- * again (as in clearError); the rest are removed.
+ * again, so the removal is not lost; the rest are removed.
  * @param {string} channelId
  * @param {Object} [options]
  * @param {Object} [options.transaction]
@@ -189,6 +177,20 @@ async function clearErrorsForChannel(channelId, { transaction = null, youtubeIds
 async function duplicateIdsForChannel(channelId, { transaction = null } = {}) {
   const rows = await EpisodeConflict.findAll({
     where: { channel_id: channelId, kind: KIND_DUPLICATE }, attributes: ['youtube_id'], transaction,
+  });
+  return new Set(rows.map((row) => row.youtube_id));
+}
+
+/**
+ * Of these videos, the ones whose complete.list line Youtarr wrote itself
+ * (suppressed duplicates, never downloaded).
+ * @param {string[]} youtubeIds
+ * @returns {Promise<Set<string>>}
+ */
+async function archiveSuppressedIds(youtubeIds) {
+  if (youtubeIds.length === 0) return new Set();
+  const rows = await EpisodeConflict.findAll({
+    where: { youtube_id: youtubeIds, archive_suppressed: true }, attributes: ['youtube_id'],
   });
   return new Set(rows.map((row) => row.youtube_id));
 }
@@ -223,8 +225,8 @@ module.exports = {
   noteArchiveLinesRemoved,
   noteDownloaded,
   recordError,
-  clearError,
   clearErrorsForChannel,
   duplicateIdsForChannel,
+  archiveSuppressedIds,
   listForChannel
 };

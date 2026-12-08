@@ -63,7 +63,7 @@ function ReorganizeDialog({
   const reviewing = open && runId === null;
   const { preview, loading, error: previewError } = useReorganizePreview(token, change, { enabled: reviewing });
   const { start, starting } = useStartReorganize(token);
-  const runState = useReorganizeRun(token, open ? runId : null);
+  const runState = useReorganizeRun(token, open ? runId : null, { refreshWatchRestores: true });
   const { run } = runState;
   const { checkAgain, scanForEdit } = useScanAfterRunCheck(token, run, runState.refetch);
 

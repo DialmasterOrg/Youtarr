@@ -113,7 +113,7 @@ describe('AddFolderServersStep', () => {
   test('a card with no library ends its step with the server\'s scan menu', () => {
     renderStep('tv', makeCheck(missingCheck));
     const card = screen.getByRole('region', { name: 'Plex' });
-    expect(within(card).getByText('If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.'))
+    expect(within(card).getByText('If videos do not show up in Plex afterwards: hover over the library, open Actions (the three dots) and choose Scan Library Files.'))
       .toBeInTheDocument();
   });
 
@@ -165,7 +165,7 @@ describe('AddFolderServersStep', () => {
 
       const card = screen.getByRole('region', { name: 'Plex' });
       expect(await within(card).findByText('Youtarr asked Plex to scan. If videos do not show up: '
-        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+        + 'hover over the library, open Actions (the three dots) and choose Scan Library Files.')).toBeInTheDocument();
       expect(axios.post).toHaveBeenCalledTimes(1);
       expect(axios.post).toHaveBeenCalledWith('/api/library-folders/scan', { serverType: 'plex', folders: ['Science'], libraryIds: ['7'] },
         { headers: { 'x-access-token': 'token' } });
@@ -180,7 +180,7 @@ describe('AddFolderServersStep', () => {
       await userEvent.click(screen.getByRole('button', { name: 'I added it, check again' }));
 
       expect(await screen.findByText('Youtarr could not ask Plex to scan (request failed). Your step: '
-        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+        + 'hover over the library, open Actions (the three dots) and choose Scan Library Files.')).toBeInTheDocument();
       error.mockRestore();
     });
   });
@@ -200,9 +200,9 @@ describe('AddFolderServersStep', () => {
 
     test('ends each server\'s setup with its scan menu, except Kodi\'s', () => {
       renderWithout('/usr/src/app/data');
-      expect(screen.getByText('If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.'))
+      expect(screen.getByText('If videos do not show up in Plex afterwards: hover over the library, open Actions (the three dots) and choose Scan Library Files.'))
         .toBeInTheDocument();
-      expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
+      expect(screen.getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
       expect(screen.getByText('If videos do not show up in Emby afterwards: right-click the library card and choose Scan Library Files.')).toBeInTheDocument();
       expect(screen.getAllByText(/^If videos do not show up in/)).toHaveLength(3);
     });
@@ -217,9 +217,9 @@ describe('AddFolderServersStep', () => {
   });
 
   test.each([
-    [['plex', 'jellyfin', 'emby'], 'Kodi is never checked.'],
-    [['plex', 'jellyfin'], "Emby isn't connected to Youtarr, so it wasn't checked. Kodi is never checked."],
-    [['plex'], "Jellyfin and Emby aren't connected to Youtarr, so they weren't checked. Kodi is never checked."],
+    [['plex', 'jellyfin', 'emby'], "Kodi isn't checked."],
+    [['plex', 'jellyfin'], "Emby isn't connected to Youtarr, so it wasn't checked. Kodi isn't checked."],
+    [['plex'], "Jellyfin and Emby aren't connected to Youtarr, so they weren't checked. Kodi isn't checked."],
   ])('with %j connected, the note names what was not checked', (connected, note) => {
     const names = { plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' };
     const configured = connected as MediaServerType[];

@@ -47,6 +47,43 @@ describe('libraryAttention', () => {
     expect(buildAttention([tv], state(data), []).map((item) => item.text)).toEqual(['__TV (Plex)']);
   });
 
+  describe('a TV library hidden under a root library', () => {
+    const nested = { code: 'nestedLibrary', message: 'YouTube (at /yt) includes __TV...', libraryId: '2' };
+    const tvLibrary = { id: '1', name: 'Shows', type: 'tv' as const, location: '/yt/__TV', relation: 'exact' as const };
+    const rootLibrary = { id: '2', name: 'YouTube', type: 'videos' as const, location: '/yt', relation: 'covers' as const };
+    const tv = folder('TV', { layout: 'tv', channels: 1 });
+    const dataWith = (serverReport: LibraryCheckServerReport): LibraryCheckResponse => ({ servers, folders: [
+      { name: 'TV', layout: 'tv', hasFiles: true, channels: 1, servers: [serverReport] },
+    ] });
+    const jellyfinOf = (data: LibraryCheckResponse) =>
+      serverStatuses(tv, state(data), []).find((status) => status.serverType === 'jellyfin');
+
+    test('reads as a card with issues when the folder has its own library', () => {
+      const data = dataWith(report('jellyfin', { status: 'missing', libraries: [tvLibrary, rootLibrary], issues: [nested] }));
+
+      expect(jellyfinOf(data)).toMatchObject({ display: 'issues', word: '1 issue' });
+      expect(buildAttention([tv], state(data), [])).toEqual([
+        expect.objectContaining({ kind: 'folder', text: '__TV (Jellyfin)', servers: [expect.objectContaining({ display: 'issues' })] }),
+      ]);
+    });
+
+    test('still reads as no library when the folder has no library of its own', () => {
+      const noLibrary = { code: 'noLibrary', message: 'No Jellyfin Shows library holds __TV.' };
+      const data = dataWith(report('jellyfin', { status: 'missing', libraries: [rootLibrary], issues: [noLibrary, nested] }));
+
+      expect(jellyfinOf(data)).toMatchObject({ display: 'noLibrary', word: 'No library' });
+    });
+
+    test.each(['videos', 'mixed'] as const)('still reads as no library when the exact library is a %s library', (type) => {
+      const wrongType = { code: 'wrongType', message: 'Films is not a Shows library.', libraryId: '1' };
+      const data = dataWith(report('jellyfin', {
+        status: 'missing', libraries: [{ ...tvLibrary, name: 'Films', type }, rootLibrary], issues: [wrongType, nested],
+      }));
+
+      expect(jellyfinOf(data)).toMatchObject({ display: 'noLibrary', word: 'No library' });
+    });
+  });
+
   test('shows the configured servers as checking before the first answer', () => {
     expect(serverStatuses(folder('Kids'), state(null, { loading: true }), ['plex'])).toEqual([
       expect.objectContaining({ serverType: 'plex', display: 'checking', word: 'Checking...' }),

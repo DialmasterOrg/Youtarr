@@ -18,7 +18,7 @@
  */
 
 const { MATCH_KIND } = require('./titleMatcher');
-const { STATUS: ROW_STATUS, SOURCE, MIN_YEAR_SEASON } = require('./constants');
+const { STATUS: ROW_STATUS, SOURCE, MIN_YEAR_SEASON, KIND_CHANNEL_SHOW } = require('./constants');
 
 const DEFAULT_GAP_LIMIT = 50;
 
@@ -123,7 +123,7 @@ function planNumbers({ videos, matches, stored, highWater, overrides = new Map()
     // Back to automatic classification: a manual number or "Not an episode"
     // is forgotten (a channel-show episode keeps its number; a released row
     // holds neither).
-    if (reset && row && row.status !== ROW_STATUS.RELEASED) row = row.showKind === 'channel' ? { ...row, titleOptOut: false } : null;
+    if (reset && row && row.status !== ROW_STATUS.RELEASED) row = row.showKind === KIND_CHANNEL_SHOW ? { ...row, titleOptOut: false } : null;
     // A holder whose number an override takes is classified as if it held nothing.
     const displaced = displacedBy(row, youtubeId);
     if (displaced) row = null;
@@ -156,7 +156,7 @@ function planNumbers({ videos, matches, stored, highWater, overrides = new Map()
         continue;
       }
       // A released row (a downloaded video already out of its title show) stays as it is.
-      const keepsRow = row.showKind === 'channel' || row.status === ROW_STATUS.RELEASED
+      const keepsRow = row.showKind === KIND_CHANNEL_SHOW || row.status === ROW_STATUS.RELEASED
         || (!row.showActive && holdsNumber(row) && [SOURCE.ORDER, SOURCE.MANUAL].includes(row.source));
       if (keepsRow) {
         rows.set(youtubeId, keepRow(row));
@@ -170,7 +170,7 @@ function planNumbers({ videos, matches, stored, highWater, overrides = new Map()
     const inShow = row && row.showKey === match.showKey && holdsNumber(row);
     if (match.kind === MATCH_KIND.UNSUPPORTED) {
       // A channel-show episode stays one; the unsupported list records the match.
-      if (row && row.showKind === 'channel' && holdsNumber(row)) {
+      if (row && row.showKind === KIND_CHANNEL_SHOW && holdsNumber(row)) {
         rows.set(youtubeId, keepRow(row));
         take(row, youtubeId);
       } else {
@@ -231,7 +231,7 @@ function planNumbers({ videos, matches, stored, highWater, overrides = new Map()
       if (claimant !== winner) {
         duplicateOf(video.youtubeId, match, holderId);
         // A channel-show episode stays one; the conflict records the duplicate.
-        if (row && row.showKind === 'channel') {
+        if (row && row.showKind === KIND_CHANNEL_SHOW) {
           rows.set(video.youtubeId, keepRow(row));
           if (holdsNumber(row)) take(row, video.youtubeId);
         }

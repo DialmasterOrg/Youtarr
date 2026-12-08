@@ -11,6 +11,7 @@ const { normalizeLevelSetting } = require('../logging/logLevel');
 const { normalizeItemLimit, normalizeMediaTypes } = require('./feeds/feedSettings');
 const { correctStoredSettings: correctStoredArrBridgeSettings } = require('./arrBridge/arrBridgeConfig');
 const { SUBFOLDER_PREFIX } = require('./filesystem/constants');
+const { NAS_INDEX_FOLDERS } = require('./constants/nasFolders');
 
 // A new install saves into this library folder instead of the downloads folder
 // itself, so adding a TV show folder later never means moving downloads. Only
@@ -18,6 +19,9 @@ const { SUBFOLDER_PREFIX } = require('./filesystem/constants');
 // keeps saving where it did. The template keeps "" because mergeWithTemplate
 // copies missing keys into existing configs.
 const NEW_INSTALL_DEFAULT_FOLDER = 'Videos';
+// Entries a disk or a NAS creates in a share on its own (ext4, Synology
+// recycle bin, NAS index folders): they say nothing about an existing library.
+const SYSTEM_CREATED_ENTRIES = ['lost+found', '#recycle', ...NAS_INDEX_FOLDERS];
 
 // Storage limit settings: a positive whole number with a unit, or '' for off.
 const STORAGE_SIZE_KEYS = ['downloadPauseUsageLimit', 'downloadPauseMinFreeSpace', 'autoRemovalUsageLimit'];
@@ -141,10 +145,13 @@ class ConfigModule extends EventEmitter {
     this.watchConfig();
   }
 
-  // The downloads folder holds nothing but __ folders and hidden entries.
+  // The downloads folder holds nothing but __ folders, hidden entries and
+  // entries the disk or NAS created.
   downloadsFolderIsEmpty() {
     try {
-      return fs.readdirSync(this.directoryPath).every((name) => name.startsWith(SUBFOLDER_PREFIX) || name.startsWith('.'));
+      return fs.readdirSync(this.directoryPath).every((name) => name.startsWith(SUBFOLDER_PREFIX)
+        || name.startsWith('.')
+        || SYSTEM_CREATED_ENTRIES.includes(name));
     } catch (err) {
       return err.code === 'ENOENT';
     }

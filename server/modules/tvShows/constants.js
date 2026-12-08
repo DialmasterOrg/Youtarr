@@ -25,6 +25,7 @@ const STATUS = Object.freeze({
   // no show yet. The row is kept because it can be all that makes the video
   // its channel's (a VEVO or Topic upload); the next move numbers it in the
   // channel's own show over this row.
+  // Not CONFLICT_KIND_RELEASED: that 'released' is a former duplicate whose complete.list line awaits removal.
   RELEASED: 'released',
 });
 

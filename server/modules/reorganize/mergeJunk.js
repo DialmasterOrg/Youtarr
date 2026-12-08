@@ -9,11 +9,8 @@ const path = require('path');
 const logger = require('../../logger');
 const { isIgnorableEntry } = require('../filesystem/directoryManager');
 const { videoIdOf } = require('./relocate');
-
-// Index and thumbnail folders a NAS generates and rebuilds on its own
-// (Synology, QNAP). directoryManager's "effectively empty" check does not
-// know them.
-const NAS_INDEX_FOLDERS = ['@eaDir', '.@__thumb'];
+// directoryManager's "effectively empty" check does not know these.
+const { NAS_INDEX_FOLDERS } = require('../constants/nasFolders');
 
 const isNasIndexFolder = (name) => NAS_INDEX_FOLDERS.includes(name);
 

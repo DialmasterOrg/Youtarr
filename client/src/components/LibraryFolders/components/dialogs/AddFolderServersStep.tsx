@@ -89,7 +89,7 @@ export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocu
   const missing = SERVER_ORDER.filter((type) => !page.servers.some((server) => server.serverType === type)).map((type) => SERVER_NAMES[type]);
   const notChecked = missing.length === 0 ? ''
     : `${joinNames(missing)} ${missing.length > 1 ? "aren't" : "isn't"} connected to Youtarr, so ${missing.length > 1 ? "they weren't" : "it wasn't"} checked. `;
-  const unconnected = `${notChecked}Kodi is never checked.`;
+  const unconnected = `${notChecked}Kodi isn't checked.`;
   // With no server to ask, Youtarr's own downloads path is the best path to offer.
   const ownBase = page.config.youtubeOutputDirectory || '';
   // A box under a server states the on-disk note itself; otherwise the step leads with it once.

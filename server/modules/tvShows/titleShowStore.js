@@ -426,7 +426,6 @@ async function followChannel({ channelId, libraryFolder, transaction = null }) {
 }
 
 module.exports = {
-  serializeShow,
   listTitleShows,
   listActiveByChannel,
   toDraft,

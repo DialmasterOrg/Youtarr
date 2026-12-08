@@ -72,6 +72,8 @@ Point the library to your Youtarr download directory:
 - Default: `/path/to/youtube`
 - Or specific subfolder: `/path/to/youtube/__kids`
 
+A new Videos folder (added with **Add folder** on Settings > Library folders, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add it to the library after that.
+
 ## TV Shows
 
 A channel saved in a TV shows folder is stored as a TV show: a show folder, a `Season YYYY` folder per year, and episodes named `SYYYYEMMDDHHMM - Title [id].ext`, for example `__TV Shows/<Show>/Season 2026/S2026E09281530 - Title [id].mp4`. The episode number is the upload's month, day, hour and minute (UTC). Youtarr also writes `tvshow.nfo` in the show folder and an `.nfo` file for every episode.
@@ -97,7 +99,7 @@ Everything else keeps its default, including Use original titles. If your Plex s
 
 **Note:** Do not pick the Plex Series agent. It matches shows online and can match a channel to an unrelated TV series.
 
-To have Plex pick up files already on disk, hover over the library, open More Actions and choose **Scan Library Files**.
+To have Plex pick up files already on disk, hover over the library, open Actions (the three dots) and choose **Scan Library Files**.
 
 ### Step 3: Plex refreshes the library by itself
 
@@ -108,7 +110,7 @@ Once the library exists, Youtarr maps the folder to it, so new episodes refresh 
 [Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the channel's TV shows folder, so the TV Shows library you already have shows them. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder, and Plex needs two steps of yours before it shows those names:
 
 1. In Plex: Settings > Manage > Libraries, your TV Shows library > Edit Library > Advanced. Turn on **Use season titles**. Without it Plex keeps "Season 1", "Season 2".
-2. For a show Plex already listed when you turned the setting on, the names appear once you choose **Refresh Metadata** on the show in Plex; in Youtarr's test a library scan alone did not show them. If a name you add or change later does not appear, choose **Refresh Metadata** again.
+2. A show Plex scans for the first time with the setting on shows its season names at once. For a show Plex already listed when you turned the setting on, the names appear once you choose **Refresh Metadata** on the show in Plex; in Youtarr's test a library scan alone did not show them. A season name you add later to a show Plex already lists needs **Refresh Metadata** on the show again: in Youtarr's test, with **Use season titles** already on, a name added later appeared only after it.
 
 Youtarr's own test of this used the Plex NFO Series agent. In Youtarr, the show editor says the same under **Season names** when Plex is connected.
 
@@ -125,7 +127,7 @@ If videos were saved directly in your downloads folder, adding a TV shows folder
 1. In Plex: Settings > Manage > Libraries, your library > Edit Library > Add folders. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the TV Shows library for the new TV shows folder, as in [Step 2](#step-2-create-the-library-in-plex).
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Plex again. When an edit turns Done, Youtarr asks Plex to scan. If videos do not show up, hover over the library, open More Actions and choose **Scan Library Files**.
+The result marks the library edit **To do** or **Done**; **Check again** asks Plex again. When an edit turns Done, Youtarr asks Plex to scan. If videos do not show up, hover over the library, open Actions (the three dots) and choose **Scan Library Files**.
 
 ### Watch state after a move
 

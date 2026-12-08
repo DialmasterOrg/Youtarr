@@ -218,9 +218,9 @@ describe('ChannelTvMediaServers', () => {
     setCheck({ data: { servers: [], folders: [] } });
     renderServers();
 
-    expect(screen.getByText('If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.'))
+    expect(screen.getByText('If videos do not show up in Plex afterwards: hover over the library, open Actions (the three dots) and choose Scan Library Files.'))
       .toBeInTheDocument();
-    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
     expect(screen.getByText('If videos do not show up in Emby afterwards: right-click the library card and choose Scan Library Files.')).toBeInTheDocument();
     expect(screen.getAllByText(/^If videos do not show up in/)).toHaveLength(3);
   });
@@ -234,7 +234,7 @@ describe('ChannelTvMediaServers', () => {
       };
       return data;
     };
-    const HINT = 'If videos do not show up in Plex afterwards: hover over the library, open More Actions and choose Scan Library Files.';
+    const HINT = 'If videos do not show up in Plex afterwards: hover over the library, open Actions (the three dots) and choose Scan Library Files.';
 
     beforeEach(() => {
       axios.post.mockReset().mockResolvedValue({ data: { serverType: 'plex', ok: true, error: null } });
@@ -260,7 +260,7 @@ describe('ChannelTvMediaServers', () => {
       await user.click(screen.getByRole('button', { name: 'Check again' }));
 
       expect(await screen.findByText('Youtarr asked Plex to scan. If videos do not show up: '
-        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+        + 'hover over the library, open Actions (the three dots) and choose Scan Library Files.')).toBeInTheDocument();
       expect(axios.post).toHaveBeenCalledTimes(1);
       expect(axios.post).toHaveBeenCalledWith('/api/library-folders/scan', { serverType: 'plex', folders: ['TV Shows'], libraryIds: ['41'] },
         { headers: { 'x-access-token': 'token' } });

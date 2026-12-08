@@ -121,6 +121,8 @@ jest.mock('../../shared/VideoList', () => {
     infiniteScrollSentinel: unknown;
     pagination: unknown;
     customFilters?: unknown;
+    customFiltersActive?: boolean;
+    onClearCustomFilters?: () => void;
   }
   return {
     ...actual,
@@ -168,6 +170,20 @@ jest.mock('../../shared/VideoList', () => {
           `Watched: ${watchedFilter?.value}`
         ),
         props.customFilters,
+        // As the real filter panel's Clear All: shown for active configs or an active custom filter.
+        (actual.hasActiveFilters(props.filters) || props.customFiltersActive)
+          ? React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                actual.clearAllFilters(props.filters);
+                props.onClearCustomFilters?.();
+              },
+            },
+            'Clear All'
+          )
+          : null,
         props.itemCount === 0 ? emptyContent : props.renderContent(props.state.viewMode),
         props.infiniteScrollSentinel,
         props.pagination,
@@ -1086,6 +1102,30 @@ describe('ChannelVideos', () => {
       await chooseShow('Clips');
 
       expect(lastVideosQuery()).toMatchObject({ showId: 4, page: 1 });
+    });
+
+    test('Clear All returns to All videos in the same update as the other filters', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+      await chooseShow('Clips');
+      await userEvent.click(screen.getByTestId('watched-filter-only'));
+      expect(lastVideosQuery()).toMatchObject({ showId: 4, watchedFilter: 'only' });
+      const callsBefore = mockUseChannelVideos.mock.calls.length;
+
+      await userEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+
+      const callsAfter = mockUseChannelVideos.mock.calls.slice(callsBefore).map(([query]) => query);
+      expect(callsAfter.length).toBeGreaterThan(0);
+      expect(callsAfter.every((query) => query.showId === null && query.watchedFilter === 'off' && query.page === 1)).toBe(true);
+    });
+
+    test('Clear All is offered for a chosen show alone', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+      expect(screen.queryByRole('button', { name: 'Clear All' })).not.toBeInTheDocument();
+
+      await chooseShow('Clips');
+      await userEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+
+      expect(lastVideosQuery()).toMatchObject({ showId: null, page: 1 });
     });
 
     test('lists every video again when the chosen show is removed', async () => {

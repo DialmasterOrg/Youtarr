@@ -1,6 +1,7 @@
 ---
 paths:
   - "server/modules/reorganize/**/*"
+  - "server/modules/constants/nasFolders.js"
   - "server/routes/tvReorganize.js"
   - "server/models/reorganizerun.js"
   - "server/models/watchstatushold.js"
@@ -11,6 +12,7 @@ paths:
   - "server/modules/videoInfoStore.js"
   - "client/src/components/shared/Reorganize/**/*"
   - "client/src/components/layout/ReorganizeBanner.tsx"
+  - "client/src/components/LibraryFolders/hooks/useReorganizeSummary.ts"
   - "client/src/types/reorganize.ts"
 ---
 
@@ -54,6 +56,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - When a move across filesystems cannot remove its source, it deletes its own copy again (a folder: the copies of what the source still holds), so a refused source never leaves a file in two places.
 - With nothing left, a channel run also finishes the whole move's folders (channel show NFO and art, emptied folders, the channel .m3u) from the saved channel and `detail.from`: earlier runs or the part before a restart moved the rest.
 - Both ends of every move are checked to lie inside the downloads folder, and walks of its root skip `__` folders, dot entries and `.arr-staging`.
+- The write test before a move refuses a folder outside the downloads folder as unwritable, before creating anything: a hand-edited default folder name could otherwise make it create and write a probe file anywhere.
 
 ## Title show moves
 
@@ -119,3 +122,5 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - A run's final message comes twice (again once the scans are stored): the dialog reports `onFinished` once per run id, and the banner keeps a closed run closed.
 - A library edit that turns done on Check again makes the client itself ask that server to scan, through the library check steps' hook (`useScanAfterCheck`) and route; reading the run never scans.
 - Media server menu names in a move's steps come only from `shared/LibraryCheck/serverMenus.ts` and `libraryTypes.ts`, never from memory; the media server docs quote them, so the app and the docs give the same steps.
+- A waiting watch state restore is read again every 30 s only where its lines show (`refreshWatchRestores`, default off; `useReorganizeSummary`): no socket message announces a restore, and `ChannelTvSection` mounts `useReorganizeRun` without them.
+- The run's refresh pauses while one of its library edits reads To do: its read would show the edit done, and Check again would then find no transition and never ask the server to scan.

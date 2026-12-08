@@ -36,6 +36,7 @@ const { LAYOUT_TV } = require('../tvShows/constants');
 const reorganizeLock = require('./reorganizeLock');
 const runStore = require('./runStore');
 const { scopeOf } = require('./channelPlan');
+const { isInside } = require('./planFiles');
 const channelRun = require('./channelRun');
 const mainFolderRun = require('./mainFolderRun');
 const titleRun = require('./titleRun');
@@ -127,6 +128,17 @@ async function lockScope(moves) {
 async function assertWritable(libraryFolder) {
   const root = path.resolve(configModule.directoryPath);
   const dir = libraryFolder ? path.join(root, buildSubfolderSegment(libraryFolder)) : root;
+  const unwritable = () => {
+    const label = libraryFolder ? buildSubfolderSegment(libraryFolder) : runStore.MAIN_FOLDER_LABEL;
+    return requestError(`Youtarr cannot write to ${label}. Make sure it belongs to the user and group set by `
+      + 'YOUTARR_UID and YOUTARR_GID, then try again.', 409, REASONS.UNWRITABLE);
+  };
+  // A stored folder name can lead out of the downloads folder; nothing is
+  // created or written there.
+  if (dir !== root && !isInside(root, dir)) {
+    logger.warn({ libraryFolder }, 'A move\'s folder lies outside the downloads folder');
+    throw unwritable();
+  }
   const probe = path.join(dir, `${WRITE_PROBE_PREFIX}${process.pid}-${Date.now()}`);
   let created = false;
   try {
@@ -139,9 +151,7 @@ async function assertWritable(libraryFolder) {
     await fs.promises.unlink(probe);
   } catch (err) {
     logger.warn({ err, dir }, 'A move cannot write to the folder it moves videos into');
-    const label = libraryFolder ? buildSubfolderSegment(libraryFolder) : runStore.MAIN_FOLDER_LABEL;
-    throw requestError(`Youtarr cannot write to ${label}. Make sure it belongs to the user and group set by `
-      + 'YOUTARR_UID and YOUTARR_GID, then try again.', 409, REASONS.UNWRITABLE);
+    throw unwritable();
   } finally {
     if (created) await fs.promises.rmdir(dir).catch(() => {});
   }
@@ -394,8 +404,12 @@ class ReorganizeRunner {
         });
       }
     } catch (err) {
-      logger.warn({ err, runId: run.id, channelId: job.channelId }, 'Could not save the channel folder of a move');
-      const text = userText(err, job.kind === KIND_TITLE_SHOWS ? MESSAGES.showsSaveFailed : MESSAGES.saveFailed);
+      const savingShows = job.kind === KIND_TITLE_SHOWS;
+      logger.warn(
+        { err, runId: run.id, channelId: job.channelId },
+        savingShows ? 'Could not save the shows of a move' : 'Could not save the channel folder of a move'
+      );
+      const text = userText(err, savingShows ? MESSAGES.showsSaveFailed : MESSAGES.saveFailed);
       await this._close(run, RUN_STATUS.FAILED, text, { saveRefused: true });
       reorganizeLock.release(token);
       throw Object.assign(requestError(text, err.status || 500, err.code || null), { cause: err });

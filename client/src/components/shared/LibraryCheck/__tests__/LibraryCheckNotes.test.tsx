@@ -38,7 +38,7 @@ function itemFor(serverName: string): HTMLElement {
 
 describe('LibraryCheckNotes', () => {
   describe('the scan after a library step', () => {
-    const HINT = 'If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.';
+    const HINT = 'If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.';
 
     test('is not named by default, as in the move review', () => {
       render(<LibraryCheckNotes folder={tvFolder([missingJellyfin])} servers={SERVERS} />);
@@ -57,7 +57,7 @@ describe('LibraryCheckNotes', () => {
       render(<LibraryCheckNotes folder={tvFolder([report({})])} servers={SERVERS} scanHint scanFor={scanFor} />);
 
       expect(within(itemFor('Plex')).getByText('Youtarr asked Plex to scan. If videos do not show up: '
-        + 'hover over the library, open More Actions and choose Scan Library Files.')).toBeInTheDocument();
+        + 'hover over the library, open Actions (the three dots) and choose Scan Library Files.')).toBeInTheDocument();
       expect(scanFor).toHaveBeenCalledWith('TV', 'plex');
     });
   });
@@ -141,6 +141,45 @@ describe('LibraryCheckNotes', () => {
       render(<LibraryCheckNotes folder={tvFolder([missingJellyfin])} servers={SERVERS} />);
 
       expect(screen.queryByText('No Jellyfin Shows library holds __TV.')).not.toBeInTheDocument();
+    });
+
+    test('names a library hidden under a root library and adds no setup steps for it', () => {
+      const nestedMessage = 'YouTube (at Q:\\Youtube_test) includes __TV. Jellyfin shows a folder in only one library, so the TV library for it stays empty.';
+      const hidden = report({
+        serverType: 'jellyfin',
+        status: 'missing',
+        libraries: [
+          { id: '7', name: 'Shows', type: 'tv', location: 'Q:\\Youtube_test\\__TV', relation: 'exact' },
+          { id: '8', name: 'YouTube', type: 'videos', location: 'Q:\\Youtube_test', relation: 'covers' },
+        ],
+        issues: [{ code: 'nestedLibrary', message: nestedMessage, libraryId: '8' }],
+      });
+      render(<LibraryCheckNotes folder={tvFolder([hidden])} servers={SERVERS} scanHint />);
+
+      const item = itemFor('Jellyfin');
+      expect(item).toHaveTextContent('Jellyfin: Shows, YouTube');
+      expect(within(item).getByText(nestedMessage)).toBeInTheDocument();
+      expect(item).not.toHaveTextContent('no TV library holds this folder');
+      expect(screen.queryByText('Your step: Youtarr does not create media server libraries.')).not.toBeInTheDocument();
+      expect(within(item).queryByText('Until this library exists, episodes download but do not appear in Jellyfin.')).not.toBeInTheDocument();
+    });
+
+    test('keeps the setup steps under a root library when the folder has no TV library of its own', () => {
+      const underRoot = report({
+        serverType: 'jellyfin',
+        status: 'missing',
+        libraries: [{ id: '8', name: 'YouTube', type: 'videos', location: 'Q:\\Youtube_test', relation: 'covers' }],
+        issues: [
+          { code: 'noLibrary', message: 'No Jellyfin Shows library holds __TV.' },
+          { code: 'nestedLibrary', message: 'YouTube (at Q:\\Youtube_test) includes __TV.', libraryId: '8' },
+        ],
+      });
+      render(<LibraryCheckNotes folder={tvFolder([underRoot])} servers={SERVERS} />);
+
+      const item = itemFor('Jellyfin');
+      expect(item).toHaveTextContent('no TV library holds this folder');
+      expect(screen.getByText('Your step: Youtarr does not create media server libraries.')).toBeInTheDocument();
+      expect(within(item).getByText('In Jellyfin: Dashboard > Libraries > Add Media Library')).toBeInTheDocument();
     });
 
     test('adds no setup steps when every server has its library', () => {

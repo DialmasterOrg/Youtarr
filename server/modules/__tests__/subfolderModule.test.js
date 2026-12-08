@@ -35,6 +35,11 @@ jest.mock('../filesystem', () => ({
   ensureDir: jest.fn(),
   listDirectory: jest.fn(),
   isIgnorableEntry: (name) => name === 'poster.jpg',
+  // Same lexical check as directoryManager's.
+  isStrictlyInside: (dirPath, baseDir) => {
+    const relative = require('path').relative(baseDir, dirPath);
+    return Boolean(relative) && !relative.startsWith('..') && !require('path').isAbsolute(relative);
+  },
 }));
 
 const Subfolder = require('../../models/subfolder');
@@ -399,6 +404,47 @@ describe('describeDeletion', () => {
   });
 });
 
+describe('a stored name that leads out of the downloads folder', () => {
+  const OUTSIDE = 'x/../../outside';
+  const diskCalls = () => [filesystem.directoryHasFiles, filesystem.listDirectory, filesystem.removeIfEmpty]
+    .flatMap((mock) => mock.mock.calls.map(([dirPath]) => dirPath));
+
+  beforeEach(() => {
+    noUsage();
+    filesystem.directoryHasFiles.mockResolvedValue(true);
+    filesystem.listDirectory.mockResolvedValue([dirent('passwd', false)]);
+    configModule.getDefaultSubfolder.mockReturnValue(OUTSIDE);
+  });
+
+  test('the folder detail reports no files and no untracked entries, and reads nothing outside the downloads folder', async () => {
+    folderVideos.videosInFolder.mockResolvedValue(onRecord(1, 'UC5', 'Chan'));
+
+    const result = await subfolderModule.describeDeletion(OUTSIDE);
+
+    expect(result.blockers.find((blocker) => blocker.code === 'files')).toMatchObject({ untracked: [] });
+    expect(diskCalls()).toEqual([]);
+  });
+
+  test('the usage reports no files and reads nothing outside the downloads folder', async () => {
+    Subfolder.findAll.mockResolvedValue([]);
+
+    const [item] = await subfolderModule.getUsage();
+
+    expect(item).toMatchObject({ name: OUTSIDE, usage: { hasFiles: false } });
+    expect(diskCalls()).toEqual([]);
+  });
+
+  test('an ordinary name still reads its folder', async () => {
+    Subfolder.findAll.mockResolvedValue([{ name: 'Kids' }]);
+    configModule.getDefaultSubfolder.mockReturnValue(null);
+
+    const [item] = await subfolderModule.getUsage();
+
+    expect(item.usage.hasFiles).toBe(true);
+    expect(diskCalls()).toEqual(['/data/__Kids']);
+  });
+});
+
 describe('delete', () => {
   let tx;
 
@@ -460,6 +506,17 @@ describe('delete', () => {
       plexSubfolderLibraryMappings: [{ subfolder: 'Kids', libraryId: '3' }],
     });
     expect(filesystem.removeIfEmpty).toHaveBeenCalledWith('/data/__Plex Only');
+  });
+
+  test('a Plex mapping name that leads out of the downloads folder removes no directory', async () => {
+    Subfolder.count.mockResolvedValue(0);
+    configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [{ subfolder: 'x/../../outside', libraryId: '4' }] });
+
+    const result = await subfolderModule.delete('x/../../outside');
+
+    expect(result.removedPlexMapping).toBe(true);
+    expect(filesystem.directoryHasFiles).not.toHaveBeenCalled();
+    expect(filesystem.removeIfEmpty).not.toHaveBeenCalled();
   });
 
   test('a folder known only as the default folder is refused 409', async () => {

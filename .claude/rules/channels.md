@@ -35,6 +35,7 @@ paths:
 Channel subscriptions, listings, title filters, per-tab download counts, channel search and bulk import.
 
 - `channelModule.js` is the public facade; the domain lives in `modules/channel/` (`fetchRegistry` in-flight guard, `channelYtdlpExecutor`, `channelIdentity`, `tabState`, `channelMappers`, `videoEntryParser`, `channelVideoWriter`/`channelVideoQuery`, `channelThumbnails`, `channelBackdropBackfill`, `channelMetadataFetcher`, `tabManager`, `channelProvisioning`, `channelCatalog`, `autoDownloadScheduler`, `channelVideoFetcher`, `channelVideosService`).
+- `/updatechannels` refuses with 409 through `channelCatalog`: any enable or disable during a main folder move, else disabling a channel a running move covers. The invariant is in `.claude/rules/reorganize.md` under "The lock".
 - Channel title filters are evaluated with Python's `re` through `titleFilterRegex` (`utils/title-filter-regex.py`, one process per batch, JSON on stdin) so the preview and validation match yt-dlp's `--match-filter` exactly.
 - The same script has a `check` mode (compiles title show patterns) and a `classify` mode (each title's first matching pattern and its groups); title shows are in `.claude/rules/title-shows.md`.
 - `ytdlpCommandBuilder.buildMatchFilters` escapes only `'` and `&`, because yt-dlp's `match_str` unescapes nothing else. Playlist title filters use the same Python engine but are applied in Node before queueing (`playlistFilters`), never through `--match-filter`.

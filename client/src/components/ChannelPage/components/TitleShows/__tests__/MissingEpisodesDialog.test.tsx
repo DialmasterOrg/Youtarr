@@ -62,13 +62,25 @@ describe('MissingEpisodesDialog', () => {
     expect(screen.getByText('No known video for E2.')).toBeInTheDocument();
   });
 
-  test('explains the numbers no known video holds', () => {
+  test('explains the numbers no known video holds through an info button reached by keyboard', async () => {
+    const user = userEvent.setup();
     renderDialog();
-    expect(screen.getByText('No known video for E2.')).toHaveAttribute(
-      'title',
+    const info = screen.getByRole('button', { name: 'More information' });
+    expect(screen.getByText('No known video for E2.')).not.toHaveAttribute('title');
+
+    await user.tab();
+
+    expect(info).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'Numbers between 1 and the highest episode that no known video holds: not uploaded, uploaded under another title, '
         + 'or not listed yet (use Load More on the channel page).'
     );
+  });
+
+  test('shows no info button for a season without missing numbers', () => {
+    mockState.data = { ...MISSING, seasons: [MISSING.seasons[1]] };
+    renderDialog();
+    expect(screen.queryByRole('button', { name: 'More information' })).not.toBeInTheDocument();
   });
 
   test('says when a list of numbers is cut', () => {

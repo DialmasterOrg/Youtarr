@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography,
 } from '../../../ui';
+import { InfoTooltip } from '../../../shared/InfoTooltip';
 import type { MissingSeason } from '../../../../types/titleShows';
 import { useMissingEpisodes } from '../../hooks/useMissingEpisodes';
 
@@ -49,9 +50,12 @@ function MissingEpisodesDialog({ open, token, channelId, showId, onClose }: Miss
                 </ul>
               )}
               {season.gaps.length > 0 && (
-                <Typography variant="caption" color="text.secondary" title={GAPS_NOTE}>
-                  {`No known video for ${season.gaps.map((n) => `E${n}`).join(', ')}${season.gapsTruncated ? ', ...' : ''}.`}
-                </Typography>
+                <Box className="flex items-center">
+                  <Typography variant="caption" color="text.secondary">
+                    {`No known video for ${season.gaps.map((n) => `E${n}`).join(', ')}${season.gapsTruncated ? ', ...' : ''}.`}
+                  </Typography>
+                  <InfoTooltip text={GAPS_NOTE} />
+                </Box>
               )}
             </Box>
           ))}

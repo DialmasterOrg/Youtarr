@@ -45,7 +45,7 @@ describe('OverlapFixBlock', () => {
 
   test('ends with the server\'s scan menu', () => {
     renderInPage(<OverlapFixBlock issue={issue} server={{ serverType: 'jellyfin', name: 'Jellyfin' }} report={report} downloadsPath={null} />);
-    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
   });
 
   test('a main folder holding files says the library would stop showing them, with no move', () => {

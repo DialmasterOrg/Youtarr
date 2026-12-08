@@ -71,6 +71,17 @@ export function listedIssues(report: LibraryCheckServerReport): LibraryCheckIssu
   return report.issues.filter((issue) => !UNLISTED_CODES.has(issue.code));
 }
 
+/**
+ * Jellyfin and Emby report a TV shows folder missing while a root library hides it, even though the folder's own TV
+ * library exists: that is an issue to fix in the root library, not a library to create. A Movies or Mixed library on
+ * the folder does not count (the check flags it as the wrong type), so a TV library must still be created.
+ */
+export function ownLibraryHidden(report: LibraryCheckServerReport): boolean {
+  return report.status === 'missing'
+    && report.libraries.some((library) => library.relation === 'exact' && library.type === 'tv')
+    && report.issues.some((issue) => issue.code === 'nestedLibrary');
+}
+
 /** Libraries that show the folder (a library inside a TV folder is an issue, not a holder). */
 export function holdingLibraries(report: LibraryCheckServerReport): LibraryCheckLibrary[] {
   return report.libraries.filter((library) => library.relation !== 'inside');
@@ -126,7 +137,7 @@ export function serverStatuses(folder: LibraryFolder, check: LibraryCheckState, 
     }
     if (report.status === 'unreachable') return { ...server, report, display: 'unchecked', word: 'Not checked' };
     if (report.status === 'ok') return { ...server, report, display: 'ok', word: okWord(report) };
-    if (report.status === 'warning') {
+    if (report.status === 'warning' || ownLibraryHidden(report)) {
       const count = listedIssues(report).length;
       return { ...server, report, display: 'issues', word: `${count} ${count === 1 ? 'issue' : 'issues'}` };
     }

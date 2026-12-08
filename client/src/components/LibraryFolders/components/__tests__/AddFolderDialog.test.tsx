@@ -274,12 +274,12 @@ describe('AddFolderDialog', () => {
 
   test('step 2 mentions only Kodi when every server is connected', async () => {
     await stepTwoNote(['plex', 'jellyfin', 'emby']);
-    expect(screen.getByText('Kodi is never checked.')).toBeInTheDocument();
+    expect(screen.getByText("Kodi isn't checked.")).toBeInTheDocument();
   });
 
   test('step 2 names each server that is not connected', async () => {
     await stepTwoNote(['plex']);
-    expect(screen.getByText("Jellyfin and Emby aren't connected to Youtarr, so they weren't checked. Kodi is never checked.")).toBeInTheDocument();
+    expect(screen.getByText("Jellyfin and Emby aren't connected to Youtarr, so they weren't checked. Kodi isn't checked.")).toBeInTheDocument();
   });
 
   describe('closing step 2 and the page check', () => {

@@ -31,7 +31,7 @@ describe('SetupBox', () => {
 
   test('a grouped box ends with the scan menu too', () => {
     renderInPage(<SetupBox server="jellyfin" folder={tvShows} showCheckAgain={false} grouped path={folderServerPath('TV Shows', null, 'Jellyfin')} />);
-    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.')).toBeInTheDocument();
+    expect(screen.getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
   });
 
   test('a failed copy is reported as an error', async () => {

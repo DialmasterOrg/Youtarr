@@ -16,6 +16,7 @@ const {
   ensureDir,
   listDirectory,
   isIgnorableEntry,
+  isStrictlyInside,
 } = require('./filesystem');
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('./filesystem/constants');
 const { LAYOUT_VIDEOS, LAYOUT_TV, LAYOUTS, KIND_CHANNEL_SHOW, KIND_TITLE_SHOW, folderKey } = require('./tvShows/constants');
@@ -186,8 +187,12 @@ class SubfolderModule {
     return counts;
   }
 
+  // null when a stored name (a hand-edited default folder or Plex mapping)
+  // leads out of the downloads folder: such a folder has no directory.
   _folderPath(clean) {
-    return path.join(configModule.directoryPath, buildSubfolderSegment(clean));
+    const root = configModule.directoryPath;
+    const dirPath = path.join(root, buildSubfolderSegment(clean));
+    return isStrictlyInside(dirPath, root) ? dirPath : null;
   }
 
   _isDefaultFolder(clean) {
@@ -263,7 +268,7 @@ class SubfolderModule {
         raw: true,
       }),
       videosInFolder(clean),
-      directoryHasFiles(dirPath),
+      dirPath ? directoryHasFiles(dirPath) : false,
     ]);
     const subscribed = channels.filter((channel) => channel.enabled);
     const followed = playlists.filter((playlist) => playlist.enabled);
@@ -364,9 +369,8 @@ class SubfolderModule {
 
     const items = await Promise.all(
       Array.from(byKey.entries()).map(async ([key, clean]) => {
-        const hasFiles = await directoryHasFiles(
-          path.join(configModule.directoryPath, buildSubfolderSegment(clean))
-        );
+        const dirPath = this._folderPath(clean);
+        const hasFiles = dirPath ? await directoryHasFiles(dirPath) : false;
         const usage = {
           channels: channelTally.get(key) || 0,
           playlists: playlistTally.get(key) || 0,
@@ -580,7 +584,8 @@ class SubfolderModule {
     if (hasRow) libraryLayouts.forgetFolder(clean);
     const savedMappings = description.removesPlexMapping ? this._removePlexMapping(clean) : null;
     // Best-effort, non-recursive cleanup of the now-empty directory.
-    await removeIfEmpty(this._folderPath(clean));
+    const dirPath = this._folderPath(clean);
+    if (dirPath) await removeIfEmpty(dirPath);
     const result = { resets, removedPlexMapping: savedMappings !== null };
     if (savedMappings) result.plexSubfolderLibraryMappings = savedMappings;
     return result;

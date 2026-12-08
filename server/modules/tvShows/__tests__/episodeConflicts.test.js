@@ -10,15 +10,17 @@ jest.mock('../../archiveModule', () => ({
 jest.mock('../../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const CHANNEL_ID = 'UCDrqiuwNRbEahL1UEB0hkKQ';
+// A real video id: complete.list lines are written only for those.
+const DUP = 'dupVideo001';
 
 function row(values) {
-  const conflict = { youtube_id: 'dup', channel_id: CHANNEL_ID, kind: 'duplicate', archive_suppressed: false, archive_pending: null, ...values };
+  const conflict = { youtube_id: DUP, channel_id: CHANNEL_ID, kind: 'duplicate', archive_suppressed: false, archive_pending: null, ...values };
   conflict.update = jest.fn(async (patch) => Object.assign(conflict, patch));
   conflict.destroy = jest.fn();
   return conflict;
 }
 
-const duplicate = { youtubeId: 'dup', channelId: CHANNEL_ID, showId: 3, season: 1, episode: 20, duplicateOf: 'win' };
+const duplicate = { youtubeId: DUP, channelId: CHANNEL_ID, showId: 3, season: 1, episode: 20, duplicateOf: 'win' };
 
 describe('episodeConflicts', () => {
   let conflicts;
@@ -45,10 +47,10 @@ describe('episodeConflicts', () => {
       await conflicts.recordDuplicate({ ...duplicate, downloaded: false });
       expect(ChannelVideo.update).toHaveBeenCalledWith(
         { ignored: true, ignored_at: expect.any(Date) },
-        expect.objectContaining({ where: { channel_id: CHANNEL_ID, youtube_id: 'dup' } })
+        expect.objectContaining({ where: { channel_id: CHANNEL_ID, youtube_id: DUP } })
       );
       expect(models.EpisodeConflict.create).toHaveBeenCalledWith(expect.objectContaining({
-        youtube_id: 'dup', kind: 'duplicate', show_id: 3, duplicate_of: 'win', archive_pending: 'add', youtarr_ignored: true,
+        youtube_id: DUP, kind: 'duplicate', show_id: 3, duplicate_of: 'win', archive_pending: 'add', youtarr_ignored: true,
         details: JSON.stringify({ season: 1, episode: 20 }),
       }), expect.anything());
     });
@@ -94,10 +96,10 @@ describe('episodeConflicts', () => {
     it('takes back the ignore and asks to remove the line Youtarr wrote', async () => {
       const existing = row({ youtarr_ignored: true, archive_suppressed: true });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       expect(ChannelVideo.update).toHaveBeenCalledWith(
         { ignored: false, ignored_at: null },
-        expect.objectContaining({ where: { channel_id: CHANNEL_ID, youtube_id: 'dup', ignored: true } })
+        expect.objectContaining({ where: { channel_id: CHANNEL_ID, youtube_id: DUP, ignored: true } })
       );
       expect(existing.update).toHaveBeenCalledWith({ kind: 'released', archive_pending: 'remove', youtarr_ignored: false }, expect.anything());
     });
@@ -105,7 +107,7 @@ describe('episodeConflicts', () => {
     it('takes back Youtarr\'s ignore but keeps an archive line Youtarr did not write', async () => {
       const existing = row({ youtarr_ignored: true, archive_suppressed: false });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       expect(ChannelVideo.update).toHaveBeenCalledWith({ ignored: false, ignored_at: null }, expect.anything());
       expect(existing.destroy).toHaveBeenCalled();
     });
@@ -113,14 +115,14 @@ describe('episodeConflicts', () => {
     it('never asks to remove an archive line Youtarr did not write', async () => {
       const existing = row({ youtarr_ignored: true, archive_suppressed: false });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       expect(existing.update).not.toHaveBeenCalled();
     });
 
     it('drops a conflict whose line was never written', async () => {
       const existing = row({ youtarr_ignored: true, archive_pending: 'add' });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       expect(ChannelVideo.update).toHaveBeenCalled();
       expect(existing.destroy).toHaveBeenCalled();
     });
@@ -128,7 +130,7 @@ describe('episodeConflicts', () => {
     it('never touches the user\'s own ignore', async () => {
       const existing = row({});
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       expect(ChannelVideo.update).not.toHaveBeenCalled();
       expect(existing.destroy).toHaveBeenCalled();
     });
@@ -142,7 +144,7 @@ describe('episodeConflicts', () => {
     it('asks to write Youtarr\'s line again after an explicit download removed it', async () => {
       const existing = row({ archive_suppressed: true });
       models.EpisodeConflict.findAll.mockResolvedValue([existing]);
-      await conflicts.noteArchiveLinesRemoved(['dup']);
+      await conflicts.noteArchiveLinesRemoved([DUP]);
       expect(existing.update).toHaveBeenCalledWith({ archive_suppressed: false, archive_pending: 'add' });
     });
   });
@@ -151,7 +153,7 @@ describe('episodeConflicts', () => {
     it('hands the archive line to the download and takes back Youtarr\'s ignore', async () => {
       const existing = row({ youtarr_ignored: true, archive_pending: 'add' });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.noteDownloaded('dup');
+      await conflicts.noteDownloaded(DUP);
       expect(ChannelVideo.update).toHaveBeenCalledWith({ ignored: false, ignored_at: null }, expect.anything());
       expect(existing.update).toHaveBeenCalledWith({ youtarr_ignored: false, archive_suppressed: false, archive_pending: null });
     });
@@ -159,7 +161,7 @@ describe('episodeConflicts', () => {
     it('leaves a conflict without Youtarr\'s suppression alone', async () => {
       const existing = row({});
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.noteDownloaded('dup');
+      await conflicts.noteDownloaded(DUP);
       expect(existing.update).not.toHaveBeenCalled();
     });
   });
@@ -180,28 +182,19 @@ describe('episodeConflicts', () => {
     it('leaves a duplicate conflict as it is', async () => {
       const existing = row({});
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.recordError({ youtubeId: 'dup', channelId: CHANNEL_ID });
+      await conflicts.recordError({ youtubeId: DUP, channelId: CHANNEL_ID });
       expect(existing.update).not.toHaveBeenCalled();
     });
 
     it('takes over a released row, keeping its pending archive removal', async () => {
       const existing = row({ kind: 'released', archive_suppressed: true, archive_pending: 'remove', show_id: 3, duplicate_of: 'win' });
       models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.recordError({ youtubeId: 'dup', channelId: CHANNEL_ID });
+      await conflicts.recordError({ youtubeId: DUP, channelId: CHANNEL_ID });
       expect(existing.update).toHaveBeenCalledWith(
         { channel_id: CHANNEL_ID, show_id: null, kind: 'classification_error', duplicate_of: null, details: null },
         expect.anything()
       );
       expect(existing).toMatchObject({ archive_suppressed: true, archive_pending: 'remove' });
-    });
-  });
-
-  describe('clearError', () => {
-    it('removes a classification error', async () => {
-      const existing = row({ kind: 'classification_error' });
-      models.EpisodeConflict.findByPk.mockResolvedValue(existing);
-      await conflicts.clearError('dup');
-      expect(existing.destroy).toHaveBeenCalled();
     });
   });
 
@@ -251,11 +244,26 @@ describe('episodeConflicts', () => {
     });
   });
 
+  describe('archiveSuppressedIds', () => {
+    it('returns the given videos whose complete.list line Youtarr wrote', async () => {
+      models.EpisodeConflict.findAll.mockResolvedValue([row({ youtube_id: 'dup1', archive_suppressed: true })]);
+      expect(await conflicts.archiveSuppressedIds(['dup1', 'other'])).toEqual(new Set(['dup1']));
+      expect(models.EpisodeConflict.findAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { youtube_id: ['dup1', 'other'], archive_suppressed: true },
+      }));
+    });
+
+    it('asks nothing when no video is given', async () => {
+      expect(await conflicts.archiveSuppressedIds([])).toEqual(new Set());
+      expect(models.EpisodeConflict.findAll).not.toHaveBeenCalled();
+    });
+  });
+
   describe('listForChannel', () => {
     it('lists the channel\'s duplicates and errors with their details', async () => {
       models.EpisodeConflict.findAll.mockResolvedValue([row({ details: JSON.stringify({ season: 1, episode: 20 }), duplicate_of: 'win', show_id: 3 })]);
       expect(await conflicts.listForChannel(CHANNEL_ID)).toEqual([{
-        youtubeId: 'dup', kind: 'duplicate', showId: 3, duplicateOf: 'win', season: 1, episode: 20, message: null, suppressed: false,
+        youtubeId: DUP, kind: 'duplicate', showId: 3, duplicateOf: 'win', season: 1, episode: 20, message: null, suppressed: false,
       }]);
     });
 
@@ -304,7 +312,7 @@ describe('episodeConflicts', () => {
       expect(stored).toMatchObject({ archive_suppressed: false, archive_pending: null });
 
       models.EpisodeConflict.findByPk.mockResolvedValue(stored);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
       models.EpisodeConflict.findAll.mockResolvedValue([]);
       await suppressor.flush();
 
@@ -319,7 +327,7 @@ describe('episodeConflicts', () => {
       await conflicts.recordDuplicate({ ...duplicate, downloaded: false });
       expect(stored.youtarr_ignored).toBe(false);
       models.EpisodeConflict.findByPk.mockResolvedValue(stored);
-      await conflicts.release('dup');
+      await conflicts.release(DUP);
 
       expect(ChannelVideo.update).not.toHaveBeenCalled();
       expect(stored.destroy).toHaveBeenCalled();
@@ -365,49 +373,39 @@ describe('episodeConflicts', () => {
 
         await conflicts.recordDuplicate({ ...duplicate, downloaded: false });
         await suppressor.flush();
-        expect([archive.has('dup'), table.get('dup').archive_suppressed]).toEqual([true, true]);
+        expect([archive.has(DUP), table.get(DUP).archive_suppressed]).toEqual([true, true]);
 
         downloadRunning = true;
-        await conflicts.release('dup');
+        await conflicts.release(DUP);
         await suppressor.flush();
-        await conflicts.recordError({ youtubeId: 'dup', channelId: CHANNEL_ID });
-        expect(table.get('dup')).toMatchObject({ kind: 'classification_error', archive_suppressed: true, archive_pending: 'remove' });
+        await conflicts.recordError({ youtubeId: DUP, channelId: CHANNEL_ID });
+        expect(table.get(DUP)).toMatchObject({ kind: 'classification_error', archive_suppressed: true, archive_pending: 'remove' });
       });
 
       it('keeps the pending removal when the channel\'s errors are cleared, and the next flush takes the line back', async () => {
         await conflicts.clearErrorsForChannel(CHANNEL_ID);
-        expect(table.get('dup')).toMatchObject({ kind: 'released', archive_suppressed: true, archive_pending: 'remove' });
+        expect(table.get(DUP)).toMatchObject({ kind: 'released', archive_suppressed: true, archive_pending: 'remove' });
 
         downloadRunning = false;
         await suppressor.flush();
 
-        expect([archive.has('dup'), table.has('dup')]).toEqual([false, false]);
-      });
-
-      it('keeps the pending removal when the video\'s error is cleared, and the next flush takes the line back', async () => {
-        await conflicts.clearError('dup');
-        expect(table.get('dup')).toMatchObject({ kind: 'released', archive_suppressed: true, archive_pending: 'remove' });
-
-        downloadRunning = false;
-        await suppressor.flush();
-
-        expect([archive.has('dup'), table.has('dup')]).toEqual([false, false]);
+        expect([archive.has(DUP), table.has(DUP)]).toEqual([false, false]);
       });
 
       it('suppresses the video again with the line Youtarr still owns when it becomes a duplicate again', async () => {
         await conflicts.recordDuplicate({ ...duplicate, downloaded: false });
-        expect(table.get('dup')).toMatchObject({
+        expect(table.get(DUP)).toMatchObject({
           kind: 'duplicate', show_id: 3, duplicate_of: 'win', details: JSON.stringify({ season: 1, episode: 20 }),
           youtarr_ignored: true, archive_suppressed: true, archive_pending: null,
         });
 
         downloadRunning = false;
         await suppressor.flush();
-        expect(archive.has('dup')).toBe(true);
-        await conflicts.release('dup');
+        expect(archive.has(DUP)).toBe(true);
+        await conflicts.release(DUP);
         await suppressor.flush();
 
-        expect([archive.has('dup'), table.has('dup')]).toEqual([false, false]);
+        expect([archive.has(DUP), table.has(DUP)]).toEqual([false, false]);
       });
     });
   });

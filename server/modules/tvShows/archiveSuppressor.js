@@ -14,6 +14,7 @@
 const EpisodeConflict = require('../../models/episodeconflict');
 const archiveModule = require('../archiveModule');
 const logger = require('../../logger');
+const { VIDEO_ID_PATTERN } = require('../constants/youtube');
 const { CONFLICT_KIND_RELEASED: KIND_RELEASED } = require('./constants');
 
 const ARCHIVE_ADD = 'add';
@@ -71,6 +72,13 @@ class ArchiveSuppressor {
   async _apply(row) {
     const youtubeId = row.youtube_id;
     if (row.archive_pending === ARCHIVE_ADD) {
+      // Only a real video id becomes a line; anything else (whitespace, a
+      // second line) is dropped once instead of retried at every flush.
+      if (!VIDEO_ID_PATTERN.test(youtubeId)) {
+        logger.warn({ channelId: row.channel_id, showId: row.show_id }, 'A duplicate episode has no valid video id; its complete.list line is not written');
+        await row.update({ archive_pending: null });
+        return;
+      }
       if (!row.archive_suppressed) {
         // A line already there is a real download's (kept when the video was
         // deleted): never Youtarr's to remove.

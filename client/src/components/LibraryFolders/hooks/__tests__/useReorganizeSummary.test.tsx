@@ -4,6 +4,7 @@ import WebSocketContext from '../../../../contexts/WebSocketContext';
 import { createMockWebSocketContext, deliverSocketMessage } from '../../../../test-utils';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 import { useReorganizeSummary } from '../useReorganizeSummary';
+import { WATCH_RESTORE_REFRESH_MS } from '../../../shared/Reorganize/hooks/useReorganizeRun';
 
 jest.mock('axios', () => ({ get: jest.fn() }));
 
@@ -108,6 +109,80 @@ describe('useReorganizeSummary', () => {
     const { result } = setup();
 
     await waitFor(() => expect(result.current.summary).toEqual({ activeRun: null, lastMainFolderRun: null, watchState: [] }));
+  });
+
+  describe('watch state restores still waiting', () => {
+    const restored = { serverType: 'jellyfin', held: 40, restored: 40, pending: 0, unchanged: 0 };
+    const tick = () => act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS); });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(async () => {
+      await act(async () => { jest.runOnlyPendingTimers(); });
+      jest.useRealTimers();
+    });
+
+    test('loads the summary again every 30 seconds and shows the new counts', async () => {
+      const later = { ...SUMMARY, watchState: [{ ...SUMMARY.watchState[0], restored: 35, pending: 5 }] };
+      axios.get.mockResolvedValueOnce({ data: SUMMARY }).mockResolvedValueOnce({ data: later });
+      const { result } = setup();
+      await waitFor(() => expect(result.current.summary).toEqual(SUMMARY));
+
+      await act(async () => { jest.advanceTimersByTime(WATCH_RESTORE_REFRESH_MS - 1); });
+      expect(summaryCalls()).toBe(1);
+      await act(async () => { jest.advanceTimersByTime(1); });
+
+      expect(summaryCalls()).toBe(2);
+      expect(result.current.summary).toEqual(later);
+    });
+
+    test('stops once nothing is waiting', async () => {
+      axios.get.mockResolvedValueOnce({ data: SUMMARY }).mockResolvedValueOnce({ data: { ...SUMMARY, watchState: [restored] } });
+      const { result } = setup();
+      await waitFor(() => expect(result.current.summary).toEqual(SUMMARY));
+
+      await tick();
+      await tick();
+      await tick();
+
+      expect(summaryCalls()).toBe(2);
+    });
+
+    test('a page where no move ever ran sends nothing more', async () => {
+      axios.get.mockResolvedValue({ data: { activeRun: null, lastMainFolderRun: null, watchState: [] } });
+      const { result } = setup();
+      await waitFor(() => expect(result.current.summary).not.toBeNull());
+
+      await tick();
+      await tick();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('sends no second request while the last one has not answered', async () => {
+      axios.get.mockResolvedValueOnce({ data: SUMMARY }).mockReturnValueOnce(new Promise(() => {}));
+      const { result } = setup();
+      await waitFor(() => expect(result.current.summary).not.toBeNull());
+
+      await tick();
+      await tick();
+
+      expect(summaryCalls()).toBe(2);
+    });
+
+    test('stops when unmounted', async () => {
+      const { result, unmount } = setup();
+      await waitFor(() => expect(result.current.summary).not.toBeNull());
+
+      unmount();
+      await tick();
+      await tick();
+
+      expect(summaryCalls()).toBe(1);
+    });
   });
 
   test('stops listening when unmounted', async () => {

@@ -6,6 +6,9 @@ jest.mock('../../archiveModule', () => ({
 }));
 jest.mock('../../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
+const ID_A = 'aaaaaaaaaaa';
+const ID_B = 'bbbbbbbbbbb';
+
 function conflict(youtubeId, values) {
   const row = { youtube_id: youtubeId, kind: 'duplicate', archive_suppressed: false, archive_pending: null, ...values };
   row.update = jest.fn(async (patch) => Object.assign(row, patch));
@@ -32,22 +35,22 @@ describe('archiveSuppressor', () => {
   });
 
   it('writes nothing until it knows whether a download is running', async () => {
-    models.EpisodeConflict.findAll.mockResolvedValue([conflict('a', { archive_pending: 'add' })]);
+    models.EpisodeConflict.findAll.mockResolvedValue([conflict(ID_A, { archive_pending: 'add' })]);
     await suppressor.flush();
     expect(archiveModule.addVideoToArchive).not.toHaveBeenCalled();
   });
 
   it('writes nothing while a download job runs', async () => {
     suppressor.initialize({ isDownloadRunning: () => true });
-    models.EpisodeConflict.findAll.mockResolvedValue([conflict('a', { archive_pending: 'add' })]);
+    models.EpisodeConflict.findAll.mockResolvedValue([conflict(ID_A, { archive_pending: 'add' })]);
     await suppressor.flush();
     expect(archiveModule.addVideoToArchive).not.toHaveBeenCalled();
   });
 
   it('leaves every row pending while a download job runs', async () => {
     suppressor.initialize({ isDownloadRunning: () => true });
-    const add = conflict('a', { archive_pending: 'add' });
-    const remove = conflict('b', { kind: 'released', archive_pending: 'remove', archive_suppressed: true });
+    const add = conflict(ID_A, { archive_pending: 'add' });
+    const remove = conflict(ID_B, { kind: 'released', archive_pending: 'remove', archive_suppressed: true });
     models.EpisodeConflict.findAll.mockResolvedValue([add, remove]);
 
     await suppressor.flush();
@@ -72,15 +75,15 @@ describe('archiveSuppressor', () => {
     });
 
     it('adds a pending line and records that Youtarr wrote it', async () => {
-      const row = conflict('a', { archive_pending: 'add' });
+      const row = conflict(ID_A, { archive_pending: 'add' });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
-      expect(archiveModule.addVideoToArchive).toHaveBeenCalledWith('a');
+      expect(archiveModule.addVideoToArchive).toHaveBeenCalledWith(ID_A);
       expect(row).toMatchObject({ archive_pending: null, archive_suppressed: true });
     });
 
     it('records that the line is Youtarr\'s before appending it', async () => {
-      const row = conflict('a', { archive_pending: 'add' });
+      const row = conflict(ID_A, { archive_pending: 'add' });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
       const owned = row.update.mock.calls.findIndex(([patch]) => patch.archive_suppressed === true);
@@ -91,7 +94,7 @@ describe('archiveSuppressor', () => {
     it('keeps ownership of a line it appended when the retry finds it there', async () => {
       // The append went through but the row was not updated (a restart in between).
       archiveModule.isVideoInArchive.mockResolvedValue(true);
-      const row = conflict('a', { archive_pending: 'add', archive_suppressed: true });
+      const row = conflict(ID_A, { archive_pending: 'add', archive_suppressed: true });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
       expect(archiveModule.addVideoToArchive).not.toHaveBeenCalled();
@@ -100,7 +103,7 @@ describe('archiveSuppressor', () => {
 
     it('leaves a line that was already in the archive as not Youtarr\'s', async () => {
       archiveModule.isVideoInArchive.mockResolvedValue(true);
-      const row = conflict('a', { archive_pending: 'add' });
+      const row = conflict(ID_A, { archive_pending: 'add' });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
       expect(archiveModule.addVideoToArchive).not.toHaveBeenCalled();
@@ -108,17 +111,17 @@ describe('archiveSuppressor', () => {
     });
 
     it('removes a pending line and forgets that Youtarr wrote it', async () => {
-      const row = conflict('b', { archive_pending: 'remove', archive_suppressed: true });
+      const row = conflict(ID_B, { archive_pending: 'remove', archive_suppressed: true });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
-      expect(archiveModule.removeVideoFromArchive).toHaveBeenCalledWith('b');
+      expect(archiveModule.removeVideoFromArchive).toHaveBeenCalledWith(ID_B);
       expect(row.update).toHaveBeenCalledWith({ archive_pending: null, archive_suppressed: false });
     });
 
     it('keeps the request when the line did not reach the archive', async () => {
       archiveModule.addVideoToArchive.mockResolvedValueOnce(false);
       archiveModule.isVideoInArchive.mockResolvedValue(false);
-      const row = conflict('a', { archive_pending: 'add' });
+      const row = conflict(ID_A, { archive_pending: 'add' });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
       expect(row.archive_pending).toBe('add');
@@ -131,9 +134,24 @@ describe('archiveSuppressor', () => {
       expect(row.destroy).toHaveBeenCalled();
     });
 
+    it('never appends a line for a row whose id is not a video id, and stops asking for it', async () => {
+      const bad = conflict('bad id\nx', { channel_id: 'UC1', show_id: 3, archive_pending: 'add' });
+      const good = conflict(ID_A, { archive_pending: 'add' });
+      models.EpisodeConflict.findAll.mockResolvedValue([bad, good]);
+
+      await suppressor.flush();
+
+      expect(archiveModule.addVideoToArchive.mock.calls).toEqual([[ID_A]]);
+      expect(archiveModule.isVideoInArchive).not.toHaveBeenCalledWith('bad id\nx');
+      expect(bad.archive_pending).toBeNull();
+      const logger = require('../../../logger');
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(logger.warn.mock.calls[0])).not.toContain('bad id');
+    });
+
     it('keeps the request when the archive write fails', async () => {
       archiveModule.addVideoToArchive.mockRejectedValueOnce(new Error('EACCES'));
-      const row = conflict('a', { archive_pending: 'add' });
+      const row = conflict(ID_A, { archive_pending: 'add' });
       models.EpisodeConflict.findAll.mockResolvedValue([row]);
       await suppressor.flush();
       expect(row.archive_pending).toBe('add');
@@ -142,8 +160,8 @@ describe('archiveSuppressor', () => {
     it('stops before the next row once a download job starts', async () => {
       let running = false;
       suppressor.initialize({ isDownloadRunning: () => running });
-      const first = conflict('a', { archive_pending: 'add' });
-      const second = conflict('b', { archive_pending: 'add' });
+      const first = conflict(ID_A, { archive_pending: 'add' });
+      const second = conflict(ID_B, { archive_pending: 'add' });
       first.update.mockImplementation(async (patch) => {
         Object.assign(first, patch);
         if (patch.archive_pending === null) running = true;
@@ -152,7 +170,7 @@ describe('archiveSuppressor', () => {
 
       await suppressor.flush();
 
-      expect(archiveModule.addVideoToArchive.mock.calls).toEqual([['a']]);
+      expect(archiveModule.addVideoToArchive.mock.calls).toEqual([[ID_A]]);
       expect(second.archive_pending).toBe('add');
     });
 

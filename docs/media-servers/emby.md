@@ -53,6 +53,8 @@ Configure folder settings:
    - `/path/to/youtube/__music`
    - `/path/to/youtube` (all content)
 
+A new Videos folder (added with **Add folder** on Settings > Library folders, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add it to the library after that.
+
 ### Step 3: Configure Library Settings
 
 In the library configuration:
@@ -64,14 +66,14 @@ In the library configuration:
 **Metadata savers**:
 - **Disable**: Nfo ("Save metadata to NFO")
 
-> **Warning**: Do NOT enable Emby's NFO metadata saver. Youtarr generates and maintains the `.nfo` file for every video it downloads. If the saver is enabled, Emby will update and overwrite those files with its own data (for example, incorrectly guessed season/episode tags), which can cause problems for your library.
+> **Warning**: Do NOT enable Emby's Nfo metadata saver. Youtarr generates and maintains the `.nfo` file for every video it downloads. If the saver is enabled, Emby will update and overwrite those files with its own data (for example, incorrectly guessed season/episode tags), which can cause problems for your library.
 
 **Image fetchers**:
 - **Local Images** (enable)
 - Disable all internet image providers
 
 **Advanced Settings**:
-- **Save artwork and metadata into media folders**: No (see the NFO saver warning above)
+- **Save artwork and metadata into media folders**: No (see the Nfo saver warning above)
 - **Prefer embedded metadata**: Yes
 - **Enable real-time monitoring**: Optional
 
@@ -253,11 +255,11 @@ Configure in Advanced settings:
 
 **Metadata Settings**:
 - **Prefer local metadata**: Yes
-- **Save metadata within media folders**: No (Emby would overwrite Youtarr's `.nfo` files; see the NFO saver warning in [Library Setup](#library-setup))
+- **Save metadata within media folders**: No (Emby would overwrite Youtarr's `.nfo` files; see the Nfo saver warning in [Library Setup](#library-setup))
 - **Save subtitles within media folders**: Yes (if using)
 
 **Image Settings**:
-- **Save artwork within media folders**: No (see the NFO saver warning in [Library Setup](#library-setup))
+- **Save artwork within media folders**: No (see the Nfo saver warning in [Library Setup](#library-setup))
 - **Download images in advance**: Your preference
 - **Enable thumbnail generation**: Optional
 

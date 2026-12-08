@@ -128,6 +128,68 @@ describe('useChannelTv', () => {
     expect(result.current.tv).toEqual(tvAfter);
   });
 
+  describe('another channel', () => {
+    const OTHER_TV_STATE = { ...TV_STATE, layout: 'tv', libraryFolder: 'TV' };
+    const renderForChannel = () => renderHook(
+      ({ id }: { id: string }) => useChannelTv(id, 'token'),
+      { initialProps: { id: 'UC1' } }
+    );
+
+    test('shows no state until the new channel answers', async () => {
+      const { result, rerender } = renderForChannel();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      let resolveOther: (value: unknown) => void = () => {};
+      axios.get.mockImplementationOnce(() => new Promise((resolve) => { resolveOther = resolve; }));
+      rerender({ id: 'UC2' });
+
+      expect(result.current.tv).toBeNull();
+      await act(async () => { resolveOther({ data: OTHER_TV_STATE }); });
+      expect(result.current.tv).toEqual(OTHER_TV_STATE);
+    });
+
+    test("drops a late answer of the previous channel", async () => {
+      let resolveFirst: (value: unknown) => void = () => {};
+      axios.get.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+      let resolveOther: (value: unknown) => void = () => {};
+      axios.get.mockImplementationOnce(() => new Promise((resolve) => { resolveOther = resolve; }));
+      const { result, rerender } = renderForChannel();
+
+      rerender({ id: 'UC2' });
+      await act(async () => { resolveFirst({ data: TV_STATE }); });
+      expect(result.current.tv).toBeNull();
+
+      await act(async () => { resolveOther({ data: OTHER_TV_STATE }); });
+      expect(result.current.tv).toEqual(OTHER_TV_STATE);
+    });
+
+    test('drops a late answer of the previous channel when the new one sends no request', async () => {
+      let resolveFirst: (value: unknown) => void = () => {};
+      axios.get.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+      const { result, rerender } = renderHook(
+        ({ id, on }: { id: string; on: boolean }) => useChannelTv(id, 'token', on),
+        { initialProps: { id: 'UC1', on: true } }
+      );
+
+      rerender({ id: 'UC2', on: false });
+      await act(async () => { resolveFirst({ data: TV_STATE }); });
+
+      expect(result.current.tv).toBeNull();
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps the state on screen while the same channel reloads', async () => {
+      const { result } = renderForChannel();
+      await waitFor(() => expect(result.current.tv).toEqual(TV_STATE));
+
+      axios.get.mockImplementationOnce(() => new Promise(() => {}));
+      act(() => { window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT)); });
+
+      expect(result.current.loading).toBe(true);
+      expect(result.current.tv).toEqual(TV_STATE);
+    });
+  });
+
   describe('move progress', () => {
     const progress = (overrides: Partial<ReorganizeProgressMessage> = {}): ReorganizeProgressMessage => ({
       runId: 3, kind: 'channel', scope: 'UC1', label: 'Rick Astley', status: 'running', total: 10, moved: 2, failed: 0, ...overrides,

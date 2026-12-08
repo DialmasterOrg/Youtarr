@@ -219,6 +219,10 @@ nothing is cached, `metadata` contains only the stored description, or is
 shares Youtarr's bounded external-work queue, and returns 503 when that queue
 is full.
 
+When the downloaded file is a TV episode, `metadata.episode` holds `showName`,
+`season`, `episode` and `code` (for example `S10E43`, or `S2026E09281530` for
+an episode numbered by upload time); for any other cached video it is `null`.
+
 Downloaded-video details include timestamps, sizes, protection state, and
 resolution. Youtarr filesystem paths are never exposed because they are neither
 safe nor usable by a remote client. Missing, hidden, ungranted, and

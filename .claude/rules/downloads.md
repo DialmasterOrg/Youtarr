@@ -72,6 +72,7 @@ yt-dlp runs, the job queue, the download archive, storage limits, and the activi
 - `loadJobsFromDB` attaches videos a batch at a time, so a failed read costs that batch only, not every job's list.
 - `jobPersistence.saveJobOnly` never rejects (the finalizer awaits it bare). `saveCompletedJob`, used by `updateJob` for every status in `constants/jobStatuses`, retries a failed write 3 times, the job row only: replaying video rows could undo a user's change.
 - `job/jobBackfill.backfillFromCompleteList` (library repair) follows the rescan rules in `.claude/rules/videos.md`: read the row first, write file details and `removed: false` only for a file actually found, and recreate unmatched rows as missing even after a partial walk.
+- Library repair's missing info.json warning leaves out ids whose `complete.list` line Youtarr added for a duplicate episode it never downloads (`episodeConflicts.archiveSuppressedIds`); it queries only while `libraryLayouts.hasTvFolders()`, so other installs run none.
 
 ## Executor and yt-dlp output
 

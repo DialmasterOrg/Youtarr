@@ -5,6 +5,7 @@ import { LIBRARY_FOLDERS_UPDATED_EVENT } from '../../../hooks/useLibraryFolders'
 import { useSocketEvents } from '../../../hooks/useSocketEvents';
 import { serverErrorMessage } from '../../../utils/requestError';
 import { REORGANIZE_PROGRESS_MESSAGE } from '../../shared/Reorganize';
+import { hasWaitingRestore, useWatchRestoreRefresh } from '../../shared/Reorganize/hooks/useReorganizeRun';
 
 const SUMMARY_FAILED_MESSAGE = 'Failed to load the move summary';
 const PROGRESS_TYPES = [REORGANIZE_PROGRESS_MESSAGE] as const;
@@ -19,7 +20,8 @@ export interface ReorganizeSummary {
 
 /**
  * The move state the Library folders page shows: loaded when the page mounts,
- * again when its folders change and when a move reaches a final status.
+ * again when its folders change and when a move reaches a final status, and
+ * every 30 seconds while a watch state restore it shows still waits.
  */
 export function useReorganizeSummary(token: string | null) {
   const [summary, setSummary] = useState<ReorganizeSummary | null>(null);
@@ -27,10 +29,12 @@ export function useReorganizeSummary(token: string | null) {
   const [error, setError] = useState<string | null>(null);
   // Only the latest request answers: a final message and a folder change can overlap.
   const requestSeq = useRef(0);
+  const inFlight = useRef(0);
 
   const fetchSummary = useCallback(async () => {
     if (!token) return;
     const seq = ++requestSeq.current;
+    inFlight.current += 1;
     setLoading(true);
     try {
       const response = await axios.get<Partial<ReorganizeSummary> | null>('/api/tv/reorganize/summary', {
@@ -47,6 +51,7 @@ export function useReorganizeSummary(token: string | null) {
     } catch (err: unknown) {
       if (seq === requestSeq.current) setError(serverErrorMessage(err, SUMMARY_FAILED_MESSAGE));
     } finally {
+      inFlight.current -= 1;
       if (seq === requestSeq.current) setLoading(false);
     }
   }, [token]);
@@ -68,6 +73,9 @@ export function useReorganizeSummary(token: string | null) {
   // A final message sent while the connection was down is not replayed.
   const onRestored = useCallback(() => { fetchSummary(); }, [fetchSummary]);
   useSocketEvents<ReorganizeProgressMessage>(PROGRESS_TYPES, onMessage, onRestored);
+
+  // The page header shows the restores still waiting; no message announces a restore.
+  useWatchRestoreRefresh(hasWaitingRestore(summary?.watchState), inFlight, fetchSummary);
 
   return { summary, loading, error, refetch: fetchSummary };
 }

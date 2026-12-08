@@ -36,6 +36,17 @@ export function useChannelTv(channelId: string | undefined, token: string | null
   const [tv, setTv] = useState<ChannelTvState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Another channel: nothing of the last one's state stays on screen (an ordinary reload keeps it).
+  // Reset while rendering, so the TV Show tab never shows the last channel's layout for a render.
+  const [shownChannelId, setShownChannelId] = useState(channelId);
+  if (shownChannelId !== channelId) {
+    setShownChannelId(channelId);
+    setTv(null);
+    setError(null);
+    setLoading(false);
+  }
+
   // Only the newest request may set state: a refetch started before a layout
   // switch (a folder change fires one) must not overwrite its result.
   const requestSeq = useRef(0);
@@ -79,6 +90,9 @@ export function useChannelTv(channelId: string | undefined, token: string | null
   useEffect(() => {
     fetchTv();
   }, [fetchTv]);
+
+  // A late answer for the previous channel is dropped, even when the new one sends no request.
+  useEffect(() => () => { requestSeq.current += 1; }, [channelId]);
 
   // A folder change can change the layout of the channels in it.
   useEffect(() => {

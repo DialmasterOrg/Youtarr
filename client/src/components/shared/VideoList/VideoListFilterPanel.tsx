@@ -22,6 +22,21 @@ export interface VideoListFilterPanelProps {
   open: boolean;
   onClose?: () => void;
   customFilters?: React.ReactNode;
+  /** A custom filter is narrowing the list, so Clear All is offered for it too */
+  customFiltersActive?: boolean;
+  /** Clear All's reset of the custom filters, run after the configs' in the same click */
+  onClearCustomFilters?: () => void;
+}
+
+type CustomFilterClear = Pick<VideoListFilterPanelProps, 'customFiltersActive' | 'onClearCustomFilters'>;
+
+function clearAllActive(filters: FilterConfig[], { customFiltersActive }: CustomFilterClear): boolean {
+  return hasActiveFilters(filters) || Boolean(customFiltersActive);
+}
+
+function clearAll(filters: FilterConfig[], { onClearCustomFilters }: CustomFilterClear): void {
+  clearAllFilters(filters);
+  onClearCustomFilters?.();
 }
 
 function renderFilter(filter: FilterConfig, compact: boolean): React.ReactNode {
@@ -111,7 +126,9 @@ function filterLabel(filter: FilterConfig): string {
   return '';
 }
 
-function InlinePanel({ filters, open, customFilters }: { filters: FilterConfig[]; open: boolean; customFilters?: React.ReactNode }) {
+function InlinePanel({ filters, open, customFilters, ...custom }: {
+  filters: FilterConfig[]; open: boolean; customFilters?: React.ReactNode;
+} & CustomFilterClear) {
   if (!open) return null;
   const nonStatusFilters = filters.filter((f) => !isStatusFilter(f));
   const statusFiltersList = filters.filter(isStatusFilter);
@@ -134,10 +151,10 @@ function InlinePanel({ filters, open, customFilters }: { filters: FilterConfig[]
           <div key={filter.id + '-' + index}>{renderFilter(filter, false)}</div>
         ))}
         {customFilters}
-        {hasActiveFilters(filters) && (
+        {clearAllActive(filters, custom) && (
           <Button
             size="small"
-            onClick={() => clearAllFilters(filters)}
+            onClick={() => clearAll(filters, custom)}
             style={{ textTransform: 'none', marginLeft: 'auto' }}
             data-testid="video-list-clear-filters"
           >
@@ -174,12 +191,13 @@ function DrawerPanel({
   open,
   onClose,
   customFilters,
+  ...custom
 }: {
   filters: FilterConfig[];
   open: boolean;
   onClose?: () => void;
   customFilters?: React.ReactNode;
-}) {
+} & CustomFilterClear) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -314,8 +332,8 @@ function DrawerPanel({
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
             <Button
               variant="outlined"
-              onClick={() => clearAllFilters(filters)}
-              disabled={!hasActiveFilters(filters)}
+              onClick={() => clearAll(filters, custom)}
+              disabled={!clearAllActive(filters, custom)}
               style={{ flex: 1 }}
             >
               Clear All
@@ -331,11 +349,14 @@ function DrawerPanel({
   );
 }
 
-function VideoListFilterPanel({ filters, variant, open, onClose, customFilters }: VideoListFilterPanelProps) {
+function VideoListFilterPanel({
+  filters, variant, open, onClose, customFilters, customFiltersActive, onClearCustomFilters,
+}: VideoListFilterPanelProps) {
+  const custom = { customFiltersActive, onClearCustomFilters };
   if (variant === 'drawer') {
-    return <DrawerPanel filters={filters} open={open} onClose={onClose} customFilters={customFilters} />;
+    return <DrawerPanel filters={filters} open={open} onClose={onClose} customFilters={customFilters} {...custom} />;
   }
-  return <InlinePanel filters={filters} open={open} customFilters={customFilters} />;
+  return <InlinePanel filters={filters} open={open} customFilters={customFilters} {...custom} />;
 }
 
 export default VideoListFilterPanel;

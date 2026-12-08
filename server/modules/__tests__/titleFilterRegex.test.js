@@ -24,6 +24,16 @@ describe('titleFilterRegex', () => {
       const result = titleFilterRegex.checkSyntax('[unclosed');
       expect(result.error).toMatch(/Invalid regex pattern/);
     });
+
+    test.each(['a{4294967295}', '(?a)(?u)x'])(
+      'answers %s, which Python refuses with an overflow or a value error, as an invalid pattern without a traceback',
+      (pattern) => {
+        const result = titleFilterRegex.checkSyntax(pattern);
+        expect(result.valid).toBe(false);
+        expect(result.error).toMatch(/^Invalid regex pattern:/);
+        expect(result.error).not.toMatch(/Traceback|\/usr\/|\.py/);
+      }
+    );
   });
 
   describe('matchTitles', () => {
@@ -51,6 +61,15 @@ describe('titleFilterRegex', () => {
     test('rejects when the pattern does not compile', async () => {
       await expect(titleFilterRegex.matchTitles('[unclosed', ['x'])).rejects.toThrow(/Invalid regex pattern/);
     });
+
+    test.each(['a{4294967295}', '(?a)(?u)x'])(
+      'rejects %s, which Python refuses with an overflow or a value error, as an invalid pattern without a traceback',
+      async (pattern) => {
+        const err = await titleFilterRegex.matchTitles(pattern, ['x']).catch((error) => error);
+        expect(err.message).toMatch(/^Invalid regex pattern:/);
+        expect(err.message).not.toMatch(/Traceback|\/usr\/|\.py/);
+      }
+    );
   });
 
   describe('checkPatterns', () => {

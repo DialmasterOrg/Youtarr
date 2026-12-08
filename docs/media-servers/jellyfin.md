@@ -52,6 +52,8 @@ Add your Youtarr download directory:
    - Music: `/path/to/youtube/__music`
    - All: `/path/to/youtube`
 
+A new Videos folder (added with **Add folder** on Settings > Library folders, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add it to the library after that.
+
 ### Step 3: Configure Metadata Sources
 
 In the library settings:
@@ -97,7 +99,7 @@ Screen Grabber and Embedded Image Extractor can stay on. Everything else keeps i
 
 **Note:** Do NOT enable the Nfo metadata saver. Jellyfin would rewrite the `.nfo` files Youtarr maintains.
 
-To have Jellyfin pick up files already on disk, open the library card menu and choose **Scan library**.
+To have Jellyfin pick up files already on disk, go to Dashboard > Libraries, open the library's menu (the three dots) and choose **Scan library**.
 
 If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Jellyfin), the TV library must be in that list. Otherwise new episodes wait for Jellyfin's own scan. Leave the list empty and Youtarr refreshes every library.
 
@@ -122,7 +124,7 @@ If videos were saved directly in your downloads folder, adding a TV shows folder
 1. In Jellyfin: Dashboard > Libraries, your library > Manage library. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the Shows library for the new TV shows folder, as in the TV Shows library setup above.
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again. When an edit turns Done, Youtarr asks Jellyfin to scan. If videos do not show up, open the library card menu and choose **Scan library**.
+The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again. When an edit turns Done, Youtarr asks Jellyfin to scan. If videos do not show up, go to Dashboard > Libraries, open the library's menu (the three dots) and choose **Scan library**.
 
 ### Watch state after a move
 

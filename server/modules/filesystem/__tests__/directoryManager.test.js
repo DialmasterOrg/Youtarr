@@ -39,7 +39,8 @@ const {
   isIgnorableEntry,
   listDirectory,
   listSubdirectories,
-  isMainVideoFile
+  isMainVideoFile,
+  isStrictlyInside
 } = require('../directoryManager');
 
 describe('filesystem/directoryManager', () => {
@@ -440,6 +441,27 @@ describe('filesystem/directoryManager', () => {
     it('should return false for null/undefined', () => {
       expect(isSubfolderDir(null)).toBe(false);
       expect(isSubfolderDir(undefined)).toBe(false);
+    });
+  });
+
+  describe('isStrictlyInside', () => {
+    it('is true for a path below the base', () => {
+      expect(isStrictlyInside('/data/__Videos', '/data')).toBe(true);
+      expect(isStrictlyInside('/data/__Videos/Channel', '/data')).toBe(true);
+    });
+
+    it('is false for the base itself, with or without a trailing separator', () => {
+      expect(isStrictlyInside('/data', '/data')).toBe(false);
+      expect(isStrictlyInside('/data/', '/data')).toBe(false);
+    });
+
+    it('is false for a path that leaves the base', () => {
+      expect(isStrictlyInside('/etc', '/data')).toBe(false);
+      expect(isStrictlyInside('/data/__x/../../etc', '/data')).toBe(false);
+    });
+
+    it('is false for a sibling whose name starts with the base name', () => {
+      expect(isStrictlyInside('/data2', '/data')).toBe(false);
     });
   });
 

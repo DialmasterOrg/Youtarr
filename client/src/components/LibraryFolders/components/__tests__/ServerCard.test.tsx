@@ -32,7 +32,7 @@ describe('ServerCard', () => {
     const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nfoSaver', message: 'YouTube saves NFO files.', libraryId: '9' }] } });
     const value = makePageValue({ scanFor: () => ({ serverType: 'jellyfin' as const, ok: true, error: null }) });
     renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />, { value });
-    expect(screen.getByText('Youtarr asked Jellyfin to scan. If videos do not show up: open the library card menu and choose Scan library.'))
+    expect(screen.getByText('Youtarr asked Jellyfin to scan. If videos do not show up: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.'))
       .toBeInTheDocument();
   });
 
@@ -40,7 +40,7 @@ describe('ServerCard', () => {
     const status = statusOf({ display: 'ok', word: 'YouTube', report: { ...statusOf({}).report!, status: 'ok' } });
     const value = makePageValue({ scanFor: () => ({ serverType: 'jellyfin' as const, ok: false, error: 'HTTP 503' }) });
     renderInPage(<ServerCard folder={folder('TV', { layout: 'tv' })} status={status} downloadsPath="/yt" compact />, { value });
-    expect(screen.getByText('Youtarr could not ask Jellyfin to scan (HTTP 503). Your step: open the library card menu and choose Scan library.'))
+    expect(screen.getByText('Youtarr could not ask Jellyfin to scan (HTTP 503). Your step: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.'))
       .toBeInTheDocument();
   });
 
@@ -81,6 +81,49 @@ describe('ServerCard', () => {
     const status = statusOf({ report: { ...statusOf({}).report!, issues: [{ code: 'nestedLibrary', message: 'nested', libraryId: '9' }] } });
     renderInPage(<ServerCard folder={folder('TV', { layout: 'tv', channels: 1 })} status={status} downloadsPath="/yt" />);
     expect(screen.getByText('overlap fix')).toBeInTheDocument();
+  });
+
+  describe('a TV library hidden under a root library', () => {
+    const nestedMessage = 'YouTube (at /yt) includes __TV. Jellyfin shows a folder in only one library, so __TV\'s episodes appear '
+      + 'in YouTube and the TV library for it stays empty. Point YouTube at its own folders instead of a folder that contains __TV.';
+    const rootLibrary = { id: '2', name: 'YouTube', type: 'videos' as const, location: '/yt', relation: 'covers' as const };
+    const tv = folder('TV', { layout: 'tv', channels: 1 });
+    const statusFor = (libraries: Array<typeof rootLibrary | { id: string; name: string; type: 'tv'; location: string; relation: 'exact' }>,
+      issues: Array<{ code: string; message: string; libraryId?: string }>) => serverStatuses(tv, {
+      data: {
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/yt' }],
+        folders: [{ name: 'TV', layout: 'tv', hasFiles: true, channels: 1, servers: [{ serverType: 'jellyfin', status: 'missing', libraries, issues }] }],
+      },
+      loading: false, error: null, lastCheckedAt: 1,
+    }, ['jellyfin'])[0];
+
+    test('names the folder\'s own library and shows the issue and its fix, without the no-library line or setup box', () => {
+      const status = statusFor(
+        [{ id: '1', name: 'Shows', type: 'tv', location: '/yt/__TV', relation: 'exact' }, rootLibrary],
+        [{ code: 'nestedLibrary', message: nestedMessage, libraryId: '2' }]
+      );
+      renderInPage(<ServerCard folder={tv} status={status} downloadsPath="/yt" />);
+
+      expect(screen.getByText('1 issue')).toBeInTheDocument();
+      expect(screen.getByText(/^Shows/)).toBeInTheDocument();
+      expect(screen.getByText(nestedMessage)).toBeInTheDocument();
+      expect(screen.getByText('overlap fix')).toBeInTheDocument();
+      expect(screen.queryByText('No Jellyfin Shows library holds __TV.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Your step: Youtarr does not create media server libraries.')).not.toBeInTheDocument();
+    });
+
+    test('without a library of its own, keeps the no-library line and the setup box', () => {
+      const status = statusFor(
+        [rootLibrary],
+        [{ code: 'noLibrary', message: 'x' }, { code: 'nestedLibrary', message: nestedMessage, libraryId: '2' }]
+      );
+      renderInPage(<ServerCard folder={tv} status={status} downloadsPath="/yt" />);
+
+      expect(screen.getByText('No library')).toBeInTheDocument();
+      expect(screen.getByText('No Jellyfin Shows library holds __TV.')).toBeInTheDocument();
+      expect(screen.getByText('Your step: Youtarr does not create media server libraries.')).toBeInTheDocument();
+      expect(screen.getByText('overlap fix')).toBeInTheDocument();
+    });
   });
 
   test('Refresh this library applies the suggested Plex mapping', async () => {

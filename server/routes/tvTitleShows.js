@@ -16,10 +16,12 @@ const { VIDEO_ID_PATTERN } = require('../modules/constants/youtube');
  */
 function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
   const router = express.Router();
-  // The preview and the episode routes can each start a Python classification.
+  // The preview, the episode routes and the saves can each start a Python
+  // classification; the seven save routes share one limit.
   const previewLimiter = createClassificationLimiter();
   const episodeReadLimiter = createClassificationLimiter();
   const episodeAssignLimiter = createClassificationLimiter();
+  const saveLimiter = createClassificationLimiter();
 
   // A refusal (status 400 to 499) is written for the user: a change that
   // moves files names the change to review, a taken folder suggests a name
@@ -133,9 +135,10 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: Invalid show or pattern }
    *       404: { description: Channel not found }
    *       409: { description: "Downloaded videos move (code REORGANIZE_REQUIRED, with change), the folder is taken (suggestion), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel" }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to add the show }
    */
-  router.post('/api/channels/:channelId/tv/shows', verifyToken, withChannel('Failed to add the show', async (channel, req, res) => {
+  router.post('/api/channels/:channelId/tv/shows', verifyToken, saveLimiter, withChannel('Failed to add the show', async (channel, req, res) => {
     if (!isObject(req.body)) return res.status(400).json({ error: 'The body must be a show' });
     return res.json(await titleShowService.createShow(channel, req.body));
   }));
@@ -166,9 +169,10 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: The list doesn't name every show once }
    *       404: { description: Channel not found }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to reorder the shows }
    */
-  router.put('/api/channels/:channelId/tv/shows/order', verifyToken, withChannel('Failed to reorder the shows', async (channel, req, res) => {
+  router.put('/api/channels/:channelId/tv/shows/order', verifyToken, saveLimiter, withChannel('Failed to reorder the shows', async (channel, req, res) => {
     const showIds = req.body && req.body.showIds;
     if (!Array.isArray(showIds)) return res.status(400).json({ error: 'showIds must be a list' });
     return res.json(await titleShowService.reorderShows(channel, showIds));
@@ -195,6 +199,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: Invalid show or pattern }
    *       404: { description: Channel or show not found }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the folder is taken, the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to save the show }
    *   delete:
    *     summary: Remove (retire) a title show
@@ -214,16 +219,17 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: Invalid show id }
    *       404: { description: Channel or show not found }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to remove the show }
    */
-  router.put('/api/channels/:channelId/tv/shows/:showId', verifyToken, withChannel('Failed to save the show', async (channel, req, res) => {
+  router.put('/api/channels/:channelId/tv/shows/:showId', verifyToken, saveLimiter, withChannel('Failed to save the show', async (channel, req, res) => {
     const showId = parseShowId(req, res);
     if (showId === null) return undefined;
     if (!isObject(req.body)) return res.status(400).json({ error: 'The body must be a show' });
     return res.json(await titleShowService.updateShow(channel, showId, req.body));
   }));
 
-  router.delete('/api/channels/:channelId/tv/shows/:showId', verifyToken, withChannel('Failed to remove the show', async (channel, req, res) => {
+  router.delete('/api/channels/:channelId/tv/shows/:showId', verifyToken, saveLimiter, withChannel('Failed to remove the show', async (channel, req, res) => {
     const showId = parseShowId(req, res);
     if (showId === null) return undefined;
     return res.json(await titleShowService.retireShow(channel, showId));
@@ -250,9 +256,10 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: "Invalid show id, or the show isn't removed" }
    *       404: { description: Channel or show not found }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to restore the show }
    */
-  router.post('/api/channels/:channelId/tv/shows/:showId/restore', verifyToken, withChannel('Failed to restore the show', async (channel, req, res) => {
+  router.post('/api/channels/:channelId/tv/shows/:showId/restore', verifyToken, saveLimiter, withChannel('Failed to restore the show', async (channel, req, res) => {
     const showId = parseShowId(req, res);
     if (showId === null) return undefined;
     return res.json(await titleShowService.restoreShow(channel, showId));
@@ -379,9 +386,10 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       400: { description: Invalid video id }
    *       404: { description: 'Channel not found, or the video is not a duplicate of the channel' }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to use the copy }
    */
-  router.post('/api/channels/:channelId/tv/conflicts/:youtubeId/use-copy', verifyToken, withChannel('Failed to use the copy', async (channel, req, res) => {
+  router.post('/api/channels/:channelId/tv/conflicts/:youtubeId/use-copy', verifyToken, saveLimiter, withChannel('Failed to use the copy', async (channel, req, res) => {
     if (!VIDEO_ID_PATTERN.test(req.params.youtubeId)) return res.status(400).json({ error: 'Invalid video id' });
     return res.json(await titleShowService.useDuplicateCopy(channel, req.params.youtubeId));
   }));
@@ -402,9 +410,10 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *       200: { description: The channel's title shows after the check }
    *       404: { description: Channel not found }
    *       409: { description: 'Downloaded videos move (code REORGANIZE_REQUIRED), the channel is not a TV show (code NOT_A_TV_CHANNEL), or a move covers the channel' }
+   *       429: { description: Too many requests }
    *       500: { description: Failed to check the titles }
    */
-  router.post('/api/channels/:channelId/tv/recheck', verifyToken, withChannel('Failed to check the titles',
+  router.post('/api/channels/:channelId/tv/recheck', verifyToken, saveLimiter, withChannel('Failed to check the titles',
     async (channel, req, res) => res.json(await titleShowService.recheck(channel))));
 
   /**

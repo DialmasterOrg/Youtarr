@@ -33,7 +33,6 @@ const MESSAGES = {
   badOrder: 'showIds must list every show of the channel once.',
   noDuplicate: 'No duplicate of this channel with that id',
   noShows: 'This video\'s channel has no shows.',
-  otherChannel: 'This video belongs to another channel\'s show.',
 };
 
 function serviceError(message, status) {
@@ -288,7 +287,6 @@ class TitleShowService {
     if (!channel) throw serviceError(MESSAGES.noShows, 400);
     const rawShows = await this.currentDrafts(channel.channel_id);
     if (rawShows.length === 0) throw serviceError(MESSAGES.noShows, 400);
-    if (row && row.channel_id !== channel.channel_id) throw serviceError(MESSAGES.otherChannel, 400);
     const override = { youtubeId };
     for (const field of ASSIGNMENT_FIELDS) if (body && body[field] !== undefined) override[field] = body[field];
     await titleShowSaver.save({ channel, rawShows, rawOverrides: [override] });

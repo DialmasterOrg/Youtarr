@@ -483,6 +483,9 @@ describe('reorganize runner', () => {
       await expect(runner.start(tvChange)).rejects.toMatchObject({ status: 500, message: SAVE_FAILED });
       expect(lock.isActive()).toBe(false);
       expect(ReorganizeRun.rows[0]).toEqual(expect.objectContaining({ status: 'failed', failed: 0, error: SAVE_FAILED }));
+      expect(require('../../../logger').warn).toHaveBeenCalledWith(
+        expect.objectContaining({ channelId: 'UC1' }), 'Could not save the channel folder of a move'
+      );
     });
 
     test('a refused save does not hide the videos an earlier move left behind', async () => {
@@ -925,6 +928,25 @@ describe('reorganize runner', () => {
       expect(ReorganizeRun.rows).toHaveLength(0);
     });
 
+    test('a destination outside the downloads folder is refused before anything is written', async () => {
+      require('../../tvShows/channelLayout').resolveLayoutTarget.mockResolvedValue('a/../../../tmp/zz');
+      const written = ['mkdir', 'writeFile', 'unlink', 'rmdir'].map((method) => jest.spyOn(fs.promises, method));
+
+      try {
+        await expect(runner.start(tvChange)).rejects.toMatchObject({
+          status: 409,
+          code: 'destination-unwritable',
+          message: 'Youtarr cannot write to __a/../../../tmp/zz. Make sure it belongs to the user and group set by YOUTARR_UID and YOUTARR_GID, then try again.',
+        });
+        written.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+      } finally {
+        written.forEach((spy) => spy.mockRestore());
+      }
+      expect(lock.isActive()).toBe(false);
+      expect(deps.channelSettingsModule.updateChannelSettings).not.toHaveBeenCalled();
+      expect(ReorganizeRun.rows).toHaveLength(0);
+    });
+
     test('the write check leaves no trace', async () => {
       const { runId } = await runner.start(tvChange);
       await finished(runId);
@@ -1024,6 +1046,16 @@ describe('reorganize runner', () => {
         expect(ReorganizeRun.rows[0]).toEqual(expect.objectContaining({ status: 'failed', error: SHOWS_SAVE_FAILED }));
         expect(JSON.stringify(ReorganizeRun.rows[0])).not.toMatch(/Traceback|usr\/src\/app/);
         expect(lock.isActive()).toBe(false);
+      });
+
+      test('a failed save logs that the shows could not be saved', async () => {
+        titleShowSaver.saveForMove.mockRejectedValue(new Error('deadlock'));
+
+        await expect(runner.start(titleChange)).rejects.toMatchObject({ status: 500 });
+
+        expect(require('../../../logger').warn).toHaveBeenCalledWith(
+          expect.objectContaining({ channelId: 'UC1' }), 'Could not save the shows of a move'
+        );
       });
 
       test('one failed video among three ends partial with the shows saved once', async () => {

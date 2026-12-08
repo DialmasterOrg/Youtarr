@@ -41,23 +41,6 @@ function mappingOf(mappings, folder) {
   return { choice: libraryId ? CHOICE_LIBRARY : CHOICE_DEFAULT, libraryId };
 }
 
-/** The list with the folder's entry set to libraryId (null = the default library). */
-function withEntry(mappings, folder, libraryId) {
-  const entry = { subfolder: folder || null, libraryId: libraryId === null ? null : String(libraryId) };
-  const next = [];
-  let placed = false;
-  for (const existing of mappings) {
-    if (!sameFolder(existing, folder)) {
-      next.push(existing);
-    } else if (!placed) {
-      next.push(entry);
-      placed = true;
-    }
-  }
-  if (!placed) next.push(entry);
-  return next;
-}
-
 function withoutEntry(mappings, folder) {
   return mappings.filter((entry) => !sameFolder(entry, folder));
 }
@@ -69,6 +52,5 @@ module.exports = {
   readMappings,
   findEntry,
   mappingOf,
-  withEntry,
   withoutEntry,
 };

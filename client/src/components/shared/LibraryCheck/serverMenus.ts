@@ -1,7 +1,7 @@
 import type { MediaServerType } from '../../../types/libraryCheck';
 import { SERVER_NAMES } from '../../../utils/libraryAttention';
 
-/** Media server menu names for editing and scanning a library (verified in phase 3; the scan steps come from docs/media-servers). */
+/** Media server menu names for editing and scanning a library, each checked in the servers' own web UIs (Plex 1.43, Jellyfin 12.1, Emby 4.10). */
 
 /** Where each server lists its libraries. */
 export const LIBRARY_LIST_MENUS: Record<MediaServerType, string> = {
@@ -19,8 +19,8 @@ export const LIBRARY_EDIT_CONTROLS: Record<MediaServerType, string> = {
 
 /** How to have a server scan a library by hand. */
 export const SCAN_STEPS: Record<MediaServerType, string> = {
-  plex: 'hover over the library, open More Actions and choose Scan Library Files',
-  jellyfin: 'open the library card menu and choose Scan library',
+  plex: 'hover over the library, open Actions (the three dots) and choose Scan Library Files',
+  jellyfin: "go to Dashboard > Libraries, open the library's menu (the three dots) and choose Scan library",
   emby: 'right-click the library card and choose Scan Library Files',
 };
 

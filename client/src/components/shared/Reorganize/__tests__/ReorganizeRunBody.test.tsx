@@ -245,7 +245,7 @@ describe('ReorganizeRunBody', () => {
       renderBody({ run: mainRun() });
 
       const edit = within(screen.getByRole('list', { name: 'Library edits' })).getByRole('listitem');
-      expect(within(edit).getByText('If videos do not show up in Jellyfin afterwards: open the library card menu and choose Scan library.'))
+      expect(within(edit).getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.'))
         .toBeInTheDocument();
     });
 
@@ -255,7 +255,7 @@ describe('ReorganizeRunBody', () => {
 
       const edit = within(screen.getByRole('list', { name: 'Library edits' })).getByRole('listitem');
       expect(within(edit).getByText('Youtarr could not ask Jellyfin to scan (not reachable). Your step: '
-        + 'open the library card menu and choose Scan library.')).toBeInTheDocument();
+        + 'go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.')).toBeInTheDocument();
       expect(within(edit).queryByText(/afterwards:/)).not.toBeInTheDocument();
       expect(scanForEdit).toHaveBeenCalledWith({ ...EDIT, state: 'done' });
     });

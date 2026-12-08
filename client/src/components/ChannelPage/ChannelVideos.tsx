@@ -179,6 +179,8 @@ function ChannelVideos({
               onShowMissing={setMissingShowId}
             />
           ) : undefined}
+          customFiltersActive={query.showFilter !== null}
+          onClearCustomFilters={() => query.setShowFilter(null)}
           searchPlaceholder="Search videos..."
           headerSlot={
             <ChannelVideosHeader

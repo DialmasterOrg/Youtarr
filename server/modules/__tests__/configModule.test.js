@@ -638,6 +638,39 @@ describe('ConfigModule', () => {
       expect(config.defaultSubfolder).toBe('Videos');
     });
 
+    test.each(['lost+found', '#recycle', '@eaDir', '.@__thumb'])(
+      'treats a downloads folder holding only %s, which a disk or a NAS creates on its own, as empty',
+      (entry) => {
+        expect(loadWithMissingConfig(withEntries([entry])).getConfig().defaultSubfolder).toBe('Videos');
+      }
+    );
+
+    test('treats a downloads folder holding all four disk and NAS entries as empty', () => {
+      const entries = ['lost+found', '#recycle', '@eaDir', '.@__thumb', '__Kids', '.youtarr_tmp'];
+      expect(loadWithMissingConfig(withEntries(entries)).getConfig().defaultSubfolder).toBe('Videos');
+    });
+
+    test.each(['Some Channel', 'poster.jpg', 'channel.m3u', 'recycle'])(
+      'keeps the main folder when the downloads folder also holds %s',
+      (entry) => {
+        const config = loadWithMissingConfig(withEntries(['lost+found', '@eaDir', entry])).getConfig();
+        expect(config.defaultSubfolder).toBe('');
+      }
+    );
+
+    test.each(['', 'Kids'])(
+      'never changes a saved defaultSubfolder of "%s", even over a downloads folder holding only disk and NAS entries',
+      (saved) => {
+        fs.readdirSync = jest.fn().mockReturnValue(['lost+found', '#recycle', '@eaDir', '.@__thumb']);
+        fs.existsSync.mockReturnValue(true);
+        fs.readFileSync.mockImplementation((p) => JSON.stringify(
+          p.includes('config.json') && !p.includes('example') ? { ...templateWithFolder, defaultSubfolder: saved } : templateWithFolder
+        ));
+        expect(require('../configModule').getConfig().defaultSubfolder).toBe(saved);
+        expect(fs.mkdirSync).not.toHaveBeenCalledWith(expect.stringContaining('__Videos'), expect.anything());
+      }
+    );
+
     test('keeps the main folder when the downloads folder already holds channel folders', () => {
       const config = loadWithMissingConfig(withEntries(['Some Channel', '__Kids', '.youtarr_tmp'])).getConfig();
       expect(config.defaultSubfolder).toBe('');

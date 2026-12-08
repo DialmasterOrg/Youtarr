@@ -105,6 +105,7 @@ Organize content by type using subfolders:
    Source 2: "YouTube - Music" → /path/to/youtube/__music
    Source 3: "YouTube - General" → /path/to/youtube
    ```
+   A new Videos folder (added with **Add folder** on Settings > Library folders, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add its source after that.
 
 2. **Configure each source** independently:
    - Kids: Family-friendly settings

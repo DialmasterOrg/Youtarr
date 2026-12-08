@@ -108,6 +108,32 @@ describe('title show routes', () => {
     });
   });
 
+  describe('the save routes', () => {
+    const SAVE_METHODS = ['createShow', 'reorderShows', 'updateShow', 'retireShow', 'restoreShow', 'useDuplicateCopy', 'recheck'];
+    const SAVE_ROUTES = ROUTES.filter(([, , , method]) => SAVE_METHODS.includes(method));
+    const savesCalled = () => SAVE_METHODS.reduce((total, method) => total + titleShowService[method].mock.calls.length, 0);
+
+    test(`share one limit of ${RATE_LIMIT} requests a minute`, async () => {
+      for (let i = 0; i < RATE_LIMIT; i += 1) {
+        const [method, path, body] = SAVE_ROUTES[i % SAVE_ROUTES.length];
+        await api(method, path).send(body);
+      }
+
+      for (const [method, path, body] of SAVE_ROUTES) {
+        const res = await api(method, path).send(body);
+        expect([res.status, res.body]).toEqual([429, { error: RATE_LIMITED }]);
+      }
+      expect(savesCalled()).toBe(RATE_LIMIT);
+    });
+
+    test('leave the preview limit alone', async () => {
+      for (let i = 0; i < RATE_LIMIT; i += 1) await api('post', `/api/channels/${CHANNEL_ID}/tv/recheck`);
+
+      const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: [] });
+      expect(res.status).toBe(200);
+    });
+  });
+
   describe('a channel that is not a TV channel', () => {
     test.each(CHANGE_ROUTES)('%s %s answers the saver\'s 409 NOT_A_TV_CHANNEL', async (method, path, body, serviceMethod) => {
       titleShowService[serviceMethod].mockRejectedValue(notTvChannel());

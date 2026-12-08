@@ -31,8 +31,8 @@ describe('server menus', () => {
 
   test('name how each server scans a library by hand', () => {
     expect(SCAN_STEPS).toEqual({
-      plex: 'hover over the library, open More Actions and choose Scan Library Files',
-      jellyfin: 'open the library card menu and choose Scan library',
+      plex: 'hover over the library, open Actions (the three dots) and choose Scan Library Files',
+      jellyfin: 'go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library',
       emby: 'right-click the library card and choose Scan Library Files',
     });
   });

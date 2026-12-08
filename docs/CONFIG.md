@@ -149,10 +149,10 @@ Youtarr must be running at the scheduled time; missed occurrences are not replay
 - **Default**: `""` (empty - downloads to root directory)
 - **Description**: Default download location for untracked channels and channels set to use "Default Subfolder"
 - **Note**: Subfolders are prefixed with `__` on the filesystem (e.g., setting `Sports` creates `__Sports/`)
-- **New installs**: A brand-new install whose downloads folder is empty (it holds nothing but `__` folders and hidden entries) starts with `Videos`, so downloads save into `__Videos/`. Existing installs are never changed.
+- **New installs**: A brand-new install whose downloads folder is empty (it holds nothing but `__` folders, hidden entries, and entries a disk or NAS creates on its own: `lost+found`, `#recycle`, `@eaDir` and `.@__thumb`) starts with `Videos`, so downloads save into `__Videos/`. Existing installs are never changed.
 - **Channel Subfolder Semantics**:
-  - **"Default Subfolder"** (NULL in database): Channel uses this global default setting
-  - **"No Subfolder"** (special value): Channel explicitly downloads to root directory, ignoring the global default
+  - **"Default Subfolder"** (`##USE_GLOBAL_DEFAULT##` in database): Channel uses this global default setting
+  - **"No Subfolder"** (NULL in database): Channel explicitly downloads to root directory, ignoring the global default (once a TV shows folder exists, this option can no longer be chosen, and such a channel saves to the default folder)
   - **Specific subfolder**: Channel downloads to that specific subfolder
 - **Use Cases**:
   - Organize untracked manual downloads into a specific folder

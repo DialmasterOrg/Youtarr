@@ -39,7 +39,8 @@ paths:
 A `__name` folder has a layout, Videos or TV shows. The downloads root is the "main folder". These rules keep Videos-only installs unchanged. Title shows, the series inside a TV channel, are in `.claude/rules/title-shows.md`.
 
 - A folder's layout (`subfolders.layout`, `videos` or `tv`) is set when the folder is created and never changes; no code path may update it.
-- `libraryLayouts` caches folders in memory, changed only by `load()`, `subfolderModule.create` and `delete`. An empty cache means "no TV folders", so every guard answers as before the feature. A failed load retries every 15 s, since the database comes back without a restart.
+- `libraryLayouts` caches folders in memory, changed only by `load()`, `subfolderModule.create` and `delete`. An empty cache means "no TV folders", so every guard answers as before the feature.
+- A failed `libraryLayouts.load()` retries every 15 s, since the database comes back without a restart.
 - The layout cache exists only in the server process. Any other process (yt-dlp starts the per-video post-processor as its own) must await `libraryLayouts.load()` or read the row before asking for a layout, or every folder reads as Videos.
 - Folder names that differ only in case or accents are one folder. The layout cache, folder-choice rules and TV-folder create check use `folderKey`; the registry's older listing and usage code folds case only.
 - `subfolderModule.create` decides from the database row, never from the cache, so a stale cache cannot let a second layout in under an existing name.
@@ -80,6 +81,7 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - `libraryMatcher` keeps the server's own root and separator in paths, but drops the Windows extended-length prefix (`\\?\`, `\\?\UNC\`).
 - A check's `downloadsPath` is null unless exactly one server path for the downloads folder is known, so no path is offered for copying when candidates disagree.
 - Jellyfin and Emby show a folder in one library only, so a library inside another library's folder is skipped and a TV shows folder under a root library counts as missing (`nestedLibrary`); Plex shows both (`overlap`).
+- A TV shows folder reported missing only because a root library hides its own TV library (`ownLibraryHidden`) counts as having issues: a create-library step would ask for an existing library. `useScanAfterCheck` reads the raw report.
 - A Videos folder counts as held by a music library pointed at it (MP3 channels); a music library at a parent folder says nothing about the videos. TV shows folders need a video library.
 - A null `MetadataSavers` on Jellyfin or Emby is resolved through the server's `/System/Configuration` defaults (`adapters/libraryOptions.js`).
 - `applyPlexMapping` re-reads the config before writing and never adds a second entry for a folder, nor replaces an existing one.

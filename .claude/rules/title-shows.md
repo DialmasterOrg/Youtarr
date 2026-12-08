@@ -51,7 +51,7 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 
 - Classification (Python `re` over the full title, then numbering) decides which videos belong and their numbers; a show's `--match-filter` only screens channel downloads, since a filter sees no duplicates, held numbers or hand assignments.
 - Patterns reach Python only as JSON on stdin; a check or classify call is killed after 15 s. Only that timeout and a `PatternError` carry user-readable text: other rejections may hold stderr with container paths.
-- The show preview, both per-video episode routes and the move preview each take a `createClassificationLimiter` (60 a minute, one shared sentence): the previews and an assignment can start a Python classification, and the episode routes take any video id.
+- The show preview, per-video episode routes, move preview and show save routes (one shared limiter) take a `createClassificationLimiter` (60 a minute): all but the episode read can start a Python classification; the episode routes take any video id.
 - `title-filter-regex.py` catches `ValueError` and `OverflowError` beside `re.error`: `re.compile` raises them for inputs like `a{4294967295}` or `(?a)(?u)x`, which otherwise answered a traceback with container paths or failed the batch.
 - Typing `{season}` into a pattern still at the default Fixed season 1 switches it to From the title (never on load): a fixed season ignores the capture, all seasons then collide, and losers not downloaded get ignored.
 - Regex patterns refuse backreferences and conditional groups, because the filter form unnames groups and joins a show's patterns, which renumbers them; global flags must lead the pattern, since the filter form scopes them into a group.

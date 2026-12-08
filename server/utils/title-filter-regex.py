@@ -33,7 +33,7 @@ def title_filter(request):
     titles = request.get("titles") or []
     try:
         regex = re.compile(pattern)
-    except re.error as e:
+    except (re.error, ValueError, OverflowError) as e:
         return {"error": f"Invalid regex pattern: {e}"}
     return {"matches": [regex.search(title) is not None for title in titles]}
 

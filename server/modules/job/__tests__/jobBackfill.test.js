@@ -24,6 +24,8 @@ describe('jobBackfill', () => {
   let logger;
   let scheduledTaskRuns;
   let videosModule;
+  let libraryLayouts;
+  let episodeConflicts;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -72,6 +74,11 @@ describe('jobBackfill', () => {
       scanForVideoFiles: jest.fn().mockResolvedValue({ fileMap: new Map(), duplicates: new Map(), unreadable: 0 })
     }));
     videosModule = require('../../videosModule');
+
+    jest.doMock('../../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
+    libraryLayouts = require('../../tvShows/libraryLayouts');
+    jest.doMock('../../tvShows/episodeConflicts', () => ({ archiveSuppressedIds: jest.fn().mockResolvedValue(new Set()) }));
+    episodeConflicts = require('../../tvShows/episodeConflicts');
 
     Video = require('../../../models/video');
     ChannelVideo = require('../../../models/channelvideo');
@@ -272,6 +279,67 @@ describe('jobBackfill', () => {
         expect.objectContaining({ missingCount: 2 }),
         'Backfill skipped due to missing info.json'
       );
+    });
+
+    describe('complete.list lines Youtarr wrote for duplicate episodes', () => {
+      beforeEach(() => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) {
+            return 'youtube video-1\nyoutube dup-1\nyoutube video-2\nyoutube dup-2\n';
+          }
+          throw { code: 'ENOENT' };
+        });
+        Video.findAll.mockResolvedValue([]);
+        ChannelVideo.findAll.mockResolvedValue([]);
+      });
+
+      const missingInfoWarnings = () => logger.warn.mock.calls
+        .filter(([, message]) => message === 'Backfill skipped due to missing info.json');
+
+      test('leaves them out of the missing info.json warning and its count', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockResolvedValue(new Set(['dup-1', 'dup-2']));
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 2, missingIds: 'video-2, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
+
+      test('logs no warning when they are the only ids missing an info.json', async () => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) return 'youtube dup-1\nyoutube dup-2\n';
+          throw { code: 'ENOENT' };
+        });
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockResolvedValue(new Set(['dup-1', 'dup-2']));
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(missingInfoWarnings()).toEqual([]);
+      });
+
+      test('runs no lookup on an install without a TV shows folder and names every missing id as before', async () => {
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(episodeConflicts.archiveSuppressedIds).not.toHaveBeenCalled();
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 4, missingIds: 'dup-2, video-2, dup-1, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
+
+      test('names every missing id when the lookup fails, and the repair still completes', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockRejectedValue(new Error('db down'));
+
+        const result = await jobBackfill.backfillFromCompleteList();
+
+        expect(result).toMatchObject({ status: 'success', outcome: 'completed' });
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 4, missingIds: 'dup-2, video-2, dup-1, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
     });
 
     test('should skip already existing videos', async () => {
