@@ -186,6 +186,25 @@ describe('NavSidebar – grouped sub-items', () => {
     }
   });
 
+  it('scrolls the sub-item into view once more when its page is reopened, not on other re-renders', async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = jest.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    try {
+      renderSidebar('/settings/appearance', { navItems: GROUPED_NAV_ITEMS });
+
+      await user.hover(screen.getByRole('link', { name: 'Core' }));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('link', { name: /^SettingsIcon/ }));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('link', { name: 'Appearance' }));
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+  });
+
   it('links grouped sub-items like any other', () => {
     renderSidebar('/settings/core', { navItems: GROUPED_NAV_ITEMS });
 
