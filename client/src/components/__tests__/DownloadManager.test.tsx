@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import axios from 'axios';
@@ -153,6 +153,23 @@ describe('DownloadManager', () => {
       renderWithContext(<DownloadManager token={mockToken} />, '/history');
       expect(screen.getByTestId('download-history')).toBeInTheDocument();
     });
+
+    test.each(['/downloads', '/downloads/unknown', '/downloads/unknown/deeper'])(
+      'redirects %s to the manual page when mounted under /downloads/*',
+      (path) => {
+        render(
+          <MemoryRouter initialEntries={[path]}>
+            <WebSocketContext.Provider value={mockWebSocketContextValue}>
+              <Routes>
+                <Route path="/downloads/*" element={<DownloadManager token={mockToken} />} />
+              </Routes>
+            </WebSocketContext.Provider>
+          </MemoryRouter>
+        );
+
+        expect(screen.getByTestId('download-new')).toBeInTheDocument();
+      }
+    );
 
     test('throws error when WebSocketContext is not provided', () => {
       const spy = jest.spyOn(console, 'error').mockImplementation(() => {});

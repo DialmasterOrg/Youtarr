@@ -38,6 +38,7 @@ Apply these when creating or substantially rewriting client code. Scope Discipli
 - Hooks own one concern each and return `{ data, loading, error, ...actions }`. Do not extract one-off state read in one place. Always return cleanup from `useEffect` for subscriptions, timers and listeners. Memoize deliberately, not trivially.
 - React Context for cross-cutting concerns (auth token, WebSocket, theme); local `useState`/`useReducer` otherwise; custom events only for decoupled communication (`CONFIG_UPDATED_EVENT`).
 - Settings where rules combine make the logic structural: rule cards, OR dividers, nested sub-conditions and a plain-language summary (`AutoRemovalSection.tsx`, `AutoRemovalRulesSummary.tsx`), because a flat field grid hid whether rules ANDed or ORed and risked deleting more than intended.
+- React Router 7 resolves a relative `to` inside a `*` route against the full URL, so a relative redirect there loops forever (use `../page`), and its `Link` re-runs a callback ref on every render.
 
 ## Styling
 
