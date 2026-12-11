@@ -7,6 +7,8 @@ import { SectionHeading } from './SectionHeading';
 
 const TYPE_IS_FIXED = "A folder's type is set when it is created and cannot be changed. "
   + 'To save a channel as a TV show, switch it in Channel Settings > TV Show.';
+const MAIN_FOLDER_TYPE = 'The main folder is the downloads folder itself and holds regular videos only. '
+  + 'A TV shows folder cannot be added while videos are saved here.';
 
 /** Type: the folder's type, its example tree, and why it stays as it is (UI 5.7.3). */
 export function LayoutSection({ folder, detail }: { folder: LibraryFolder; detail: LibraryFolderDetail | null }) {
@@ -20,7 +22,7 @@ export function LayoutSection({ folder, detail }: { folder: LibraryFolder; detai
         {`${layoutName(folder.layout)} folder`}
       </p>
       <LayoutPreviewTree folder={folder} example={detail?.example ?? null} />
-      <p className="mt-1.5 text-[12.5px] text-muted-foreground">{TYPE_IS_FIXED}</p>
+      <p className="mt-1.5 text-[12.5px] text-muted-foreground">{folder.name ? TYPE_IS_FIXED : MAIN_FOLDER_TYPE}</p>
     </section>
   );
 }

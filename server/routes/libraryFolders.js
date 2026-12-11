@@ -61,6 +61,7 @@ function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, 
    *                       isDefault: { type: boolean }
    *                       hasFiles: { type: boolean }
    *                       channels: { type: integer }
+   *                       inUse: { type: boolean, description: 'On the main folder only; whether anything uses it: channels or playlists that save to it (subscribed or not), the default folder, or downloaded files; a TV shows folder cannot be added while true' }
    *                       channelsChosen: { type: integer, description: 'usage: subscribed channels whose own setting names this folder' }
    *                       channelsFollowing: { type: integer, description: 'usage: subscribed channels following the default folder (default folder only)' }
    *                       playlists: { type: integer, description: 'usage: followed playlists downloading here by default' }

@@ -51,6 +51,41 @@ describe('listLibraryFolders', () => {
     expect(main.hasFiles).toBe(true);
   });
 
+  test('the main folder carries the server\'s own in-use answer, even with no subscribed channel on it', async () => {
+    describeMainFolderUse.mockResolvedValue({ inUse: true, folders: [], channels: 1, playlists: 0 });
+
+    const [main] = await listLibraryFolders();
+
+    expect(main).toMatchObject({ inUse: true, channels: 0, hasFiles: false });
+  });
+
+  test('the main folder is not in use when the server says so', async () => {
+    describeMainFolderUse.mockResolvedValue({ inUse: false, folders: [] });
+
+    const [main] = await listLibraryFolders();
+
+    expect(main.inUse).toBe(false);
+  });
+
+  test('subfolders carry no in-use field', async () => {
+    describeMainFolderUse.mockResolvedValue({ inUse: true, folders: ['Chan'] });
+
+    const [, ...subfolders] = await listLibraryFolders();
+
+    for (const folder of subfolders) expect(folder).not.toHaveProperty('inUse');
+  });
+
+  test('with include the main folder handed to describeUsage carries its in-use field', async () => {
+    describeMainFolderUse.mockResolvedValue({ inUse: true, folders: [] });
+    folderUsage.describeUsage.mockImplementation(async (folders) => folders);
+
+    await listLibraryFolders({ include: ['files'] });
+
+    const [handed] = folderUsage.describeUsage.mock.calls[0];
+    expect(handed[0]).toMatchObject({ name: '', inUse: true });
+    expect(handed[1]).not.toHaveProperty('inUse');
+  });
+
   test('only the main folder is the default while the default folder is empty', async () => {
     const folders = await listLibraryFolders();
 

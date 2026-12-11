@@ -119,9 +119,11 @@ Settings > Library folders checks each connected server and lists what is missin
 
 ### After a main folder move
 
-If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). A Jellyfin library on your whole downloads folder then has to show your Videos folders instead, or the new Shows library stays empty (see [One library per folder](#one-library-per-folder)). Do these steps once the move has finished. The move's result lists them with your library's name and the paths as Jellyfin sees them, each with a copy button:
+If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). After a move that also added a TV shows folder, a Jellyfin library on your whole downloads folder has to show your Videos folders instead, or the new Shows library stays empty (see [One library per folder](#one-library-per-folder)). A move without a TV shows folder needs no change to that library: it still shows the videos. Either way, a library pointed at one channel's folder inside the downloads folder needs that folder's new place in the Videos folder.
 
-1. In Jellyfin: Dashboard > Libraries, your library > Manage library. Add every Videos folder, `__Videos` first (for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
+After a move with a TV shows folder, do these steps once the move has finished. The move's result lists them with your library's name and the paths as Jellyfin sees them, each with a copy button:
+
+1. In Jellyfin: Dashboard > Libraries, your library > Manage library. Add every Videos folder, the one the move went into first (`__Videos` unless you named another; for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the Shows library for the new TV shows folder, as in the TV Shows library setup above.
 
 The result marks the library edit **To do** or **Done**; **Check again** asks Jellyfin again. When an edit turns Done, Youtarr asks Jellyfin to scan. If videos do not show up, go to Dashboard > Libraries, open the library's menu (the three dots) and choose **Scan library**.

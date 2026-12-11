@@ -14,6 +14,7 @@ paths:
   - "client/src/components/shared/Reorganize/**/*"
   - "client/src/components/layout/ReorganizeBanner.tsx"
   - "client/src/components/LibraryFolders/hooks/useReorganizeSummary.ts"
+  - "client/src/components/LibraryFolders/hooks/useMoveDialog.ts"
   - "client/src/types/reorganize.ts"
 ---
 
@@ -37,6 +38,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - A stored run error is always user-ready text (a refusal below 500, or a fixed sentence pointing at the log), never an error's own message: those carry container paths.
 - On every end `total` equals `moved` plus `failed`. A run that stops before its plan counted anything records what is left (at least 1), so it reads as unmoved and Retry stays reachable.
 - A main folder run with failures ends failed when nothing moved and partial otherwise, even when it created the TV shows folder; callers branch on `detail.tvFolderCreated`, not the status or failure count, to know whether it exists.
+- A main folder run without a TV shows folder stores `detail.tvFolder` null and completes with `tvFolderCreated` false, so callers ask whether one was asked for (`detail.tvFolder !== null`) before reading `tvFolderCreated`.
 - Progress is broadcast as `reorganizeProgress` (at most once a second, every 5 s, at the end, and again once the scans are stored) and never replayed on connect, so a client reads the run itself.
 - `finishServers` requests the scans, hands them over (stored, final message again) and schedules the restores before refreshing playlists: a playlist sync polls servers for moved files they list only once asked to scan.
 
@@ -80,8 +82,11 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - NAS index folders (`@eaDir`, `.@__thumb`) and ignorable entries left at both ends of a merge never fail a folder, unless an entry carries a video id and that video really stayed: otherwise every Synology move would end partial.
 - After a merge that leaves the source folder on disk, rows under it whose files are all gone from it are rebased to the destination, or those deleted and missing rows would keep the main folder in use.
 - Channels, playlists and the default folder naming the main folder switch to the target before folders move; a failed config write puts the rows and the in-memory default back, so a retry does not read the switch as done.
-- The TV shows folder is created only once nothing uses the main folder. `subfolderModule.create` skips its lock check only for this create (`reorganizing: true`), because the run holds the lock then.
+- The target is the user's name (`change.target`) or `chooseTarget`'s, stored in `detail.target`; Retry and recovery read it and never choose again, since a fresh choice after a move into a named folder would be `Videos`.
+- `checkedTarget` refuses `##ROOT##` and `##USE_GLOBAL_DEFAULT##` itself: `validateSubFolderName` accepts both sentinels, and settings switched to one would still name the main folder.
+- The TV shows folder is created only when the move names one, and only once nothing uses the main folder. `subfolderModule.create` skips its lock check only for this create (`reorganizing: true`), because the run holds the lock then.
 - The library edits use `detail.servers`, recorded before files first move and carried to a Retry: a check made afterwards can read a stale item, sampled before a server rescans, as a folder mounted at the downloads folder.
+- A run without a TV shows folder makes no library check before files move (up to 30 s under the lock) and lists no library edits: a library on the whole downloads folder still shows the Videos folder.
 - Each library edit lists every Videos folder, the target first: narrowing a library on the whole downloads folder to the target alone would drop the other Videos folders from it.
 - `detail.destinations` and `looseVideos` cover only the run's own part, read from the rows' paths afterwards; the result uses them only when they add up to `moved` and `videos`, which a resumed run's earlier part breaks.
 
@@ -126,3 +131,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - Media server menu names in a move's steps come only from `shared/LibraryCheck/serverMenus.ts` and `libraryTypes.ts`, never from memory; the media server docs quote them, so the app and the docs give the same steps.
 - A waiting watch state restore is read again every 30 s only where its lines show (`refreshWatchRestores`, default off; `useReorganizeSummary`): no socket message announces a restore, and `ChannelTvSection` mounts `useReorganizeRun` without them.
 - The run's refresh pauses while one of its library edits reads To do: its read would show the edit done, and Check again would then find no transition and never ask the server to scan.
+- The review starts a move only from a preview that answers the change on screen (`current`) and posts that preview's echoed `change`: a kept preview may answer an earlier Videos folder name, and the echo carries the server's spelling.
+- The review sends `target` only for a name other than the server's choice (`folderKey`), never null: the route refuses null, and an absent target keeps the server's own choice (`Videos 2` beside a TV `__Videos`).
+- The main folder review asks one library check of every folder, so a Videos folder name change never asks the media servers again; its steps filter that check to the folders the move fills.
+- A main folder move without a TV shows folder stays allowed while only settings name the main folder (`mainFolderNamedBySettings`): the move is what switches them, so `needed` false alone never disables it.

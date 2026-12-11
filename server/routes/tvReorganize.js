@@ -14,14 +14,16 @@ const RUN_STATUS_RUNNING = 'running';
 const isFolderName = (value) => typeof value === 'string' && value.length <= MAX_FOLDER_NAME_LENGTH;
 const isListOfAtMost = (max) => (value) => Array.isArray(value) && value.length <= max;
 
-// The fields a change may carry, each with its check; subFolder alone may be
-// null. A title show change's shows and overrides are checked in full by the
-// runner (the same rules as a direct save).
+// The fields a change may carry, each with its check; subFolder and tvFolder
+// (a main folder move without a TV shows folder) alone may be null. A title
+// show change's shows and overrides are checked in full by the runner (the
+// same rules as a direct save).
 const CHANGE_FIELDS = {
   channelId: (value) => typeof value === 'string' && value.length <= MAX_CHANNEL_ID_LENGTH,
   layout: (value) => LAYOUTS.includes(value),
   folder: isFolderName,
-  tvFolder: isFolderName,
+  tvFolder: (value) => value === null || isFolderName(value),
+  target: isFolderName,
   subFolder: (value) => value === null || isFolderName(value),
   shows: isListOfAtMost(MAX_TITLE_SHOWS),
   overrides: isListOfAtMost(MAX_TITLE_OVERRIDES),
@@ -98,7 +100,7 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    * /api/tv/reorganize/preview:
    *   post:
    *     summary: Preview a move of downloaded files
-   *     description: What a change would move, without moving anything. The change is a channel switching between Videos and TV show (channelId with layout and optional folder, or with subFolder), a change to a TV channel's title shows (channelId with shows, the channel's whole list of shows after the change, and optional overrides, its episode assignments) or the main folder move (tvFolder). The answer's change is the resolved change to send when starting the move. Limited to 60 requests a minute.
+   *     description: What a change would move, without moving anything. The change is a channel switching between Videos and TV show (channelId with layout and optional folder, or with subFolder), a change to a TV channel's title shows (channelId with shows, the channel's whole list of shows after the change, and optional overrides, its episode assignments) or the main folder move (optional tvFolder, the TV shows folder created once the main folder is empty, none when absent, null or empty; optional target, the Videos folder the videos move into, chosen by Youtarr when absent). The answer's change is the resolved change to send when starting the move. Limited to 60 requests a minute.
    *     tags: [TV Shows]
    *     requestBody:
    *       required: true
@@ -116,7 +118,8 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    *                   channelId: { type: string, maxLength: 64 }
    *                   layout: { type: string, enum: [videos, tv] }
    *                   folder: { type: string, maxLength: 100 }
-   *                   tvFolder: { type: string, maxLength: 100 }
+   *                   tvFolder: { type: string, nullable: true, maxLength: 100, description: 'mainFolder only: the TV shows folder to create; absent, null or empty for none' }
+   *                   target: { type: string, maxLength: 100, description: 'mainFolder only: the Videos folder the videos move into; absent for Youtarr''s choice (Videos)' }
    *                   subFolder: { type: string, nullable: true, maxLength: 100 }
    *                   shows: { type: array, maxItems: 50, items: { type: object } }
    *                   overrides: { type: array, maxItems: 100, items: { type: object } }
@@ -162,7 +165,8 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    *                   channelId: { type: string, maxLength: 64 }
    *                   layout: { type: string, enum: [videos, tv] }
    *                   folder: { type: string, maxLength: 100 }
-   *                   tvFolder: { type: string, maxLength: 100 }
+   *                   tvFolder: { type: string, nullable: true, maxLength: 100, description: 'mainFolder only: the TV shows folder to create; absent, null or empty for none' }
+   *                   target: { type: string, maxLength: 100, description: 'mainFolder only: the Videos folder the videos move into; absent for Youtarr''s choice (Videos)' }
    *                   subFolder: { type: string, nullable: true, maxLength: 100 }
    *                   shows: { type: array, maxItems: 50, items: { type: object } }
    *                   overrides: { type: array, maxItems: 100, items: { type: object } }
@@ -207,7 +211,7 @@ function createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHo
    * /api/tv/reorganize/runs/{runId}:
    *   get:
    *     summary: Get a move
-   *     description: A move with its counts, its failures, the watch state restore progress of its videos and, for a main folder move that is no longer running, the media server library edits it leaves (each one reads that server's libraries, so they are left out while the move runs).
+   *     description: A move with its counts, its failures, the watch state restore progress of its videos and, for a main folder move that is no longer running, the media server library edits it leaves (none for a move without a TV shows folder; each one reads that server's libraries, so they are left out while the move runs).
    *     tags: [TV Shows]
    *     parameters:
    *       - in: path

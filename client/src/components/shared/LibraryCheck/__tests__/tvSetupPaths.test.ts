@@ -1,4 +1,4 @@
-import { MAIN_FOLDER_IN_USE_STEP, detectSetup, setupLines, tvFolderSteps } from '../tvSetupPaths';
+import { MAIN_FOLDER_IN_USE_STEP, detectSetup, isMainFolderInUse, setupLines, tvFolderSteps } from '../tvSetupPaths';
 import type { LibraryFolder } from '../../../../types/tvShows';
 import type { LibraryCheckResponse } from '../../../../types/libraryCheck';
 
@@ -31,23 +31,42 @@ describe('tvSetupPaths', () => {
     expect(setupLines(setup)).toContain('1 TV shows folder: __Shows.');
   });
 
-  test('main folder in use gives the single step that starts with the move, keeping the Add TV shows folder button', () => {
-    const steps = tvFolderSteps(detectSetup(folders, check(true), servers));
-    expect(steps.youtarr).toEqual([{ text: MAIN_FOLDER_IN_USE_STEP, action: 'addTvFolder', actionLabel: 'Add TV shows folder' }]);
+  test('main folder in use gives no steps: the main folder move comes first', () => {
+    expect(tvFolderSteps(detectSetup(folders, check(true), servers))).toEqual({ youtarr: [], servers: [] });
     expect(MAIN_FOLDER_IN_USE_STEP).toBe('Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with '
       + 'moving them into a Videos folder; you review the move first.');
   });
 
-  test('main folder in use lists no media server steps, only when they will appear', () => {
-    const steps = tvFolderSteps(detectSetup(folders, check(true), servers));
-    expect(steps.servers).toEqual([]);
-    expect(steps.serversLater).toBe('The steps for your media servers are shown when the move has finished.');
+  describe('isMainFolderInUse', () => {
+    test.each([
+      ['the default folder', { isDefault: true }],
+      ['a channel', { channels: 1 }],
+      ['a playlist', { playlists: 1 }],
+      ['folders holding videos', { hasFiles: true }],
+      ['videos on record', { fileCount: 2 }],
+    ])('is true while %s uses the main folder', (_label, extra: Partial<LibraryFolder>) => {
+      expect(isMainFolderInUse([f('', extra), f('Kids', { channels: 1 })])).toBe(true);
+    });
+
+    test("follows the server's inUse on the main folder when it is sent", () => {
+      expect(isMainFolderInUse([f('', { inUse: true }), f('Kids', { isDefault: true, channels: 1 })])).toBe(true);
+      expect(isMainFolderInUse([f('', { inUse: false, isDefault: true, channels: 2 }), f('Kids')])).toBe(false);
+    });
+
+    test('is false for an empty main folder, and without one', () => {
+      expect(isMainFolderInUse([f(''), f('Kids', { isDefault: true, channels: 1, fileCount: 3 })])).toBe(false);
+      expect(isMainFolderInUse([f('Kids', { channels: 1 })])).toBe(false);
+    });
   });
 
-  test('a TV shows folder that can be added gets the media server steps and no later note', () => {
+  test("the server's inUse decides the steps too", () => {
+    expect(tvFolderSteps(detectSetup([f('', { inUse: true }), f('Kids', { channels: 1 })], check(false), servers)))
+      .toEqual({ youtarr: [], servers: [] });
+  });
+
+  test('a TV shows folder that can be added gets the media server steps', () => {
     const steps = tvFolderSteps(detectSetup([f('', { isDefault: false }), f('Kids', { channels: 1 })], check(false), servers));
     expect(steps.servers.map((group) => group.name)).toEqual(['Jellyfin']);
-    expect(steps.serversLater).toBeNull();
   });
 
   test('otherwise Youtarr has two steps, the first adds a TV shows folder and the second says a switch moves downloads', () => {

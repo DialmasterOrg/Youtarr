@@ -75,6 +75,26 @@ async function checkedTvFolder(value) {
   return name;
 }
 
+// A main folder move without a TV shows folder leaves it out, or sends null or ''.
+const noTvFolder = (value) => value === undefined || value === null || value === '';
+
+// The Videos folder a change names, in an existing folder's own spelling;
+// undefined when it names none (the move chooses). Throws 400 for an invalid
+// name or a TV shows folder's (subfolderModule's LAYOUT_FIXED sentence).
+async function checkedTarget(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name) return undefined;
+  const validation = validateSubFolderName(name);
+  if (!validation.valid || name === ROOT_SENTINEL || name === GLOBAL_DEFAULT_SENTINEL) {
+    throw requestError(validation.error || 'Invalid subfolder name', 400);
+  }
+  const folder = (await existingFolderNames()).find((existing) => folderKey(existing) === folderKey(name)) || name;
+  if (libraryLayouts.isTvFolder(folder)) {
+    throw requestError(`${buildSubfolderSegment(folder)} already exists as a TV shows folder. A folder's type cannot be changed.`, 400);
+  }
+  return folder;
+}
+
 function assertNotTarget(tvFolder, target) {
   if (folderKey(tvFolder) === folderKey(target)) {
     throw requestError(`${buildSubfolderSegment(target)} is the Videos folder the main folder moves into. `
@@ -207,9 +227,9 @@ async function videosFoldersWith(target) {
 // The Videos folders other than the target that the move's directories join
 // (a channel saved in __Kids with older videos in the main folder), from the
 // plan read before the move. None when the plan cannot be read.
-async function joinedFolders(tvFolder) {
+async function joinedFolders(tvFolder, target) {
   try {
-    const plan = await planMainFolderMove({ tvFolder });
+    const plan = await planMainFolderMove({ tvFolder, target });
     return (plan.joins || []).map((join) => join.destination);
   } catch (err) {
     logger.warn({ err }, 'Could not read where the main folder move puts each folder; only the main folder and the target are scanned');
@@ -279,33 +299,36 @@ function editState(libraries, recorded) {
 }
 
 /**
- * The TV shows folder a main folder change names and the Videos folder the
- * move puts everything into.
- * @param {{tvFolder: string}} change
- * @returns {Promise<{target: string, tvFolder: string}>} Throws 400 (err.status)
+ * The TV shows folder a main folder change names (null for none) and the
+ * Videos folder the move puts everything into: the one it names, else the
+ * move's own choice.
+ * @param {{tvFolder?: string|null, target?: string}} change
+ * @returns {Promise<{target: string, tvFolder: string|null}>} Throws 400 (err.status)
  */
 async function resolveMainFolderChange(change) {
-  const tvFolder = await checkedTvFolder(change.tvFolder);
-  const { name: target } = await chooseTarget();
-  assertNotTarget(tvFolder, target);
+  const tvFolder = noTvFolder(change.tvFolder) ? null : await checkedTvFolder(change.tvFolder);
+  const target = (await checkedTarget(change.target)) || (await chooseTarget()).name;
+  if (tvFolder) assertNotTarget(tvFolder, target);
   return { target, tvFolder };
 }
 
 /**
  * What the main folder move would do now.
- * @param {{tvFolder: string}} change
+ * @param {{tvFolder?: string|null, target?: string}} change
  * @returns {Promise<Object>} Preview (blocked: null; the runner sets it). Throws 400 (err.status)
  */
 async function previewMainFolder(change) {
-  const tvFolder = await checkedTvFolder(change.tvFolder);
-  const plan = await planMainFolderMove({ tvFolder });
-  assertNotTarget(tvFolder, plan.target);
+  const tvFolder = noTvFolder(change.tvFolder) ? null : await checkedTvFolder(change.tvFolder);
+  const target = await checkedTarget(change.target);
+  if (tvFolder && target) assertNotTarget(tvFolder, target);
+  const plan = await planMainFolderMove(target ? { tvFolder, target } : { tvFolder });
+  if (tvFolder) assertNotTarget(tvFolder, plan.target);
   const rows = await mainFolderRows();
   return {
     kind: KIND_MAIN_FOLDER,
     label: runStore.MAIN_FOLDER_LABEL,
     needed: plan.totals.directories > 0 || plan.rootFiles > 0,
-    change: { kind: KIND_MAIN_FOLDER, tvFolder },
+    change: { kind: KIND_MAIN_FOLDER, tvFolder, ...(target ? { target: plan.target } : {}) },
     totals: plan.totals,
     items: [],
     itemsMore: 0,
@@ -331,7 +354,7 @@ const countsOf = ({ total, done, failures }) => ({ total, moved: done - failures
  * @param {Object} params
  * @param {Object} params.run - reorganize_runs row
  * @param {string} params.target - The Videos folder everything moves into
- * @param {string} params.tvFolder - The TV shows folder the move ends by creating
+ * @param {string|null} params.tvFolder - The TV shows folder the move ends by creating; null for none
  * @param {function(Object): Promise<void>} params.onProgress - Called with { total, moved, failed }
  * @param {function(number[]): Promise<void>} params.holdWatchState - Holds the watch state of
  *   videos about to move; called before any file moves
@@ -349,13 +372,14 @@ async function runMainFolder({ run, target, tvFolder, onProgress, holdWatchState
   let joined = [];
   try {
     await holdWatchState(held.map((row) => row.id));
-    // Recorded once, before files first move; a resumed run keeps them.
+    // Recorded once, before files first move; a resumed run keeps them. Only
+    // the library edits read them, and a run without a TV shows folder has none.
     const detail = runStore.detailOf(run);
     const before = {};
-    if (!Array.isArray(detail.servers)) before.servers = await recordServers();
+    if (tvFolder && !Array.isArray(detail.servers)) before.servers = await recordServers();
     if (!Number.isInteger(detail.videosAtStart)) before.videosAtStart = held.filter((row) => !row.removed).length;
     if (Object.keys(before).length > 0) await runStore.mergeDetail(run, before);
-    joined = await joinedFolders(tvFolder);
+    joined = await joinedFolders(tvFolder, target);
     result = await runMainFolderMove({
       target,
       tvFolder,
@@ -434,14 +458,16 @@ async function unitsLeftInMainFolder() {
 /**
  * The library edits a finished main folder move asks for, from what each
  * server showed before the move: one per library located at the downloads
- * folder, `done` once that server no longer has it there.
+ * folder, `done` once that server no longer has it there. None for a move
+ * without a TV shows folder: a library on the whole downloads folder still
+ * shows the Videos folder.
  * @param {Object} run - Run
  * @returns {Promise<Array<{serverType, serverName, downloadsPath, libraryId, libraryName, location,
  *   state: 'todo'|'done'|'unknown', videosFolders: string[]}>>} videosFolders: the folders the
  *   narrowed library must show, the target first
  */
 async function libraryEdits(run) {
-  const servers = run && run.kind === KIND_MAIN_FOLDER && run.detail && Array.isArray(run.detail.servers)
+  const servers = run && run.kind === KIND_MAIN_FOLDER && run.detail && run.detail.tvFolder && Array.isArray(run.detail.servers)
     ? run.detail.servers
     : [];
   const recorded = servers.filter((server) => Array.isArray(server.rootLibraries) && server.rootLibraries.length > 0);

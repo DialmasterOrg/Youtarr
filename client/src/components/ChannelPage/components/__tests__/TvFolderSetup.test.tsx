@@ -83,20 +83,74 @@ describe('TvFolderSetup', () => {
     expect(screen.queryByText(/That move starts/)).not.toBeInTheDocument();
   });
 
-  test('names where the move starts when videos still sit in the main folder, with a link to that page', async () => {
-    const refusal =
-      'Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.';
-    render(
-      <MemoryRouter>
-        <TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError(refusal, 'MAIN_FOLDER_IN_USE'))} onSwitch={jest.fn()} />
-      </MemoryRouter>
-    );
+  describe('while the main folder is in use', () => {
+    const MOVE_FIRST = 'Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with moving them into a '
+      + 'Videos folder; you review the move first.';
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+    const renderInUse = (props: Partial<React.ComponentProps<typeof TvFolderSetup>> = {}) => {
+      const createSubfolder = jest.fn();
+      render(
+        <MemoryRouter>
+          <TvFolderSetup createSubfolder={createSubfolder} onSwitch={jest.fn()} mainFolderInUse {...props} />
+        </MemoryRouter>
+      );
+      return { createSubfolder };
+    };
 
-    expect(await screen.findByText(refusal)).toBeInTheDocument();
-    expect(screen.getByText('That move starts on the Library folders page: Settings > Library folders > Add folder.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Library folders' })).toHaveAttribute('href', '/settings/library');
+    test('keeps the heading and says, in the neutral tone, that the move comes first', () => {
+      renderInUse();
+      expect(screen.getByText('Set up a TV shows folder')).toBeInTheDocument();
+      const note = screen.getByRole('status');
+      expect(note).toHaveTextContent(MOVE_FIRST);
+      expect(note).toHaveClass('text-info');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('links Start using TV shows to the Library folders page, which opens it', () => {
+      renderInUse();
+      expect(screen.getByRole('link', { name: 'Start using TV shows' })).toHaveAttribute('href', '/settings/library?start=tv');
+    });
+
+    test('offers no name field and no Create TV shows folder', () => {
+      renderInUse();
+      expect(screen.queryByLabelText('Folder name')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create TV shows folder' })).not.toBeInTheDocument();
+      expect(screen.queryByText('TV shows are saved in a folder of their own. Create one to switch this channel to it.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Open Library folders' })).not.toBeInTheDocument();
+    });
+
+    test('a create refused because the main folder is in use turns the form into the same text and link', async () => {
+      const refusal =
+        'Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.';
+      render(
+        <MemoryRouter>
+          <TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError(refusal, 'MAIN_FOLDER_IN_USE'))} onSwitch={jest.fn()} />
+        </MemoryRouter>
+      );
+
+      await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+
+      expect(await screen.findByRole('link', { name: 'Start using TV shows' })).toHaveAttribute('href', '/settings/library?start=tv');
+      expect(screen.getByRole('status')).toHaveTextContent(MOVE_FIRST);
+      expect(screen.queryByText(refusal)).not.toBeInTheDocument();
+      expect(screen.queryByText(/That move starts/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Open Library folders' })).not.toBeInTheDocument();
+    });
+
+    test('that refusal is reported to the section once', async () => {
+      const onMainFolderInUse = jest.fn();
+      render(
+        <MemoryRouter>
+          <TvFolderSetup createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError('In use.', 'MAIN_FOLDER_IN_USE'))}
+            onSwitch={jest.fn()} onMainFolderInUse={onMainFolderInUse} />
+        </MemoryRouter>
+      );
+
+      await userEvent.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+
+      await screen.findByRole('link', { name: 'Start using TV shows' });
+      expect(onMainFolderInUse).toHaveBeenCalledTimes(1);
+    });
   });
 
   test('shows the server message when the switch is refused', async () => {

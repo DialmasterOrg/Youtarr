@@ -6,6 +6,7 @@
  */
 
 const configModule = require('../configModule');
+const logger = require('../../logger');
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('../filesystem/constants');
 const { resolveEffectiveSubfolder } = require('../filesystem/pathBuilder');
 const { cleanupOrphanShowFolder } = require('../filesystem/showFolderCleanup');
@@ -16,6 +17,7 @@ const showStore = require('./showStore');
 const titleShowStore = require('./titleShowStore');
 const channelFolders = require('./channelFolders');
 const { videosFolderProblem } = require('./folderChoice');
+const { describeMainFolderUse } = require('./mainFolder');
 const { KIND_CHANNEL, REORGANIZE_REQUIRED_CODE } = require('../reorganize/constants');
 
 const MESSAGES = {
@@ -206,6 +208,19 @@ async function resolveLayoutTarget({ channel, layout, folder }) {
   return resolveVideosTarget(channel, folder);
 }
 
+// Whether adding a TV shows folder would be refused because videos are saved
+// in the main folder (subfolderModule.create's MAIN_FOLDER_IN_USE). Asked
+// only while no TV shows folder exists; false when it cannot be read.
+async function mainFolderInUse() {
+  if (libraryLayouts.hasTvFolders()) return false;
+  try {
+    return (await describeMainFolderUse()).inUse === true;
+  } catch (err) {
+    logger.warn({ err }, 'Could not check whether videos are saved in the main folder');
+    return false;
+  }
+}
+
 /**
  * A channel's TV state for Channel Settings.
  * @param {Object} channel - channels row
@@ -215,9 +230,10 @@ async function resolveLayoutTarget({ channel, layout, folder }) {
  */
 async function getChannelTvState(channel, { reorganize } = {}) {
   const tvFolder = channelFolders.channelTvFolder(channel);
-  const [show, hasDownloads] = await Promise.all([
+  const [show, hasDownloads, mainFolderBlocksTv] = await Promise.all([
     tvFolder ? showStore.findChannelShow(channel.channel_id) : null,
     channelFolders.channelHasDownloads(channel),
+    mainFolderInUse(),
   ]);
   return {
     layout: tvFolder ? LAYOUT_TV : LAYOUT_VIDEOS,
@@ -235,6 +251,7 @@ async function getChannelTvState(channel, { reorganize } = {}) {
     defaultFolder: configModule.getDefaultSubfolder() || '',
     hasDownloads,
     canSwitch: reorganize ? !reorganize.running : true,
+    mainFolderInUse: mainFolderBlocksTv,
     ...(reorganize ? { reorganize } : {}),
   };
 }

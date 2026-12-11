@@ -77,6 +77,35 @@ describe('TV reorganize routes', () => {
       expect(reorganizeRunner.preview).not.toHaveBeenCalled();
     });
 
+    test('passes a main folder change\'s Videos folder name on', async () => {
+      const change = { kind: 'mainFolder', tvFolder: 'TV Shows', target: 'Media' };
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change });
+      expect(res.status).toBe(200);
+      expect(reorganizeRunner.preview).toHaveBeenCalledWith(change);
+    });
+
+    test.each([
+      ['absent', { kind: 'mainFolder' }],
+      ['null', { kind: 'mainFolder', tvFolder: null }],
+      ['empty', { kind: 'mainFolder', tvFolder: '' }],
+    ])('passes a main folder change without a TV shows folder (%s) on', async (label, change) => {
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change });
+      expect(res.status).toBe(200);
+      expect(reorganizeRunner.preview).toHaveBeenCalledWith(change);
+    });
+
+    test.each([
+      ['a numeric target', { kind: 'mainFolder', tvFolder: 'TV Shows', target: 5 }],
+      ['a 101 character target', { kind: 'mainFolder', target: 'x'.repeat(101) }],
+      ['a null target', { kind: 'mainFolder', target: null }],
+      ['a numeric tvFolder', { kind: 'mainFolder', tvFolder: 5 }],
+    ])('returns 400 for %s', async (name, change) => {
+      const res = await request(app).post('/api/tv/reorganize/preview').send({ change });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toEqual(expect.any(String));
+      expect(reorganizeRunner.preview).not.toHaveBeenCalled();
+    });
+
     test('names the three kinds when the kind is unknown', async () => {
       const res = await request(app).post('/api/tv/reorganize/preview').send({ change: { kind: 'folderLayout', channelId: 'UC1' } });
       expect(res.status).toBe(400);
@@ -131,6 +160,20 @@ describe('TV reorganize routes', () => {
     test('returns 400 for an invalid change without reaching the runner', async () => {
       const res = await request(app).post('/api/tv/reorganize').send({ change: [] });
       expect(res.status).toBe(400);
+      expect(reorganizeRunner.start).not.toHaveBeenCalled();
+    });
+
+    test('starts a main folder move with a named Videos folder and no TV shows folder', async () => {
+      const change = { kind: 'mainFolder', tvFolder: null, target: 'Media' };
+      const res = await request(app).post('/api/tv/reorganize').send({ change });
+      expect(res.status).toBe(202);
+      expect(reorganizeRunner.start).toHaveBeenCalledWith(change);
+    });
+
+    test('returns 400 for an over-long target without reaching the runner', async () => {
+      const res = await request(app).post('/api/tv/reorganize').send({ change: { kind: 'mainFolder', target: 'x'.repeat(101) } });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'change.target is not valid' });
       expect(reorganizeRunner.start).not.toHaveBeenCalled();
     });
 
@@ -203,6 +246,16 @@ describe('TV reorganize routes', () => {
       expect(res.status).toBe(200);
       expect(res.body.libraryEdits).toEqual([{ folder: 'Videos' }]);
       expect(reorganizeRunner.libraryEdits).toHaveBeenCalledWith(run);
+    });
+
+    test('answers an empty libraryEdits for a main folder run without a TV shows folder', async () => {
+      const run = { id: 9, kind: 'mainFolder', scope: '', status: 'completed', detail: { target: 'Videos', tvFolder: null } };
+      reorganizeRunner.getRun.mockResolvedValueOnce(run);
+      reorganizeRunner.libraryEdits.mockResolvedValueOnce([]);
+      const res = await request(app).get('/api/tv/reorganize/runs/9');
+      expect(res.status).toBe(200);
+      expect(res.body.libraryEdits).toEqual([]);
+      expect(res.body.detail.tvFolder).toBeNull();
     });
 
     test('leaves libraryEdits out while a main folder run is running', async () => {

@@ -1,16 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress } from '../../ui';
-import type { ReorganizeChange, ReorganizeRun } from '../../../types/reorganize';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, TextField } from '../../ui';
+import type { ReorganizeChange, ReorganizePreview, ReorganizeRun } from '../../../types/reorganize';
 import { serverErrorMessage } from '../../../utils/requestError';
+import { useMainFolderTarget } from './hooks/useMainFolderTarget';
 import { useReorganizePreview } from './hooks/useReorganizePreview';
 import { useStartReorganize } from './hooks/useStartReorganize';
 import { useReorganizeRun } from './hooks/useReorganizeRun';
 import { useScanAfterRunCheck } from '../../../hooks/useScanAfterCheck';
 import ReorganizePreviewBody from './ReorganizePreviewBody';
 import ReorganizeRunBody from './ReorganizeRunBody';
-import { MAIN_FOLDER_TITLE, applyLabel, dialogTitle, runTitle } from './reorganizeText';
+import { MAIN_FOLDER_TITLE, applyLabel, dialogTitle, mainFolderNamedBySettings, runTitle } from './reorganizeText';
 
 const REVIEW_TITLE = 'Review the move';
+const BAD_REQUEST = 400;
 const APPLY_FAILED_MESSAGE = 'Failed to start the move';
 const RETRY_FAILED_MESSAGE = 'Failed to retry the move';
 
@@ -46,6 +48,8 @@ function ReorganizeDialog({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // The move button keeps its label while a refused Videos folder name leaves no preview.
+  const [labelPreview, setLabelPreview] = useState<ReorganizePreview | null>(null);
   const reported = useRef(new Set<number>());
   // A ref, not state, so a double click cannot run beforeApply twice.
   const applyingRef = useRef(false);
@@ -58,10 +62,22 @@ function ReorganizeDialog({
     setRunId(open ? initialRunId : null);
     setApplyError(null);
     setRetryError(null);
+    setLabelPreview(null);
   }
 
   const reviewing = open && runId === null;
-  const { preview, loading, error: previewError } = useReorganizePreview(token, change, { enabled: reviewing });
+  const target = useMainFolderTarget(change, open);
+  const { preview, current, loading, error: failure, errorStatus } = useReorganizePreview(token, target.change, {
+    enabled: reviewing, keepWhileReloading: change?.kind === 'mainFolder',
+  });
+  target.learn(preview);
+  if (preview && preview !== labelPreview) setLabelPreview(preview);
+  // While typing has not rested, an answer is about an earlier name: show none. A 400 while the change names a
+  // Videos folder of the user's refuses that name: it goes under the field; any other failure above the review.
+  const previewError = target.pending ? null : failure;
+  const targetError = previewError && target.named && errorStatus === BAD_REQUEST ? previewError : null;
+  // The folder the move uses, in the server's spelling once the review answers the name on screen.
+  const usedFolder = !target.pending && current && preview?.kind === 'mainFolder' ? preview.mainFolder.target : target.folderName;
   const { start, starting } = useStartReorganize(token);
   const runState = useReorganizeRun(token, open ? runId : null, { refreshWatchRestores: true });
   const { run } = runState;
@@ -73,8 +89,16 @@ function ReorganizeDialog({
     onFinished?.(run);
   }, [run, onFinished]);
 
+  const startingMove = applying || starting;
+  // The server starts a main folder move with nothing to move: without a TV shows folder to create, only this stops
+  // it. A main folder still named by settings has its switch to do, even with no video to move.
+  const nothingToMove = preview?.kind === 'mainFolder' && !preview.change.tvFolder && !preview.needed
+    && !mainFolderNamedBySettings(preview.mainFolder);
+  // Only a preview of the change on screen may start: a kept one answers an earlier Videos folder name.
+  const canApply = Boolean(preview) && current && !loading && !target.pending && !preview?.blocked && !nothingToMove && !startingMove;
+
   const apply = async () => {
-    if (!preview || applyingRef.current) return;
+    if (!preview || !canApply || applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     setApplyError(null);
@@ -84,7 +108,7 @@ function ReorganizeDialog({
       const started = await start(preview.change);
       onStarted?.(started.runId, preview.change);
       // A channel with nothing to move: the switch is saved and there is nothing to follow. A main
-      // folder move always runs: it creates the TV shows folder, and its result has the steps. A
+      // folder move always runs: it may create the TV shows folder, and its result has the steps. A
       // change to a channel's shows always runs too, even when no video can move: the run saves it.
       if (preview.kind === 'channel' && !preview.needed) onClose();
       else setRunId(started.runId);
@@ -107,8 +131,7 @@ function ReorganizeDialog({
   };
 
   const reviewTitle = preview ? dialogTitle(preview) : (change?.kind === 'mainFolder' ? MAIN_FOLDER_TITLE : REVIEW_TITLE);
-  const startingMove = applying || starting;
-  const canApply = Boolean(preview) && !loading && !preview?.blocked && !startingMove;
+  const buttonPreview = preview ?? (target.shown ? labelPreview : null);
   // Closing while the move starts would leave it starting with nothing said.
   const closeUnlessStarting = () => {
     if (!startingMove) onClose();
@@ -120,8 +143,15 @@ function ReorganizeDialog({
       <DialogContent>
         {reviewing ? (
           <div className="flex flex-col gap-3 pt-1">
+            {target.shown && (
+              <div className="max-w-sm">
+                <TextField label="Videos folder name" value={target.value} onChange={(event) => target.setValue(event.target.value)}
+                  size="small" fullWidth disabled={startingMove} error={Boolean(targetError)}
+                  helperText={targetError ?? `Your videos move into __${usedFolder}.`} />
+              </div>
+            )}
             {loading && !preview && <LinearProgress />}
-            {previewError && <Alert severity="error">{previewError}</Alert>}
+            {previewError && !targetError && <Alert severity="error">{previewError}</Alert>}
             {preview?.blocked && <Alert severity="warning">{preview.blocked.message}</Alert>}
             {applyError && <Alert severity="error">{applyError}</Alert>}
             {preview && <ReorganizePreviewBody preview={preview} token={token} />}
@@ -148,9 +178,9 @@ function ReorganizeDialog({
         {reviewing ? (
           <>
             <Button variant="outlined" onClick={closeUnlessStarting} disabled={startingMove}>Cancel</Button>
-            {preview && (
+            {buttonPreview && (
               <Button variant="contained" onClick={() => { void apply(); }} disabled={!canApply} loading={startingMove}>
-                {applyLabel(preview)}
+                {applyLabel(buttonPreview)}
               </Button>
             )}
           </>

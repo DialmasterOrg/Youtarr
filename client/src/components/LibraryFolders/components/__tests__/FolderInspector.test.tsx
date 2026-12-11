@@ -1,8 +1,8 @@
 import React from 'react';
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FolderInspector } from '../FolderInspector';
-import { folder, makePageValue, renderInPage } from '../../__tests__/renderPage';
+import { folder, inPage, makePageValue, renderInPage } from '../../__tests__/renderPage';
 import { useLibraryFolderDetail } from '../../hooks/useLibraryFolderDetail';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 
@@ -71,6 +71,45 @@ describe('FolderInspector', () => {
     renderInPage(<FolderInspector folder={folder('', { isDefault: true })} />,
       { value: makePageValue({ summary: { activeRun: null, lastMainFolderRun: null, watchState: [] } }) });
     expect(screen.queryByRole('button', { name: 'View the last move' })).not.toBeInTheDocument();
+  });
+
+  describe('the main folder notice', () => {
+    const NOTICE = 'Videos are saved directly in the downloads folder';
+
+    test('shows on the main folder while it is in use, under the header and above the servers', () => {
+      const main = folder('', { channels: 2 });
+      const { container } = renderInPage(<FolderInspector folder={main} />, { value: makePageValue({ folders: [main, folder('Kids')] }) });
+      expect(screen.getByRole('region', { name: NOTICE })).toBeInTheDocument();
+      const text = container.textContent ?? '';
+      expect(text.indexOf('Main folder')).toBeLessThan(text.indexOf(NOTICE));
+      expect(text.indexOf(NOTICE)).toBeLessThan(text.indexOf('media servers'));
+    });
+
+    test('is absent while the main folder is empty', () => {
+      const main = folder('');
+      renderInPage(<FolderInspector folder={main} />, { value: makePageValue({ folders: [main, folder('Kids', { isDefault: true, channels: 1 })] }) });
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    });
+
+    test('after a move from the notice that emptied the main folder, closing the move dialog focuses the panel heading', async () => {
+      const used = folder('', { channels: 2 });
+      const value = makePageValue({ folders: [used, folder('Kids')] });
+      const { rerender } = renderInPage(<FolderInspector folder={used} />, { value });
+      await userEvent.click(screen.getByRole('button', { name: 'Move into a Videos folder' }));
+      const [, options] = (value.reviewMainFolderMove as jest.Mock).mock.calls[0];
+
+      const emptied = folder('');
+      rerender(inPage(<FolderInspector folder={emptied} />, { ...value, folders: [emptied, folder('Kids', { isDefault: true, channels: 2 })] }));
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+      act(() => options.onCloseAutoFocus(new Event('close', { cancelable: true })));
+
+      expect(screen.getByRole('heading', { name: 'Main folder' })).toHaveFocus();
+    });
+
+    test('is never on a subfolder, even while the main folder is in use', () => {
+      renderInPage(<FolderInspector folder={folder('Kids')} />, { value: makePageValue({ folders: [folder('', { isDefault: true }), folder('Kids')] }) });
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    });
   });
 
   test('a subfolder never links the main folder move', () => {

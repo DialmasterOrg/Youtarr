@@ -13,7 +13,7 @@ import { FolderPathsStep, OwnPathsEditStep } from './CopyPathButton';
 import WatchRestoreLines from './WatchRestoreLines';
 import {
   CLOSE_NOTE, EDIT_STATE_LABELS, GENERIC_SCAN_STEP, OWN_PATH_CAVEAT, RUN_STEPS_HEADING, failureLine, libraryEditLine,
-  moreLine, progressLine, resultLines, scanLine, staysLine,
+  moreLine, progressLine, resultLines, scanLine, staysLine, tvFolderAsked,
 } from './reorganizeText';
 
 const GENERIC_SERVERS: SetupServer[] = ['plex', 'jellyfin', 'emby', 'kodi'];
@@ -129,7 +129,8 @@ function ReorganizeRunBody({ run, token, onRetry, retrying, onCheckAgain, scanFo
   const { detail } = run;
   const canRetry = run.status === 'partial' || run.status === 'failed';
   const mainFolder = run.kind === 'mainFolder';
-  const showSteps = mainFolder && (run.status === 'completed' || detail.tvFolderCreated === true);
+  // Without a TV shows folder a library on the whole downloads folder keeps showing the videos: no steps.
+  const showSteps = mainFolder && tvFolderAsked(run) && (run.status === 'completed' || detail.tvFolderCreated === true);
   return (
     <div className="flex flex-col gap-3">
       <Alert severity={SEVERITY[run.status]}>

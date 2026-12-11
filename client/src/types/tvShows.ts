@@ -38,6 +38,8 @@ export interface LibraryFolder {
   deletable?: boolean;
   /** include=files: downloaded videos whose file sits in this folder */
   fileCount?: number;
+  /** Main folder only: something still uses it (channels or playlists naming it, the default folder, downloads); missing from older servers */
+  inUse?: boolean;
 }
 
 export interface LibraryFoldersResponse {
@@ -130,6 +132,8 @@ export interface ChannelTvState {
   hasDownloads: boolean;
   /** The server sends false only while a move covers the channel (downloads no longer lock it) */
   canSwitch: boolean;
+  /** No TV shows folder exists and videos are still saved in the main folder; missing from older answers */
+  mainFolderInUse?: boolean;
   /** Missing from a layout switch's answer */
   reorganize?: ChannelReorganizeState;
 }

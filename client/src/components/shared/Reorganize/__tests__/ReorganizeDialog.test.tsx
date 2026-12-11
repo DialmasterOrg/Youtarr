@@ -6,6 +6,7 @@ import WebSocketContext from '../../../../contexts/WebSocketContext';
 import { createMockWebSocketContext, deliverSocketMessage } from '../../../../test-utils';
 import ReorganizeDialog from '../ReorganizeDialog';
 import { BLOCKED_RECHECK_MS } from '../hooks/useReorganizePreview';
+import { TARGET_PREVIEW_DEBOUNCE_MS } from '../hooks/useMainFolderTarget';
 import { WATCH_RESTORE_REFRESH_MS } from '../hooks/useReorganizeRun';
 import type {
   ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeChange, ReorganizeRun, TitleShowsReorganizePreview,
@@ -351,6 +352,306 @@ describe('ReorganizeDialog', () => {
     axios.get.mockResolvedValue({ data: done });
     act(() => deliverSocketMessage(socket, finalMessage(9, { kind: 'mainFolder', scope: '', total: 0, moved: 0 })));
     await waitFor(() => expect(onFinished).toHaveBeenCalledWith(done));
+  });
+
+  describe('the Videos folder name of a main folder move', () => {
+    const MAIN_CHANGE: ReorganizeChange = { kind: 'mainFolder', tvFolder: 'TV Shows' };
+    const MOVING: MainFolderReorganizePreview = { ...MAIN_PREVIEW, needed: true, totals: { directories: 2, videos: 33 } };
+    const REFUSAL = "__TV already exists as a TV shows folder. A folder's type cannot be changed.";
+    const previewCalls = () => axios.post.mock.calls.filter(([url]: [string]) => url === '/api/tv/reorganize/preview');
+    const lastPreviewChange = () => previewCalls()[previewCalls().length - 1][1].change;
+
+    // The preview answers for the target the request named: the plan moves into it, the change echoes it.
+    const answerFor = (body: { change: { target?: string } }) => {
+      const { target } = body.change;
+      if (target === 'TV') return Promise.reject({ response: { status: 400, data: { error: REFUSAL } } });
+      if (!target) return Promise.resolve({ data: MOVING });
+      return Promise.resolve({ data: {
+        ...MOVING, change: { ...MOVING.change, target }, mainFolder: { ...MOVING.mainFolder, target, targetExists: false },
+      } });
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      axios.post.mockImplementation((url: string, body: { change: { target?: string } }) => (
+        url === '/api/tv/reorganize/preview' ? answerFor(body) : Promise.resolve({ data: { runId: 9 } })
+      ));
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    // The preview answers in a microtask: let it settle inside act.
+    const settle = () => act(async () => { await Promise.resolve(); });
+    const setup = async (change: ReorganizeChange = MAIN_CHANGE) => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const view = renderDialog({ change });
+      await settle();
+      return { user, ...view };
+    };
+    const waitOut = async () => {
+      await act(async () => { jest.advanceTimersByTime(TARGET_PREVIEW_DEBOUNCE_MS); });
+      await settle();
+    };
+
+    test("starts with the server's choice from the first preview, and says where the videos go", async () => {
+      await setup();
+      expect(await screen.findByLabelText('Videos folder name')).toHaveValue('Videos');
+      expect(screen.getByText('Your videos move into __Videos.')).toBeInTheDocument();
+      expect(previewCalls()).toHaveLength(1);
+      expect(lastPreviewChange()).toEqual(MAIN_CHANGE);
+    });
+
+    test('a changed name re-reads the review after a pause, the move button disabled until then', async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+
+      expect(screen.getByText('Your videos move into __Media.')).toBeInTheDocument();
+      expect(previewCalls()).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Move and add __TV Shows' })).toBeDisabled();
+
+      await waitOut();
+
+      await waitFor(() => expect(lastPreviewChange()).toEqual({ ...MAIN_CHANGE, target: 'Media' }));
+      expect(previewCalls()).toHaveLength(2);
+      expect(await screen.findByText('Youtarr creates __Media.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move and add __TV Shows' })).toBeEnabled();
+    });
+
+    test("a refused name shows the server's sentence under the field and disables the move button", async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'TV');
+      await waitOut();
+
+      expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+      expect(screen.getAllByText(REFUSAL)).toHaveLength(1);
+      expect(field).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('button', { name: 'Move and add __TV Shows' })).toBeDisabled();
+    });
+
+    test('the move starts with the change the review showed, the name included', async () => {
+      const { user, onStarted } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+      await waitOut();
+      await screen.findByText('Youtarr creates __Media.');
+
+      await user.click(screen.getByRole('button', { name: 'Move and add __TV Shows' }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/api/tv/reorganize', { change: { ...MAIN_CHANGE, target: 'Media' } }, { headers: { 'x-access-token': 'token' } },
+      ));
+      expect(onStarted).toHaveBeenCalledWith(9, { ...MAIN_CHANGE, target: 'Media' });
+    });
+
+    test("the server's own choice, typed back or emptied, sends no target", async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+      await waitOut();
+      await screen.findByText('Youtarr creates __Media.');
+
+      await user.clear(field);
+      await user.type(field, 'Videos');
+      await waitOut();
+      await waitFor(() => expect(lastPreviewChange()).toEqual(MAIN_CHANGE));
+
+      await user.clear(field);
+      await waitOut();
+      expect(lastPreviewChange()).toEqual(MAIN_CHANGE);
+      expect(screen.getByText('Your videos move into __Videos.')).toBeInTheDocument();
+    });
+
+    // A preview request held open until the test answers it.
+    const deferred = () => {
+      let answer: (value: unknown) => void = () => undefined;
+      const promise = new Promise((resolve) => { answer = resolve; });
+      return { promise, answer };
+    };
+    const planFor = (target: string) => ({
+      data: { ...MOVING, change: { ...MOVING.change, target }, mainFolder: { ...MOVING.mainFolder, target, targetExists: false } },
+    });
+    const routeWith = (byTarget: Record<string, () => Promise<unknown>>) => {
+      axios.post.mockImplementation((url: string, body: { change: { target?: string } }) => {
+        if (url !== '/api/tv/reorganize/preview') return Promise.resolve({ data: { runId: 9 } });
+        const answer = body.change.target ? byTarget[body.change.target] : undefined;
+        return answer ? answer() : answerFor(body);
+      });
+    };
+    const startCalls = () => axios.post.mock.calls.filter(([url]: [string]) => url === '/api/tv/reorganize');
+
+    test('the move button stays disabled from the moment typing rests until the preview for that name answers', async () => {
+      const media = deferred();
+      routeWith({ Media: () => media.promise });
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+      // Watched across the rest: an enabled button for even one commit (before the effect marks it loading) could start
+      // the move with the earlier name's preview.
+      const button = screen.getByRole('button', { name: 'Move and add __TV Shows' });
+      const seen: MutationRecord[] = [];
+      const observer = new MutationObserver((list) => { seen.push(...list); });
+      observer.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+      await waitOut();
+      seen.push(...observer.takeRecords());
+      observer.disconnect();
+      expect(seen).toHaveLength(0);
+
+      expect(button).toBeDisabled();
+      // The review for the earlier name stays on screen meanwhile.
+      expect(screen.getByText('__Videos already exists; folders are merged into it and nothing is overwritten.')).toBeInTheDocument();
+
+      await act(async () => { media.answer(planFor('Media')); });
+      await settle();
+
+      expect(await screen.findByText('Youtarr creates __Media.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move and add __TV Shows' })).toBeEnabled();
+      expect(startCalls()).toHaveLength(0);
+    });
+
+    test("an older name's answer arriving after a newer request is never shown nor sent", async () => {
+      const media = deferred();
+      routeWith({ Media: () => media.promise });
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+      await waitOut();
+      await user.clear(field);
+      await user.type(field, 'Music');
+      await waitOut();
+      expect(await screen.findByText('Youtarr creates __Music.')).toBeInTheDocument();
+
+      await act(async () => { media.answer(planFor('Media')); });
+      await settle();
+
+      expect(screen.queryByText('Youtarr creates __Media.')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Move and add __TV Shows' }));
+      await waitFor(() => expect(startCalls()).toHaveLength(1));
+      expect(startCalls()[0][1]).toEqual({ change: { ...MAIN_CHANGE, target: 'Music' } });
+    });
+
+    test("the move sends the preview's echoed change, in the server's spelling, and the helper names that spelling", async () => {
+      routeWith({ kids: () => Promise.resolve(planFor('Kids')) });
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'kids');
+      await waitOut();
+
+      expect(await screen.findByText('Your videos move into __Kids.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Move and add __TV Shows' }));
+      await waitFor(() => expect(startCalls()).toHaveLength(1));
+      expect(startCalls()[0][1]).toEqual({ change: { ...MAIN_CHANGE, target: 'Kids' } });
+    });
+
+    test("a move without a TV shows folder starts with the server's echo, tvFolder null included", async () => {
+      axios.post.mockImplementation((url: string) => (url === '/api/tv/reorganize/preview'
+        ? Promise.resolve({ data: { ...MOVING, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...MOVING.mainFolder, tvFolder: null } } })
+        : Promise.resolve({ data: { runId: 9 } })));
+      const { user } = await setup({ kind: 'mainFolder' });
+
+      await user.click(await screen.findByRole('button', { name: 'Move 33 videos' }));
+
+      await waitFor(() => expect(startCalls()).toHaveLength(1));
+      expect(startCalls()[0][1]).toEqual({ change: { kind: 'mainFolder', tvFolder: null } });
+    });
+
+    test("typing the server's choice in another case names the server's spelling", async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'videos');
+      await waitOut();
+      expect(screen.getByText('Your videos move into __Videos.')).toBeInTheDocument();
+    });
+
+    test('a refusal never comes back under a new name when typing rests, not even for one commit', async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'TV');
+      await waitOut();
+      expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+      await user.type(field, 'x');
+      expect(field).toHaveAttribute('aria-invalid', 'false');
+
+      const seen: MutationRecord[] = [];
+      const observer = new MutationObserver((list) => { seen.push(...list); });
+      observer.observe(field, { attributes: true, attributeFilter: ['aria-invalid'] });
+      await waitOut();
+      seen.push(...observer.takeRecords());
+      observer.disconnect();
+
+      expect(seen).toHaveLength(0);
+      expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument();
+    });
+
+    test('while typing has not rested, no refusal shows, under the field or above the review', async () => {
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'TV');
+      await waitOut();
+      expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+
+      await user.type(field, 'x');
+
+      expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(field).toHaveAttribute('aria-invalid', 'false');
+    });
+
+    test('a failure other than a 400 shows in the review alert, not under the field', async () => {
+      routeWith({ Media: () => Promise.reject({ response: { status: 500, data: { error: 'Server trouble.' } } }) });
+      const { user } = await setup();
+      const field = await screen.findByLabelText('Videos folder name');
+      await user.clear(field);
+      await user.type(field, 'Media');
+      await waitOut();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Server trouble.');
+      expect(screen.getAllByText('Server trouble.')).toHaveLength(1);
+      expect(field).toHaveAttribute('aria-invalid', 'false');
+    });
+
+    test('without a TV shows folder the button counts the videos', async () => {
+      axios.post.mockImplementation((url: string) => (url === '/api/tv/reorganize/preview'
+        ? Promise.resolve({ data: { ...MOVING, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...MOVING.mainFolder, tvFolder: null } } })
+        : Promise.resolve({ data: { runId: 9 } })));
+      await setup({ kind: 'mainFolder' });
+      expect(await screen.findByRole('button', { name: 'Move 33 videos' })).toBeEnabled();
+    });
+
+    test('without a TV shows folder and nothing to move, the move button stays disabled', async () => {
+      axios.post.mockImplementation((url: string) => (url === '/api/tv/reorganize/preview'
+        ? Promise.resolve({ data: { ...MAIN_PREVIEW, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...MAIN_PREVIEW.mainFolder, tvFolder: null } } })
+        : Promise.resolve({ data: { runId: 9 } })));
+      await setup({ kind: 'mainFolder' });
+      expect(await screen.findByRole('button', { name: 'Switch to __Videos' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /^Move 0/ })).not.toBeInTheDocument();
+    });
+
+    test.each([
+      ['it is the default folder', { channels: 0, playlists: 0, isDefault: true }],
+      ['channels save to it', { channels: 2, playlists: 0, isDefault: false }],
+      ['playlists save to it', { channels: 0, playlists: 1, isDefault: false }],
+    ])('without a TV shows folder and no video to move, the switch starts while %s', async (_label, settings) => {
+      axios.post.mockImplementation((url: string) => (url === '/api/tv/reorganize/preview'
+        ? Promise.resolve({ data: {
+          ...MAIN_PREVIEW, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...MAIN_PREVIEW.mainFolder, tvFolder: null, settings },
+        } })
+        : Promise.resolve({ data: { runId: 9 } })));
+      await setup({ kind: 'mainFolder' });
+      expect(await screen.findByRole('button', { name: 'Switch to __Videos' })).toBeEnabled();
+    });
   });
 
   describe('Check again in a main folder move result', () => {

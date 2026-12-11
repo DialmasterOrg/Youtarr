@@ -347,6 +347,79 @@ describe('reorganize runner', () => {
         subfolderModule.getAll.mockResolvedValue(['__Kids']);
         await expect(runner.preview({ kind: 'mainFolder', tvFolder })).rejects.toMatchObject({ status: 400 });
       });
+
+      describe('a Videos folder the user names', () => {
+        test('plans into it and hands it back in the change to start', async () => {
+          mainFolderMove.planMainFolderMove.mockResolvedValue({ ...mainPlan, target: 'Media' });
+
+          const preview = await runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows', target: 'Media' });
+
+          expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: 'TV Shows', target: 'Media' });
+          expect(preview.change).toEqual({ kind: 'mainFolder', tvFolder: 'TV Shows', target: 'Media' });
+          expect(preview.videosFolders[0]).toBe('Media');
+        });
+
+        test('an existing Videos folder spelled otherwise is that folder', async () => {
+          subfolderModule.getAll.mockResolvedValue(['__Kids']);
+          mainFolderMove.planMainFolderMove.mockResolvedValue({ ...mainPlan, target: 'Kids', targetExists: true });
+
+          const preview = await runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows', target: 'kids' });
+
+          expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: 'TV Shows', target: 'Kids' });
+          expect(preview.change.target).toBe('Kids');
+        });
+
+        test('an invalid name is a 400 with the folder name rule', async () => {
+          await expect(runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows', target: 'a/b' })).rejects.toMatchObject({
+            status: 400, message: 'Subfolder name can only contain letters, numbers, spaces, hyphens, and underscores',
+          });
+          expect(mainFolderMove.planMainFolderMove).not.toHaveBeenCalled();
+        });
+
+        test.each([
+          ['the main folder value', '##ROOT##'],
+          ['the default folder value', '##USE_GLOBAL_DEFAULT##'],
+        ])('%s is a 400 in the preview and at the start', async (label, target) => {
+          await expect(runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows', target })).rejects.toMatchObject({
+            status: 400, message: 'Invalid subfolder name',
+          });
+          await expect(runner.start({ kind: 'mainFolder', tvFolder: 'TV Shows', target })).rejects.toMatchObject({
+            status: 400, message: 'Invalid subfolder name',
+          });
+          expect(mainFolderMove.planMainFolderMove).not.toHaveBeenCalled();
+          expect(lock.isActive()).toBe(false);
+        });
+
+        test('a TV shows folder\'s name is a 400', async () => {
+          subfolderModule.getAll.mockResolvedValue(['__TV']);
+
+          await expect(runner.preview({ kind: 'mainFolder', tvFolder: 'TV Shows', target: 'tv' })).rejects.toMatchObject({
+            status: 400, message: '__TV already exists as a TV shows folder. A folder\'s type cannot be changed.',
+          });
+          expect(mainFolderMove.planMainFolderMove).not.toHaveBeenCalled();
+        });
+
+        test('the TV shows folder\'s own name is a 400', async () => {
+          await expect(runner.preview({ kind: 'mainFolder', tvFolder: 'Media', target: 'media' })).rejects.toMatchObject({
+            status: 400,
+            message: '__media is the Videos folder the main folder moves into. Choose another name for the TV shows folder.',
+          });
+        });
+      });
+
+      test.each([
+        ['absent', undefined],
+        ['null', null],
+        ['empty', ''],
+      ])('without a TV shows folder (%s) plans the move and answers the TV shows folder as null', async (label, tvFolder) => {
+        mainFolderMove.planMainFolderMove.mockResolvedValue({ ...mainPlan, tvFolder: null });
+
+        const preview = await runner.preview({ kind: 'mainFolder', tvFolder });
+
+        expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: null });
+        expect(preview.change).toEqual({ kind: 'mainFolder', tvFolder: null });
+        expect(preview.mainFolder.tvFolder).toBeNull();
+      });
     });
   });
 
@@ -1282,7 +1355,7 @@ describe('reorganize runner', () => {
       const { runId } = await runner.start(mainChange);
       await waitFor(() => followUp.finishServers.mock.calls.length === 1);
 
-      expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: 'TV Shows' });
+      expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: 'TV Shows', target: 'Videos' });
       expect(order(mainFolderMove.planMainFolderMove)).toBeLessThan(order(mainFolderMove.runMainFolderMove));
       expect(followUp.finishServers).toHaveBeenCalledWith(expect.objectContaining({ libraryFolders: ['', 'Videos', 'Kids'] }));
       await finished(runId);
@@ -1303,6 +1376,14 @@ describe('reorganize runner', () => {
       await runStore.finishRun(row, { status: 'failed', error: 'Stopped' });
 
       await expect(runner.retry(row.id)).rejects.toMatchObject({ status: 400, message: 'This move cannot be retried.' });
+    });
+
+    test('a stored main folder move with its target but no TV shows folder key cannot be retried', async () => {
+      const row = await runStore.createRun({ kind: 'mainFolder', detail: { target: 'Videos' } });
+      await runStore.finishRun(row, { status: 'failed', error: 'Stopped' });
+
+      await expect(runner.retry(row.id)).rejects.toMatchObject({ status: 400, message: 'This move cannot be retried.' });
+      expect(mainFolderMove.runMainFolderMove).not.toHaveBeenCalled();
     });
 
     test('ends partial when the TV shows folder was not created, and keeps why', async () => {
@@ -1649,6 +1730,160 @@ describe('reorganize runner', () => {
         youtubeIds: [id(7)], libraryFolders: ['', 'Videos'],
       }));
     });
+
+    describe('into a Videos folder the user named', () => {
+      test('moves into it, stores it, plans its joins with it and scans it', async () => {
+        mainFolderMove.planMainFolderMove.mockResolvedValue({ target: 'Media', directories: [], joins: [] });
+
+        const { runId } = await runner.start({ ...mainChange, target: 'Media' });
+        await finished(runId);
+        await waitFor(() => followUp.finishServers.mock.calls.length === 1);
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Media', tvFolder: 'TV Shows' }));
+        expect(mainFolderMove.planMainFolderMove).toHaveBeenCalledWith({ tvFolder: 'TV Shows', target: 'Media' });
+        expect(runStore.detailOf(rowOf(runId))).toEqual(expect.objectContaining({ target: 'Media', tvFolder: 'TV Shows' }));
+        expect(followUp.finishServers).toHaveBeenCalledWith(expect.objectContaining({ libraryFolders: ['', 'Media'] }));
+      });
+
+      test('a TV shows folder\'s name is a 400 and takes no lock', async () => {
+        subfolderModule.getAll.mockResolvedValue(['__TV']);
+
+        await expect(runner.start({ ...mainChange, target: 'TV' })).rejects.toMatchObject({ status: 400 });
+        expect(lock.isActive()).toBe(false);
+        expect(mainFolderMove.runMainFolderMove).not.toHaveBeenCalled();
+      });
+
+      test('retry moves into the stored folder, not the default choice', async () => {
+        mainFolderMove.runMainFolderMove.mockResolvedValueOnce({
+          ...moved, moved: 1, failed: 1, failures: [{ name: 'Chan', reason: 'Retry in a minute.' }],
+        });
+        const first = await runner.start({ ...mainChange, target: 'Media' });
+        await finished(first.runId);
+        mainFolderMove.runMainFolderMove.mockClear();
+
+        const second = await runner.retry(first.runId);
+        await finished(second.runId);
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Media', tvFolder: 'TV Shows' }));
+      });
+
+      test('a restart resumes it into the stored folder', async () => {
+        Video.findAll.mockReset().mockResolvedValue([]);
+        const row = await runStore.createRun({ kind: 'mainFolder', detail: { target: 'Media', tvFolder: 'TV Shows', servers: [] } });
+
+        await runner.recover();
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Media', tvFolder: 'TV Shows' }));
+        expect(rowOf(row.id).status).toBe('completed');
+      });
+    });
+
+    describe('without a TV shows folder', () => {
+      const alone = { ...moved, tvFolderCreated: false, tvFolderError: null };
+
+      beforeEach(() => {
+        mainFolderMove.runMainFolderMove.mockResolvedValue(alone);
+      });
+
+      test.each([
+        ['absent', undefined],
+        ['null', null],
+        ['empty', ''],
+      ])('(%s) moves, stores the TV shows folder as null and completes', async (label, tvFolder) => {
+        const { runId } = await runner.start({ kind: 'mainFolder', tvFolder });
+        await finished(runId);
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Videos', tvFolder: null }));
+        const run = runStore.describeRun(rowOf(runId));
+        expect(run).toEqual(expect.objectContaining({ status: 'completed', moved: 2, error: null }));
+        expect(run.detail).toEqual(expect.objectContaining({ target: 'Videos', tvFolder: null, tvFolderCreated: false, tvFolderError: null }));
+      });
+
+      test('still holds the watch state and asks for the scans', async () => {
+        const { runId } = await runner.start({ kind: 'mainFolder' });
+        await waitFor(() => followUp.finishServers.mock.calls.length === 1);
+
+        expect(watchStatusHolds.createHolds).toHaveBeenCalledWith({ runId, videoIds: [1, 2, 3] });
+        expect(followUp.finishServers).toHaveBeenCalledWith(expect.objectContaining({
+          youtubeIds: [id(1), id(2)], libraryFolders: ['', 'Videos'], scheduleRestores: expect.any(Function),
+        }));
+      });
+
+      test('makes no library check before the files move, and stores no servers', async () => {
+        const { runId } = await runner.start({ kind: 'mainFolder' });
+        await finished(runId);
+        await waitFor(() => followUp.finishServers.mock.calls.length === 1);
+
+        expect(libraryCheck.check).not.toHaveBeenCalled();
+        expect(runStore.detailOf(rowOf(runId))).not.toHaveProperty('servers');
+        expect(watchStatusHolds.createHolds).toHaveBeenCalledWith({ runId, videoIds: [1, 2, 3] });
+        expect(followUp.finishServers).toHaveBeenCalledWith(expect.objectContaining({ libraryFolders: ['', 'Videos'] }));
+      });
+
+      test('a retry and a resumed run without stored servers make no library check either', async () => {
+        mainFolderMove.runMainFolderMove.mockResolvedValueOnce({
+          ...alone, moved: 1, failed: 1, failures: [{ name: 'Chan', reason: 'Retry in a minute.' }],
+        });
+        const first = await runner.start({ kind: 'mainFolder' });
+        await finished(first.runId);
+        const second = await runner.retry(first.runId);
+        await finished(second.runId);
+        Video.findAll.mockReset().mockResolvedValue([]);
+        const row = await runStore.createRun({ kind: 'mainFolder', detail: { target: 'Videos', tvFolder: null } });
+        await runner.recover();
+
+        expect(libraryCheck.check).not.toHaveBeenCalled();
+        expect(rowOf(second.runId).status).toBe('completed');
+        expect(runStore.detailOf(rowOf(second.runId))).not.toHaveProperty('servers');
+        expect(rowOf(row.id).status).toBe('completed');
+      });
+
+      test('ends partial with a failure', async () => {
+        mainFolderMove.runMainFolderMove.mockResolvedValue({
+          ...alone, moved: 1, failed: 1, failures: [{ name: 'Chan', reason: 'Retry in a minute.' }],
+        });
+
+        const { runId } = await runner.start({ kind: 'mainFolder' });
+        await finished(runId);
+
+        expect(rowOf(runId).status).toBe('partial');
+      });
+
+      test('retry runs again without a TV shows folder', async () => {
+        mainFolderMove.runMainFolderMove.mockResolvedValueOnce({
+          ...alone, moved: 1, failed: 1, failures: [{ name: 'Chan', reason: 'Retry in a minute.' }],
+        });
+        const first = await runner.start({ kind: 'mainFolder', target: 'Media' });
+        await finished(first.runId);
+        mainFolderMove.runMainFolderMove.mockClear();
+
+        const second = await runner.retry(first.runId);
+        await finished(second.runId);
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Media', tvFolder: null }));
+        expect(rowOf(second.runId).status).toBe('completed');
+      });
+
+      test('a restart resumes it without a TV shows folder', async () => {
+        Video.findAll.mockReset().mockResolvedValue([]);
+        const row = await runStore.createRun({ kind: 'mainFolder', detail: { target: 'Videos', tvFolder: null, servers: [] } });
+
+        await runner.recover();
+
+        expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledWith(expect.objectContaining({ target: 'Videos', tvFolder: null }));
+        expect(rowOf(row.id).status).toBe('completed');
+      });
+
+      test('the summary carries the last main folder move with its TV shows folder as null', async () => {
+        const { runId } = await runner.start({ kind: 'mainFolder' });
+        await finished(runId);
+
+        const { lastMainFolderRun } = await runner.summary();
+
+        expect(lastMainFolderRun).toEqual(expect.objectContaining({ id: runId, status: 'completed' }));
+        expect(lastMainFolderRun.detail.tvFolder).toBeNull();
+      });
+    });
   });
 
   describe('libraryEdits', () => {
@@ -1696,6 +1931,14 @@ describe('reorganize runner', () => {
       expect(await runner.libraryEdits(run)).toEqual(edit('unknown'));
       serverRegistry.getEnabledAdapters.mockReturnValue([]);
       expect(await runner.libraryEdits(run)).toEqual(edit('unknown'));
+    });
+
+    test('nothing for a main folder move without a TV shows folder, and no server read', async () => {
+      const row = await runStore.createRun({ kind: 'mainFolder', detail: { ...run.detail, tvFolder: null } });
+
+      expect(await runner.libraryEdits(runStore.describeRun(row))).toEqual([]);
+      expect(adapter.listLibraries).not.toHaveBeenCalled();
+      expect(subfolderModule.getAll).not.toHaveBeenCalled();
     });
 
     test('nothing for a channel run, and no folder read', async () => {

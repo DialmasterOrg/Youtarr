@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { LibraryFolder, LibraryFolderDetail, LibraryLayout } from '../../types/tvShows';
 import type { LibraryCheckResponse, LibraryScanAnswer, MediaServerType } from '../../types/libraryCheck';
-import type { ReorganizeChange, ReorganizeRun } from '../../types/reorganize';
+import type { ReorganizeRun } from '../../types/reorganize';
 import type { PlexLibrary } from '../../utils/plexLibraries';
 import type { LibraryCheckState, ServerRef } from '../../utils/libraryAttention';
 import type { ConfigState, PlatformManagedState, SnackbarState } from '../Configuration/types';
@@ -16,6 +16,13 @@ export interface ReviewMoveOptions {
   onCloseAutoFocus?: (event: Event) => void;
 }
 
+export interface MainFolderMoveOptions extends ReviewMoveOptions {
+  /**
+   * The move created the TV shows folder, already selected on the page: the caller shows its media server step.
+   * Without it, the page opens Add folder on that step once the move dialog closes.
+   */
+  onTvFolderCreated?: (name: string) => void;
+}
 /** What every section of the Library folders page reads, so props don't drill through the inspector. */
 export interface LibraryPageValue {
   token: string | null;
@@ -56,8 +63,8 @@ export interface LibraryPageValue {
   notify: (message: string, severity?: SnackbarState['severity']) => void;
   /** The last main folder move and the watch state restores still pending; null until loaded */
   summary: ReorganizeSummary | null;
-  /** Open the review of a move in the page's move dialog */
-  reviewMove: (change: ReorganizeChange, options?: ReviewMoveOptions) => void;
+  /** Review the main folder move into a Videos folder, creating the TV shows folder `tvFolder` after it (null: none) */
+  reviewMainFolderMove: (tvFolder: string | null, options?: MainFolderMoveOptions) => void;
   /** Show a move in the page's move dialog */
   openRun: (runId: number) => void;
 }

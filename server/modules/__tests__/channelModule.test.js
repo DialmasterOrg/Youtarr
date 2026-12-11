@@ -35,6 +35,7 @@ jest.mock('../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn().mockRe
 jest.mock('../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
 jest.mock('../tvShows/titleShowQueries', () => ({ countActiveByChannel: jest.fn(), youtubeIdsForShow: jest.fn(), plannedEpisodes: jest.fn() }));
 jest.mock('../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
+jest.mock('../tvShows/mainFolder', () => ({ describeMainFolderUse: jest.fn().mockResolvedValue({ inUse: false }) }));
 jest.mock('../m3uGenerator', () => ({
   generateChannelM3UInBackground: jest.fn(),
   deleteChannelM3UInBackground: jest.fn(),

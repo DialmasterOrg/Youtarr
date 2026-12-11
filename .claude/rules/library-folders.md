@@ -65,6 +65,7 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - `mainFolder.describeMainFolderUse` fails closed: a missing downloads root counts as empty, any other listing error is rethrown. Reading an unreadable root as empty would allow a TV folder over an unmounted library.
 - `mainFolder`'s entry queries compare their results as `utf8mb4_bin`: the table collation folds case and accents, and two folders that differ only so are two folders on disk.
 - A TV folder is created only over an empty directory and an unused main folder; a name already registered as Videos is refused, not converted.
+- A channel's TV state asks `describeMainFolderUse` for `mainFolderInUse` only while no TV shows folder exists, so installs with one pay no query; a failed lookup answers false, and the create's `MAIN_FOLDER_IN_USE` refusal still catches it.
 - `create` refuses a TV folder while `downloadsFolderBlock` reports the downloads folder unavailable: an unmounted share lists as empty, and a `__folder` on its bare mount point would hide that from the wrong-mount guards.
 - `create` uses `downloadsFolderBlock`, not `checkLibraryAvailable`, which fails new installs and every empty `__folder`: it would block the first TV folder on every install.
 - A new install over an empty downloads folder defaults to `Videos`; `config.example.json` keeps `""` because `mergeWithTemplate` copies missing keys into existing configs.
@@ -98,4 +99,6 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - The delete response carries the saved mappings, so the client can patch the Settings draft.
 - The Settings index fetches the attention count once, above its layout switch, and only when `/getconfig` reports a TV shows folder, so installs without one send no new request.
 - A TV shows folder always needs its library, used or not, so a server's missing library never reads as fine for it; an unused Videos folder does, since its directory appears only with the first download.
+- The folder list's main entry carries `inUse`, the server's rule, which also counts unsubscribed channels and unfollowed playlists. `isMainFolderInUse` reads it, else the list's own fields; a `MAIN_FOLDER_IN_USE` refusal still switches Add folder and Channel Settings to the move.
+- Every main folder move on the page goes through `useMoveDialog`, which selects a TV shows folder the move created (any status) and hands it to Add folder's media server step: the caller's own dialog, else one opened when the move dialog closes.
 - The Library folders page's folder list and detail hooks refetch on `LIBRARY_FOLDERS_UPDATED_EVENT` only; the pickers listen to `SUBFOLDERS_UPDATED_EVENT`, a separate event, so a create or a delete refetches the list once.

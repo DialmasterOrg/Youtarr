@@ -5,8 +5,10 @@ import { folderKey } from '../../../utils/libraryLayouts';
 import { useLibraryPage } from '../LibraryFoldersContext';
 import { useLibraryFolderDetail } from '../hooks/useLibraryFolderDetail';
 import { DownloadsHereSection } from './DownloadsHereSection';
+import { isMainFolderInUse } from '../tvSetupPaths';
 import { InspectorHeader } from './InspectorHeader';
 import { LayoutSection } from './LayoutSection';
+import { MainFolderNotice } from './MainFolderNotice';
 import { MediaServersSection } from './MediaServersSection';
 
 /**
@@ -36,6 +38,7 @@ export function FolderInspector({ folder, asPageTitle = false }: { folder: Libra
   return (
     <div className="flex flex-col divide-y divide-border">
       <InspectorHeader folder={folder} headingRef={headingRef} asPageTitle={asPageTitle} />
+      {!folder.name && isMainFolderInUse(page.folders) && <MainFolderNotice onGone={() => headingRef.current?.focus()} />}
       <MediaServersSection folder={folder} />
       <DownloadsHereSection folder={folder} detail={detail} />
       {lastMove && (

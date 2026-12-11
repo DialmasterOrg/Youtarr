@@ -69,6 +69,7 @@ function createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule,
    *                 defaultFolder: { type: string }
    *                 hasDownloads: { type: boolean }
    *                 canSwitch: { type: boolean, description: False while a move of downloaded files covers the channel }
+   *                 mainFolderInUse: { type: boolean, description: 'True while no TV shows folder exists and videos are saved directly in the downloads folder, so adding a TV shows folder first needs the main folder move; false once a TV shows folder exists or when it cannot be checked' }
    *                 reorganize:
    *                   type: object
    *                   description: The channel's move state

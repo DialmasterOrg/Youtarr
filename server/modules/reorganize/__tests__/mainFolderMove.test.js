@@ -189,6 +189,28 @@ describe('reorganize/mainFolderMove', () => {
 
       await expect(mainFolderMove.chooseTarget()).resolves.toEqual({ name: 'Videos 3', exists: false });
     });
+
+    describe('a name the user gave', () => {
+      it('answers that name, not existing yet, when no folder has it', async () => {
+        await expect(mainFolderMove.chooseTarget('Media')).resolves.toEqual({ name: 'Media', exists: false });
+      });
+
+      it('answers a registered folder of that name in its own spelling', async () => {
+        await expect(mainFolderMove.chooseTarget('kids')).resolves.toEqual({ name: 'Kids', exists: true });
+      });
+
+      it('answers a folder found only on disk in its own spelling', async () => {
+        fs.mkdirSync(at('__MEDIA'));
+
+        await expect(mainFolderMove.chooseTarget('Media')).resolves.toEqual({ name: 'MEDIA', exists: true });
+      });
+
+      it('answers an existing Videos folder named Videos as the default choice does', async () => {
+        subfolderModule.getAll.mockResolvedValue(['__Kids', '__videos']);
+
+        await expect(mainFolderMove.chooseTarget('Videos')).resolves.toEqual(await mainFolderMove.chooseTarget());
+      });
+    });
   });
 
   describe('planMainFolderMove', () => {
@@ -297,6 +319,38 @@ describe('reorganize/mainFolderMove', () => {
       ]);
       expect(plan.joins).toEqual([{ channelName: 'Chan B', destination: 'Kids', videos: 2 }]);
       expect(plan.totals).toEqual({ directories: 4, videos: 4 });
+    });
+
+    it('plans into a Videos folder the user named', async () => {
+      buildTree();
+
+      const plan = await mainFolderMove.planMainFolderMove({ tvFolder: 'TV Shows', target: 'Media' });
+
+      expect(plan).toEqual(expect.objectContaining({ target: 'Media', targetExists: false, tvFolder: 'TV Shows' }));
+      expect(plan.directories.map(({ name, destination }) => [name, destination])).toEqual([
+        ['Chan A', 'Media'], ['Chan B', 'Kids'], ['Old', 'Media'],
+      ]);
+    });
+
+    it('plans into an existing Videos folder the user named, as one that exists', async () => {
+      buildTree();
+
+      const plan = await mainFolderMove.planMainFolderMove({ tvFolder: 'TV Shows', target: 'kids' });
+
+      expect(plan).toEqual(expect.objectContaining({ target: 'Kids', targetExists: true }));
+      expect(plan.directories.map(({ name, destination }) => [name, destination])).toEqual([
+        ['Chan A', 'Kids'], ['Chan B', 'Kids'], ['Old', 'Kids'],
+      ]);
+      expect(plan.joins).toEqual([]);
+    });
+
+    it('carries no TV shows folder when none is asked for, and plans the rest as with one', async () => {
+      buildTree();
+
+      const withTv = await mainFolderMove.planMainFolderMove({ tvFolder: 'TV Shows' });
+      const withoutTv = await mainFolderMove.planMainFolderMove({ tvFolder: null });
+
+      expect(withoutTv).toEqual({ ...withTv, tvFolder: null });
     });
   });
 
@@ -1042,6 +1096,34 @@ describe('reorganize/mainFolderMove', () => {
       expect(exists('Chan A')).toBe(true);
       expect(subfolderModule.register).not.toHaveBeenCalled();
       expect(Channel.update).not.toHaveBeenCalled();
+    });
+
+    it('moves into a Videos folder the user named', async () => {
+      buildTree();
+
+      const result = await mainFolderMove.runMainFolderMove({ target: 'Media', tvFolder: 'TV Shows' });
+
+      expect(result).toEqual(expect.objectContaining({ total: 3, moved: 3, failed: 0, tvFolderCreated: true }));
+      expect(read(`__Media/Chan A/Chan A - a1 - ${ID.a}/a1 [${ID.a}].mp4`)).toBe('a1');
+      expect(read(`__Media/Old/o1 [${ID.o}].mp4`)).toBe('o1');
+      expect(configModule.updateConfig).toHaveBeenCalledWith({ defaultSubfolder: 'Media', other: 'kept' });
+      expect(subfolderModule.register).toHaveBeenCalledWith('Media');
+    });
+
+    describe('without a TV shows folder', () => {
+      it('empties the main folder, switches the settings and creates no TV shows folder', async () => {
+        buildTree();
+
+        const result = await mainFolderMove.runMainFolderMove({ target: 'Videos', tvFolder: null });
+
+        expect(result).toEqual({
+          total: 3, moved: 3, failed: 0, failures: [], stays: ['Stray'], tvFolderCreated: false, tvFolderError: null,
+        });
+        expect(read(`__Videos/Old/o1 [${ID.o}].mp4`)).toBe('o1');
+        expect(channels.map((channel) => channel.sub_folder)).toEqual(['Videos', 'Kids', 'Videos', '##USE_GLOBAL_DEFAULT##']);
+        expect(configModule.updateConfig).toHaveBeenCalledWith({ defaultSubfolder: 'Videos', other: 'kept' });
+        expect(subfolderModule.create).not.toHaveBeenCalled();
+      });
     });
   });
 });

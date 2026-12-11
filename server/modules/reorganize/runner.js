@@ -157,9 +157,10 @@ async function assertWritable(libraryFolder) {
   }
 }
 
-function finalStatus(kind, { moved, failed, tvFolderCreated }) {
+// A main folder move without a TV shows folder completes without creating one.
+function finalStatus(job, { moved, failed, tvFolderCreated }) {
   if (failed > 0) return moved > 0 ? RUN_STATUS.PARTIAL : RUN_STATUS.FAILED;
-  if (kind === KIND_MAIN_FOLDER && tvFolderCreated === false) return RUN_STATUS.PARTIAL;
+  if (job.kind === KIND_MAIN_FOLDER && job.tvFolder && tvFolderCreated === false) return RUN_STATUS.PARTIAL;
   return RUN_STATUS.COMPLETED;
 }
 
@@ -278,7 +279,8 @@ class ReorganizeRunner {
   /**
    * What a change would move, without moving anything.
    * @param {Object} change - { kind: 'channel', channelId, layout, folder? }, { kind: 'channel', channelId,
-   *   subFolder }, { kind: 'titleShows', channelId, shows, overrides? } or { kind: 'mainFolder', tvFolder }
+   *   subFolder }, { kind: 'titleShows', channelId, shows, overrides? } or { kind: 'mainFolder', tvFolder?, target? }
+   *   (tvFolder absent, null or '' for none)
    * @returns {Promise<Object>} Preview; throws 400, 404 or the title show save's refusal (err.status)
    */
   async preview(change) {
@@ -339,7 +341,9 @@ class ReorganizeRunner {
       return run.kind === KIND_TITLE_SHOWS ? titleRun.titleJob(channel) : channelJob(channel, channel.sub_folder);
     }
     const { target, tvFolder } = run.detail;
-    if (run.kind !== KIND_MAIN_FOLDER || !target || !tvFolder) throw requestError('This move cannot be retried.', 400);
+    // A stored null tvFolder is a move without a TV shows folder; a missing one is a broken record.
+    const tvFolderKnown = tvFolder === null || (typeof tvFolder === 'string' && tvFolder !== '');
+    if (run.kind !== KIND_MAIN_FOLDER || !target || !tvFolderKnown) throw requestError('This move cannot be retried.', 400);
     return mainFolderJob(target, tvFolder);
   }
 
@@ -433,7 +437,7 @@ class ReorganizeRunner {
           onProgress: (counts) => progress.update(counts),
           holdWatchState: (videoIds) => this._holdWatchState(run.id, videoIds),
         });
-      status = finalStatus(job.kind, { ...result, moved: base + result.moved });
+      status = finalStatus(job, { ...result, moved: base + result.moved });
     } catch (err) {
       logger.error({ err, runId: run.id }, 'A move of downloaded files stopped');
       const reached = {

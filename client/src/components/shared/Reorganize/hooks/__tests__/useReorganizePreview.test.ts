@@ -60,6 +60,81 @@ describe('useReorganizePreview', () => {
     expect(result.current.preview).toEqual({ ...PREVIEW, needed: false });
   });
 
+  describe('a changed change', () => {
+    const OTHER: ReorganizeChange = { kind: 'mainFolder', tvFolder: null, target: 'Media' };
+    const renderChanging = (keepWhileReloading?: boolean) => renderHook(
+      ({ change }: { change: ReorganizeChange }) => useReorganizePreview('token', change, { enabled: true, keepWhileReloading }),
+      { initialProps: { change: CHANGE as ReorganizeChange } },
+    );
+
+    test('clears the preview while the new one loads', async () => {
+      axios.post.mockResolvedValueOnce({ data: PREVIEW }).mockReturnValueOnce(new Promise(() => undefined));
+      const { result, rerender } = renderChanging();
+      await waitFor(() => expect(result.current.preview).toEqual(PREVIEW));
+
+      rerender({ change: OTHER });
+
+      expect(result.current.preview).toBeNull();
+      expect(result.current.loading).toBe(true);
+    });
+
+    test('with keepWhileReloading keeps the last preview until the new one answers', async () => {
+      const next = { ...PREVIEW, needed: false };
+      axios.post.mockResolvedValueOnce({ data: PREVIEW }).mockResolvedValueOnce({ data: next });
+      const { result, rerender } = renderChanging(true);
+      await waitFor(() => expect(result.current.preview).toEqual(PREVIEW));
+
+      rerender({ change: OTHER });
+
+      expect(result.current.preview).toEqual(PREVIEW);
+      expect(result.current.loading).toBe(true);
+      await waitFor(() => expect(result.current.preview).toEqual(next));
+    });
+
+    test('says whether the held preview answers the change asked for now', async () => {
+      axios.post.mockResolvedValueOnce({ data: PREVIEW }).mockReturnValueOnce(new Promise(() => undefined));
+      const { result, rerender } = renderChanging(true);
+      await waitFor(() => expect(result.current.current).toBe(true));
+
+      rerender({ change: OTHER });
+
+      expect(result.current.preview).toEqual(PREVIEW);
+      expect(result.current.current).toBe(false);
+    });
+
+    test('with keepWhileReloading, a hook that stops being active drops its kept preview', async () => {
+      axios.post.mockResolvedValueOnce({ data: PREVIEW });
+      const { result, rerender } = renderHook(
+        ({ enabled }: { enabled: boolean }) => useReorganizePreview('token', CHANGE, { enabled, keepWhileReloading: true }),
+        { initialProps: { enabled: true } },
+      );
+      await waitFor(() => expect(result.current.preview).toEqual(PREVIEW));
+
+      rerender({ enabled: false });
+
+      expect(result.current.preview).toBeNull();
+      expect(result.current.current).toBe(false);
+    });
+
+    test('reports the status of a failed preview', async () => {
+      axios.post.mockRejectedValueOnce({ response: { status: 400, data: { error: 'Refused.' } } });
+      const { result } = renderChanging();
+      await waitFor(() => expect(result.current.errorStatus).toBe(400));
+    });
+
+    test('with keepWhileReloading a refusal still clears it', async () => {
+      axios.post.mockResolvedValueOnce({ data: PREVIEW })
+        .mockRejectedValueOnce({ response: { status: 400, data: { error: 'Refused.' } } });
+      const { result, rerender } = renderChanging(true);
+      await waitFor(() => expect(result.current.preview).toEqual(PREVIEW));
+
+      rerender({ change: OTHER });
+
+      await waitFor(() => expect(result.current.error).toBe('Refused.'));
+      expect(result.current.preview).toBeNull();
+    });
+  });
+
   describe('a blocked preview', () => {
     beforeEach(() => {
       jest.useFakeTimers();

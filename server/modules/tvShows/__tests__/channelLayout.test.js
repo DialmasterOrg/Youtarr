@@ -19,6 +19,8 @@ jest.mock('../showStore', () => ({
   relocateChannelShow: jest.fn(),
 }));
 jest.mock('../../filesystem/showFolderCleanup', () => ({ cleanupOrphanShowFolder: jest.fn().mockResolvedValue([]) }));
+jest.mock('../mainFolder', () => ({ describeMainFolderUse: jest.fn() }));
+jest.mock('../../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const path = require('path');
 
@@ -467,6 +469,53 @@ describe('channelLayout', () => {
         defaultFolder: 'Videos',
         hasDownloads: false,
         canSwitch: true,
+        mainFolderInUse: false,
+      });
+    });
+
+    describe('mainFolderInUse', () => {
+      let mainFolder;
+      let logger;
+
+      beforeEach(() => {
+        mainFolder = require('../mainFolder');
+        logger = require('../../../logger');
+      });
+
+      test('is true while no TV shows folder exists and videos are saved in the main folder', async () => {
+        setTvFolders([]);
+        mainFolder.describeMainFolderUse.mockResolvedValue({ inUse: true, folders: ['Chan'] });
+
+        const state = await channelLayout.getChannelTvState(channel);
+
+        expect(state.mainFolderInUse).toBe(true);
+      });
+
+      test('is false while no TV shows folder exists and the main folder is not in use', async () => {
+        setTvFolders([]);
+        mainFolder.describeMainFolderUse.mockResolvedValue({ inUse: false, folders: [] });
+
+        const state = await channelLayout.getChannelTvState(channel);
+
+        expect(state.mainFolderInUse).toBe(false);
+      });
+
+      test('is false with no lookup once a TV shows folder exists', async () => {
+        const state = await channelLayout.getChannelTvState(channel);
+
+        expect(state.mainFolderInUse).toBe(false);
+        expect(mainFolder.describeMainFolderUse).not.toHaveBeenCalled();
+      });
+
+      test('is false, logged as a warning, when the lookup fails', async () => {
+        setTvFolders([]);
+        const err = new Error('EACCES');
+        mainFolder.describeMainFolderUse.mockRejectedValue(err);
+
+        const state = await channelLayout.getChannelTvState(channel);
+
+        expect(state.mainFolderInUse).toBe(false);
+        expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ err }), expect.any(String));
       });
     });
 

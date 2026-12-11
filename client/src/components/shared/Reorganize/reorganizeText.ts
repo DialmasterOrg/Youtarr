@@ -71,11 +71,15 @@ const movingCount = (preview: ChannelReorganizePreview): number => preview.total
 export const SAVE_SHOWS_LABEL = 'Save the shows';
 
 /**
- * A main folder move always moves: it ends by creating the TV shows folder. A
- * change to a channel's shows always runs too: the run is what saves it.
+ * A main folder move with a TV shows folder always moves: it ends by creating that folder; without one it counts
+ * the videos. A change to a channel's shows always runs too: the run is what saves it.
  */
 export function applyLabel(preview: ReorganizePreview): string {
-  if (preview.kind === 'mainFolder') return `Move and add ${folderLabel(preview.change.tvFolder)}`;
+  if (preview.kind === 'mainFolder') {
+    if (preview.change.tvFolder) return `Move and add ${folderLabel(preview.change.tvFolder)}`;
+    // No video moves: the move only switches the settings naming the main folder.
+    return preview.totals.videos > 0 ? `Move ${countOf(preview.totals.videos, 'video')}` : `Switch to ${folderLabel(preview.mainFolder.target)}`;
+  }
   if (preview.kind === 'titleShows') return preview.totals.moving > 0 ? `Move ${countOf(preview.totals.moving, 'video')}` : SAVE_SHOWS_LABEL;
   if (!preview.needed) return 'Switch';
   return `Move ${countOf(movingCount(preview), 'video')}`;
@@ -231,6 +235,12 @@ export function titleShowLines(preview: TitleShowsReorganizePreview): string[] {
 
 export const MAIN_FOLDER_FIRST_STEP = 'This is a required first step. A TV shows folder cannot sit beside videos saved directly in the '
   + "downloads folder: Jellyfin and Emby leave a library empty when its folder is inside another library's folder.";
+/** The main folder move without a TV shows folder. */
+export const MAIN_FOLDER_ONLY_INTRO = 'Your videos move out of the downloads folder itself into a Videos folder. '
+  + 'It is also the first step before a TV shows folder can be added.';
+/** Its steps afterwards: a library on the whole downloads folder keeps showing the Videos folder. */
+export const NOTHING_TO_CHANGE_ON_SERVERS = 'Nothing to change on your media servers: a library on your whole downloads folder '
+  + 'still shows these videos.';
 
 function settingsLine(channels: number, playlists: number, target: string): string | null {
   const parts = [channels > 0 ? countOf(channels, 'channel') : null, playlists > 0 ? countOf(playlists, 'playlist') : null]
@@ -241,12 +251,18 @@ function settingsLine(channels: number, playlists: number, target: string): stri
     + `to ${folderLabel(target)}.`;
 }
 
-/** The main folder move: the required first step, then what moves where and what Youtarr creates. */
+/** Channels, playlists or the default folder still name the main folder: a move switches them even with no video to move. */
+export function mainFolderNamedBySettings(plan: MainFolderReorganizePreview['mainFolder']): boolean {
+  return plan.settings.channels > 0 || plan.settings.playlists > 0 || plan.settings.isDefault;
+}
+
+/** The main folder move: why it comes first (or what it is, without a TV shows folder), then what moves where and what Youtarr creates. */
 export function mainFolderLines(preview: MainFolderReorganizePreview): string[] {
   const plan = preview.mainFolder;
   const target = folderLabel(plan.target);
   const intoTarget = plan.directories.filter((directory) => folderKey(directory.destination) === folderKey(plan.target));
-  const lines = [MAIN_FOLDER_FIRST_STEP];
+  const lines = [plan.tvFolder ? MAIN_FOLDER_FIRST_STEP : MAIN_FOLDER_ONLY_INTRO];
+  if (!plan.tvFolder && plan.directories.length === 0 && plan.rootFiles === 0) lines.push(NOTHING_TO_MOVE);
   if (intoTarget.length > 0) {
     const n = intoTarget.length;
     const videos = intoTarget.reduce((sum, directory) => sum + directory.videos, 0);
@@ -267,7 +283,7 @@ export function mainFolderLines(preview: MainFolderReorganizePreview): string[] 
   const settings = settingsLine(plan.settings.channels, plan.settings.playlists, plan.target);
   if (settings) lines.push(settings);
   if (plan.settings.isDefault) lines.push(`The default folder becomes ${target}.`);
-  lines.push(`When the move is complete, Youtarr creates the TV shows folder ${folderLabel(plan.tvFolder)}.`);
+  if (plan.tvFolder) lines.push(`When the move is complete, Youtarr creates the TV shows folder ${folderLabel(plan.tvFolder)}.`);
   return lines;
 }
 
@@ -375,7 +391,15 @@ function movedOutLine(run: ReorganizeRun): string[] {
   return [`Youtarr moved ${countOf(run.moved, 'folder')}${videos} out of the main folder.`];
 }
 
+/** Whether a main folder run was asked to create a TV shows folder (every run from before the move without one was). */
+export const tvFolderAsked = (run: ReorganizeRun): boolean => run.detail.tvFolder !== null;
+
 function mainFolderResult(run: ReorganizeRun): string[] {
+  if (!tvFolderAsked(run)) {
+    const moved = destinationLines(run) ?? movedOutLine(run);
+    if (moved.length > 0) return run.failed > 0 ? [...moved, 'Not moved yet:'] : moved;
+    return [run.failed > 0 ? `${notMovedLine(run.failed, 'mainFolder')}.` : NOTHING_TO_MOVE];
+  }
   const tvFolder = folderLabel(run.detail.tvFolder ?? '');
   const created = !(run.detail.tvFolderCreated === false || (run.status !== 'completed' && run.detail.tvFolderCreated === undefined));
   if (!created && run.failed > 0) {

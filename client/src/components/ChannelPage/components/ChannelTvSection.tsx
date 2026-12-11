@@ -127,6 +127,8 @@ function ChannelTvSection({
   const [tvChoice, setTvChoice] = useState('');
   const [videosChoice, setVideosChoice] = useState('');
   const [retryError, setRetryError] = useState<string | null>(null);
+  // The setup's create was refused because the main folder is in use, which this channel's answer did not say.
+  const [mainFolderRefused, setMainFolderRefused] = useState(false);
 
   // The move covering the channel (its counts), else the one that left videos behind (its Retry).
   const moveState = tv?.reorganize;
@@ -239,6 +241,8 @@ function ChannelTvSection({
   const unmovedLine = run && resultLead && resultLead !== notMovedLine(run.failed) ? resultLead : countLine;
 
   const settingUp = step === 'setupTv' && !isTv && tv.tvFolders.length === 0;
+  // Over a used main folder the setup creates nothing here: it links the main folder move instead.
+  const mainFolderInUse = tv.mainFolderInUse === true || mainFolderRefused;
 
   const destination = isTv
     ? `Episodes go to ${folderLabel(tv.show?.libraryFolder ?? tv.libraryFolder)}/${tv.show?.folderName ?? channelName}/Season YYYY/`
@@ -350,14 +354,15 @@ function ChannelTvSection({
       ))}
 
       {settingUp && (
-        <TvFolderSetup createSubfolder={createSubfolder} onSwitch={handleSetupSwitch} disabled={locked} />
+        <TvFolderSetup createSubfolder={createSubfolder} onSwitch={handleSetupSwitch} mainFolderInUse={mainFolderInUse}
+          onMainFolderInUse={() => setMainFolderRefused(true)} disabled={locked} />
       )}
 
       {isTv && (
         <ChannelTvMediaServers token={token} folder={tv.show?.libraryFolder ?? tv.libraryFolder} folderPath={tv.folderPath} />
       )}
 
-      {settingUp && (
+      {settingUp && !mainFolderInUse && (
         <Box className="flex flex-col gap-1">
           <Typography variant="body2" className="font-medium">{YOUR_STEP_LINE}</Typography>
           <Typography variant="caption" color="text.secondary">{SETUP_AFTER_CREATE_LINE}</Typography>

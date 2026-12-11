@@ -1,11 +1,12 @@
 import React, { useId } from 'react';
 import { Film, Tv } from '../../../../lib/icons';
-import { Button } from '../../../ui';
+import { Alert } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import type { LibraryLayout } from '../../../../types/tvShows';
 import { folderKey } from '../../../../utils/libraryLayouts';
 import { useLibraryPage } from '../../LibraryFoldersContext';
 import { joinServerPath, serverLibraryType } from '../../../shared/LibraryCheck/libraryTypes';
+import { MAIN_FOLDER_IN_USE_STEP } from '../../tvSetupPaths';
 import type { MainFolderUse } from '../../hooks/useCreateLibraryFolder';
 import { countOf } from '../../folderText';
 
@@ -56,20 +57,18 @@ export interface AddFolderNameStepProps {
   layout: LibraryLayout;
   /** A rule or a server refusal, shown under the field */
   error: string | null;
-  /** What uses the main folder, when the server refused a TV shows folder for it */
+  /** The TV shows folder starts with the main folder move: say so under the field instead of the help line */
+  moveFirst?: boolean;
+  /** What uses the main folder, when a create the server refused for it said so */
   mainFolder?: MainFolderUse | null;
-  /** Review moving the main folder's videos out, offered with that refusal */
-  onReviewMove?: () => void;
   onNameChange: (name: string) => void;
   onLayoutChange: (layout: LibraryLayout) => void;
   /** The name field, which the step focuses when it opens */
   inputRef?: React.Ref<HTMLInputElement>;
-  /** The Review the move button, while it is shown */
-  reviewMoveRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function AddFolderNameStep({
-  name, layout, error, mainFolder = null, onReviewMove, onNameChange, onLayoutChange, inputRef, reviewMoveRef,
+  name, layout, error, moveFirst = false, mainFolder = null, onNameChange, onLayoutChange, inputRef,
 }: AddFolderNameStepProps) {
   const page = useLibraryPage();
   const inputId = useId();
@@ -96,17 +95,15 @@ export function AddFolderNameStep({
         </div>
         <div id={helpId} className={cn('mt-1 text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>
           {error ? (
-            <div role="alert">
-              <p>{error}</p>
+            <div role="alert"><p>{error}</p></div>
+          ) : !moveFirst && <p>{help}</p>}
+          {moveFirst && (
+            <Alert severity="info" role="status" icon={false} className={cn('px-2.5 py-2 text-xs', error && 'mt-1.5')}>
+              <p>{MAIN_FOLDER_IN_USE_STEP}</p>
               {mainFolder && <p>{mainFolderUseLine(mainFolder)}</p>}
-            </div>
-          ) : <p>{help}</p>}
+            </Alert>
+          )}
         </div>
-        {error && mainFolder && onReviewMove && (
-          <Button ref={reviewMoveRef} variant="outlined" size="sm" onClick={onReviewMove} className={cn('mt-1.5', page.phone && 'min-h-[44px] w-full')}>
-            Review the move
-          </Button>
-        )}
         {ideas.length > 0 && (
           <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             Ideas:

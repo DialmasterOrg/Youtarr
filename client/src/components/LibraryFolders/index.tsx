@@ -3,25 +3,24 @@ import { Button } from '../ui';
 import { cn } from '../../lib/cn';
 import type { LibraryFolder, LibraryLayout } from '../../types/tvShows';
 import type { MediaServerType } from '../../types/libraryCheck';
-import type { ReorganizeChange, ReorganizeProgressMessage, ReorganizeRun } from '../../types/reorganize';
 import type { PlexLibrary } from '../../utils/plexLibraries';
 import type { ConfigState, DeploymentEnvironment, PlatformManagedState, SnackbarState } from '../Configuration/types';
-import { LIBRARY_FOLDERS_UPDATED_EVENT, useLibraryFolders } from '../../hooks/useLibraryFolders';
-import { SUBFOLDERS_UPDATED_EVENT } from '../../hooks/useSubfolders';
+import { useLibraryFolders } from '../../hooks/useLibraryFolders';
 import { useLibraryCheck } from '../../hooks/useLibraryCheck';
 import { useScanAfterCheck } from '../../hooks/useScanAfterCheck';
 import { useMediaServerStatus } from '../../hooks/useMediaServerStatus';
 import { useContainerWidth } from '../../hooks/useContainerWidth';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { useSocketEvents } from '../../hooks/useSocketEvents';
 import { SERVER_ORDER, buildAttention, joinNames, serversOf } from '../../utils/libraryAttention';
 import { folderKey } from '../../utils/libraryLayouts';
 import { HEADER_HEIGHT_DESKTOP } from '../layout/navLayoutConstants';
-import { REORGANIZE_PROGRESS_MESSAGE, ReorganizeDialog } from '../shared/Reorganize';
-import { LibraryPageProvider, LibraryPageValue, ReviewMoveOptions } from './LibraryFoldersContext';
+import { ReorganizeDialog } from '../shared/Reorganize';
+import { LibraryPageProvider, LibraryPageValue } from './LibraryFoldersContext';
 import { useSelectedFolder } from './hooks/useSelectedFolder';
 import { useLibraryFolderDetail } from './hooks/useLibraryFolderDetail';
+import { useMoveDialog } from './hooks/useMoveDialog';
 import { useReorganizeSummary } from './hooks/useReorganizeSummary';
+import { useStartTvParam } from './hooks/useStartTvParam';
 import { folderLabel, otherLayout } from './folderText';
 import { AttentionStrip } from './components/AttentionStrip';
 import { CheckBanners } from './components/CheckBanners';
@@ -39,22 +38,12 @@ const TWO_COLUMN_MIN_WIDTH = 1012;
 const PHONE_QUERY = '(max-width: 767px)';
 const INCLUDE: Array<'usage' | 'files'> = ['usage', 'files'];
 const INSPECTOR_GAP = 16;
-const PROGRESS_TYPES = [REORGANIZE_PROGRESS_MESSAGE] as const;
 
-/** The page's move dialog: the review of a change, or a move to show. */
-interface MoveView extends ReviewMoveOptions {
-  change: ReorganizeChange | null;
-  runId: number | null;
+/** Add folder, opened on step 1 with a type, or on the media servers step of a TV shows folder a main folder move created. */
+interface AddView {
+  layout: LibraryLayout;
+  createdFolder: string | null;
 }
-
-/** A finished move changes folders, the default folder and the settings that name them: reload them, as after a create. */
-function reloadFolders() {
-  window.dispatchEvent(new Event(SUBFOLDERS_UPDATED_EVENT));
-  window.dispatchEvent(new Event(LIBRARY_FOLDERS_UPDATED_EVENT));
-}
-
-// A reconnect reloads no folder list, so an install that never moves anything sends nothing new (the summary reloads).
-const ignoreReconnect = (): void => undefined;
 
 export interface LibraryFoldersProps {
   token: string | null;
@@ -78,6 +67,13 @@ export default function LibraryFolders({
   const configuredServers = useMemo(() => SERVER_ORDER.filter((type) => serverStatus[type]), [serverStatus]);
   const { detail: mainDetail } = useLibraryFolderDetail(token, '');
   const { summary } = useReorganizeSummary(token);
+  const [startTvOpen, setStartTvOpen] = useState(false);
+  // The folder list has loaded once: Start using TV shows decides its steps from it, and a later failed reload must not
+  // close an open one (the hook answers a failure as loaded, with the error).
+  const [listReady, setListReady] = useState(false);
+  if (!listReady && library.loaded && !library.error) setListReady(true);
+  // Before the selection: its redirect of the bare address to a folder has to come after this one's.
+  useStartTvParam(() => setStartTvOpen(true));
   const selection = useSelectedFolder({
     folders: library.folders, loaded: library.loaded, loading: library.loading, error: library.error, twoColumn,
   });
@@ -87,13 +83,11 @@ export default function LibraryFolders({
   if (guideDefaultOpen === null && library.loaded) {
     setGuideDefaultOpen(!phone && !library.folders.some((folder) => folder.layout === 'tv'));
   }
-  const [addLayout, setAddLayout] = useState<LibraryLayout | null>(null);
-  const [startTvOpen, setStartTvOpen] = useState(false);
+  const [addView, setAddView] = useState<AddView | null>(null);
   const [deleteFolder, setDeleteFolder] = useState<LibraryFolder | null>(null);
   const [focusTarget, setFocusTarget] = useState<LibraryPageValue['focusTarget']>(null);
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const [deletedFocus, setDeletedFocus] = useState<LibraryFolder | null>(null);
-  const [moveView, setMoveView] = useState<MoveView | null>(null);
   const shelfHeadings = useRef<Record<LibraryLayout, HTMLHeadingElement | null>>({ videos: null, tv: null });
 
   const notify = useCallback((message: string, severity: SnackbarState['severity'] = 'success') => (
@@ -113,46 +107,23 @@ export default function LibraryFolders({
   }, [select]);
   const clearFocusTarget = useCallback(() => setFocusTarget(null), []);
   const openStartTv = useCallback(() => setStartTvOpen(true), []);
+  const openAddFolder = useCallback((layout: LibraryLayout) => setAddView({ layout, createdFolder: null }), []);
   const clearFocusRow = useCallback(() => setFocusRow(null), []);
-  // Whether the dialog's review started a move, and whether it (or its Retry) still runs, for closing the dialog.
-  const moveState = useRef({ started: false, running: false });
-  const reviewMove = useCallback((change: ReorganizeChange, options: ReviewMoveOptions = {}) => {
-    moveState.current = { started: false, running: false };
-    setMoveView({ change, runId: null, ...options });
-  }, []);
-  const openRun = useCallback((runId: number) => {
-    moveState.current = { started: false, running: false };
-    setMoveView({ change: null, runId });
-  }, []);
-  const moveStarted = () => { moveState.current = { started: true, running: true }; };
-  const moveFinished = (run: ReorganizeRun) => {
-    moveState.current.running = false;
-    if (moveView?.change) reloadFolders();
-    moveView?.onFinished?.(run);
-  };
-  const closeMove = () => {
-    const view = moveView;
-    const closedWhileRunning = moveState.current.running;
-    setMoveView(null);
-    if (closedWhileRunning) view?.onClosedWhileRunning?.();
-  };
-  const onProgress = (message: ReorganizeProgressMessage) => {
-    if (message.status !== 'running') {
-      // Whoever started it: a main folder move that ended in the background, or a Retry from View the last move.
-      if (message.kind === 'mainFolder') reloadFolders();
-      return;
-    }
-    // A Retry runs under a new id. One move runs at a time, so a running move of the kind the dialog started is that move.
-    if (moveState.current.started && moveView?.change?.kind === message.kind) moveState.current.running = true;
-  };
-  useSocketEvents<ReorganizeProgressMessage>(PROGRESS_TYPES, onProgress, ignoreReconnect);
+  const { reviewMainFolderMove, openRun, dialog: moveDialog } = useMoveDialog({
+    select,
+    onServersStep: (createdFolder) => {
+      // Start using TV shows, if the move was reviewed from it, has done its part.
+      setStartTvOpen(false);
+      setAddView({ layout: 'tv', createdFolder });
+    },
+  });
 
   const value: LibraryPageValue = {
     token, config, isPlatformManaged, timeZone: deploymentEnvironment.timezone ?? null, phone, twoColumn: twoColumn === true,
     folders: library.folders, guideDefaultOpen, mainDetail, check, checkFromStep, scanFor, configuredServers,
     serversKnown: !serverStatusLoading || checkData !== null, servers, plexLibraries,
     selectFolder: select,
-    openAddFolder: setAddLayout,
+    openAddFolder,
     openStartTv,
     openDelete: setDeleteFolder,
     jumpTo,
@@ -160,7 +131,7 @@ export default function LibraryFolders({
     clearFocusTarget,
     notify,
     summary,
-    reviewMove,
+    reviewMainFolderMove,
     openRun,
   };
 
@@ -265,15 +236,18 @@ export default function LibraryFolders({
           )}
         </div>
       </div>
-      {addLayout && (
-        <AddFolderDialog open initialLayout={addLayout} onClose={() => setAddLayout(null)}
-          onCreated={(name) => select(name)} />
+      {addView && (
+        // Keyed by the created folder: one handed over while Add folder is open starts it again on that folder's step.
+        <AddFolderDialog key={addView.createdFolder ?? '~new'} open initialLayout={addView.layout} createdFolder={addView.createdFolder}
+          onClose={() => setAddView(null)} onCreated={(name) => select(name)} />
       )}
-      {startTvOpen && <StartTvShowsDialog open onClose={() => setStartTvOpen(false)} />}
+      {/* It waits for the first good folder list: a ?start=tv opening can come first. */}
+      {startTvOpen && listReady && <StartTvShowsDialog open onClose={() => setStartTvOpen(false)} />}
       {deleteFolder && <DeleteFolderDialog folder={deleteFolder} onClose={() => setDeleteFolder(null)} onDeleted={onDeleted} />}
-      {moveView && (
-        <ReorganizeDialog open token={token} change={moveView.change} initialRunId={moveView.runId}
-          onStarted={moveStarted} onFinished={moveFinished} onClose={closeMove} onCloseAutoFocus={moveView.onCloseAutoFocus} />
+      {moveDialog && (
+        <ReorganizeDialog open token={token} change={moveDialog.change} initialRunId={moveDialog.runId}
+          onStarted={moveDialog.onStarted} onFinished={moveDialog.onFinished} onClose={moveDialog.onClose}
+          onCloseAutoFocus={moveDialog.onCloseAutoFocus} />
       )}
     </LibraryPageProvider>
   );

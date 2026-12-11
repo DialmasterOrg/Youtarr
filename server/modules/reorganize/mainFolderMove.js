@@ -102,9 +102,12 @@ async function entryKind(target) {
  * The folder the move puts everything else into: an existing Videos folder
  * named `Videos` (registered or on disk) in its own spelling, else `Videos`;
  * when a TV shows folder holds that name, `Videos 2`, `Videos 3`, ...
+ * A name the user gave is that folder: an existing one in its own spelling,
+ * whatever its layout (the caller refuses a TV shows folder).
+ * @param {string} [requested] - The Videos folder the user named, already validated
  * @returns {Promise<{ name: string, exists: boolean }>}
  */
-async function chooseTarget() {
+async function chooseTarget(requested) {
   const registered = (await subfolderModule.getAll()).map((segment) => segment.slice(SUBFOLDER_PREFIX.length));
   let onDisk = [];
   try {
@@ -115,6 +118,10 @@ async function chooseTarget() {
     if (err.code !== 'ENOENT') throw err;
   }
   const known = [...registered, ...onDisk];
+  if (requested) {
+    const existing = known.find((name) => folderKey(name) === folderKey(requested));
+    return { name: existing || requested, exists: Boolean(existing) };
+  }
   for (let n = 1; ; n += 1) {
     const candidate = n === 1 ? TARGET_NAME : `${TARGET_NAME} ${n}`;
     const existing = known.find((name) => folderKey(name) === folderKey(candidate));
@@ -182,11 +189,13 @@ const staying = (unused, rootVideos) => {
 /**
  * What the main folder move would do now. Reads the disk and the database
  * and changes nothing. Video counts are of videos present (not removed).
- * @param {{ tvFolder: string }} params - The TV shows folder the move ends by creating
+ * @param {Object} params
+ * @param {string|null} params.tvFolder - The TV shows folder the move ends by creating; null for none
+ * @param {string} [params.target] - The Videos folder the user named; chooseTarget's choice when absent
  */
-async function planMainFolderMove({ tvFolder }) {
+async function planMainFolderMove({ tvFolder, target: requested }) {
   const root = downloadsRoot();
-  const { name: target, exists: targetExists } = await chooseTarget();
+  const { name: target, exists: targetExists } = await chooseTarget(requested);
   const defaultFolder = configModule.getDefaultSubfolder();
   const resolve = destinationResolver(await loadChannels(), target, defaultFolder);
   const [{ directories, unused }, present, { videos: rootVideos }, channels, playlists] = await Promise.all([
@@ -382,11 +391,11 @@ async function createTvFolder(tvFolder) {
  * Run the main folder move under the caller's lock: repair what an earlier
  * run left half done, register and create the target, switch the settings,
  * move each top-level folder rows point into and rebase its rows, move the
- * videos saved directly in the root, and create the TV shows folder when
- * nothing uses the main folder any more. Safe to run again.
+ * videos saved directly in the root, and create the TV shows folder (when
+ * one is asked for) when nothing uses the main folder any more. Safe to run again.
  * @param {Object} params
  * @param {string} params.target - The Videos folder everything moves into
- * @param {string} params.tvFolder - The TV shows folder to create at the end
+ * @param {string|null} params.tvFolder - The TV shows folder to create at the end; null for none
  * @param {function({ done: number, total: number, failures: Array<{ name: string, reason: string }> })} [params.onProgress] -
  *   Called after each folder or video; `done` counts the failed ones too
  * @returns {Promise<{ total: number, moved: number, failed: number, failures: Array<{ name: string, reason: string }>,
@@ -436,7 +445,7 @@ async function runMainFolderMove({ target, tvFolder, onProgress = () => {} }) {
 
   const use = await describeMainFolderUse();
   if (use.inUse) await reportStuckEntries(root, use.folders, progress);
-  const { tvFolderCreated, tvFolderError } = use.inUse
+  const { tvFolderCreated, tvFolderError } = use.inUse || !tvFolder
     ? { tvFolderCreated: false, tvFolderError: null }
     : await createTvFolder(tvFolder);
   const { total, failures } = progress;

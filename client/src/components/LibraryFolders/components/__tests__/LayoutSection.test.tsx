@@ -40,6 +40,16 @@ describe('LayoutSection', () => {
     expect(screen.getByText(TYPE_FIXED)).toBeInTheDocument();
   });
 
+  test.each([
+    ['in use', { isDefault: true }],
+    ['empty', {}],
+  ])('the main folder, %s, says it holds regular videos only instead of the generic text', (_label, extra) => {
+    renderInPage(<LayoutSection folder={folder('', extra)} detail={null} />);
+    expect(screen.getByText('The main folder is the downloads folder itself and holds regular videos only. '
+      + 'A TV shows folder cannot be added while videos are saved here.')).toBeInTheDocument();
+    expect(screen.queryByText(TYPE_FIXED)).not.toBeInTheDocument();
+  });
+
   test('offers no way to change the type', () => {
     renderInPage(<LayoutSection folder={folder('TV', { layout: 'tv', channels: 1 })} detail={tvDetail} />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();

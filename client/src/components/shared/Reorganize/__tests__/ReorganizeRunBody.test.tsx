@@ -353,5 +353,38 @@ describe('ReorganizeRunBody', () => {
       expect(screen.getByText("Youtarr could not create the TV shows folder. See Youtarr's log.")).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     });
+
+    describe('without a TV shows folder', () => {
+      const noTv = { target: 'Media', tvFolder: null, servers: [JELLYFIN], tvFolderCreated: false, videos: 40 };
+
+      test('a completed move says what moved, names no TV shows folder and lists no media server steps', () => {
+        renderBody({ run: mainRun({ libraryEdits: [], detail: noTv }) });
+
+        expect(screen.getByText('Youtarr moved 3 folders (40 videos) out of the main folder.')).toBeInTheDocument();
+        expect(screen.queryByText(/TV shows folder/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Your steps')).not.toBeInTheDocument();
+        expect(screen.queryByText('In Jellyfin: Dashboard > Libraries > Add Media Library')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      });
+
+      test('with no server recorded it gives no generic steps either', () => {
+        renderBody({ run: mainRun({ libraryEdits: [], detail: { ...noTv, servers: [] } }) });
+
+        expect(screen.queryByText(/^If a library on your media server shows your whole downloads folder/)).not.toBeInTheDocument();
+        expect(mockUseConfig).not.toHaveBeenCalled();
+      });
+
+      test('a partial move lists what did not move under Not moved yet, with Retry', () => {
+        renderBody({ run: mainRun({
+          status: 'partial', moved: 2, failed: 1, libraryEdits: [], detail: noTv,
+          failures: [{ name: 'Old Chan', title: null, reason: 'Busy.' }],
+        }) });
+
+        expect(screen.getByText('Not moved yet:')).toBeInTheDocument();
+        expect(screen.getByText('Old Chan: Busy.')).toBeInTheDocument();
+        expect(screen.queryByText(/was not created/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      });
+    });
   });
 });

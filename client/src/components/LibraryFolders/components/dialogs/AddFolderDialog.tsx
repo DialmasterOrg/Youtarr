@@ -3,7 +3,6 @@ import { Check, RefreshCw } from '../../../../lib/icons';
 import { Button, CircularProgress, Dialog, DialogActions, DialogTitle } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import type { LibraryLayout } from '../../../../types/tvShows';
-import type { ReorganizeRun } from '../../../../types/reorganize';
 import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
 import { useScanAfterCheck } from '../../../../hooks/useScanAfterCheck';
 import { checkStatus } from '../../../../utils/libraryAttention';
@@ -11,6 +10,7 @@ import { useNow } from '../../../Configuration/hooks/useNow';
 import { useLibraryPage } from '../../LibraryFoldersContext';
 import { CreateFolderError, CreateLibraryFolderResult, MainFolderUse, useCreateLibraryFolder } from '../../hooks/useCreateLibraryFolder';
 import { checkStatusText } from '../../mediaServerText';
+import { isMainFolderInUse } from '../../tvSetupPaths';
 import { AddFolderNameStep, folderNameError } from './AddFolderNameStep';
 import { AddFolderServersStep } from './AddFolderServersStep';
 
@@ -20,10 +20,12 @@ export interface AddFolderDialogProps {
   onClose: () => void;
   /** The folder exists: select it */
   onCreated: (name: string) => void;
+  /** Open on the media servers step of this TV shows folder, which a main folder move created */
+  createdFolder?: string | null;
 }
 
 /** Add folder: name and type, then media servers. */
-export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: AddFolderDialogProps) {
+export function AddFolderDialog({ open, initialLayout, onClose, onCreated, createdFolder = null }: AddFolderDialogProps) {
   const page = useLibraryPage();
   const titleId = useId();
   const now = useNow();
@@ -32,8 +34,14 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
   const [layoutChoice, setLayoutChoice] = useState<LibraryLayout | null>(null);
   const layout = layoutChoice ?? initialLayout;
   const [serverError, setServerError] = useState<string | null>(null);
-  const [mainFolder, setMainFolder] = useState<MainFolderUse | null>(null);
-  const [created, setCreated] = useState<CreateLibraryFolderResult | null>(null);
+  // A create the server refused because the main folder is in use (the page's list may say otherwise), with what uses
+  // it when the answer said so.
+  const [mainFolderRefusal, setMainFolderRefusal] = useState<{ use: MainFolderUse | null } | null>(null);
+  const [created, setCreated] = useState<CreateLibraryFolderResult | null>(
+    createdFolder ? { name: createdFolder, layout: 'tv', created: true } : null,
+  );
+  // A TV shows folder over a used main folder starts with the main folder move: the primary button reviews it.
+  const moveFirst = layout === 'tv' && (mainFolderRefusal !== null || isMainFolderInUse(page.folders));
   const scopedCheck = useLibraryCheck(page.token, { folders: created ? [created.name] : [], enabled: Boolean(created) && page.servers.length > 0 });
   // Set when the user runs the dialog's own check again, so closing can bring the page's check up to date.
   const rechecked = useRef(false);
@@ -56,7 +64,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
     setName('');
     setLayoutChoice(null);
     setServerError(null);
-    setMainFolder(null);
+    setMainFolderRefusal(null);
     setCreated(null);
     rechecked.current = false;
   }, [open]);
@@ -72,7 +80,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
     }
     onClose();
   };
-  const clearRefusal = () => { setServerError(null); setMainFolder(null); };
+  const clearRefusal = () => { setServerError(null); setMainFolderRefusal(null); };
 
   const submit = async () => {
     if (!valid) return;
@@ -82,8 +90,12 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
       onCreated(result.name);
       setCreated(result);
     } catch (err: unknown) {
+      // The server found the main folder in use where the page's list did not: offer the move instead of an error.
+      if (err instanceof CreateFolderError && err.code === 'MAIN_FOLDER_IN_USE') {
+        setMainFolderRefusal({ use: err.mainFolder ?? null });
+        return;
+      }
       setServerError(err instanceof Error && err.message ? err.message : 'Failed to create the folder');
-      if (err instanceof CreateFolderError && err.code === 'MAIN_FOLDER_IN_USE' && err.mainFolder) setMainFolder(err.mainFolder);
     }
   };
 
@@ -96,19 +108,14 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
     else nameInputRef.current?.focus();
   };
 
-  // The main folder move ends by creating the TV shows folder; once it has, go on as after a create, whatever the status.
-  // Left running in the background, it brings the new folders into the page when it ends; step 1 would only be refused.
+  // The main folder move ends by creating the TV shows folder; once it has (the page selects it), go on as after a
+  // create, whatever the status. Left running in the background, it brings the new folders into the page when it ends.
   const reviewMove = () => {
-    const tvFolder = name.trim();
-    page.reviewMove({ kind: 'mainFolder', tvFolder }, {
-      onFinished: (run: ReorganizeRun) => {
-        // The refusal and its "In use by" counts are stale after any move; Create asks the server again.
-        clearRefusal();
-        if (run.detail.tvFolderCreated !== true) return;
-        const createdName = run.detail.tvFolder || tvFolder;
-        onCreated(createdName);
-        setCreated({ name: createdName, layout: 'tv', created: true });
-      },
+    if (!valid) return;
+    page.reviewMainFolderMove(name.trim(), {
+      // A refusal's "In use by" counts are stale after any move; Create asks the server again.
+      onFinished: clearRefusal,
+      onTvFolderCreated: (createdName) => setCreated({ name: createdName, layout: 'tv', created: true }),
       onClosedWhileRunning: close,
       onCloseAutoFocus: focusCurrentStep,
     });
@@ -136,10 +143,10 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
         <AddFolderServersStep name={created.name} layout={created.layout} check={check} stepCheck={stepCheck}
           entryFocusRef={serversStepFocus} onClose={close} />
       ) : (
-        <AddFolderNameStep name={name} layout={layout} error={nameError} mainFolder={serverError ? mainFolder : null}
-          onReviewMove={reviewMove} inputRef={nameInputRef} reviewMoveRef={reviewMoveRef}
-          onNameChange={(next) => { setName(next); clearRefusal(); }}
-          onLayoutChange={(next) => { setLayoutChoice(next); clearRefusal(); }} />
+        <AddFolderNameStep name={name} layout={layout} error={nameError} moveFirst={moveFirst} mainFolder={mainFolderRefusal?.use ?? null}
+          inputRef={nameInputRef}
+          onNameChange={(next) => { setName(next); setServerError(null); }}
+          onLayoutChange={(next) => { setLayoutChoice(next); setServerError(null); }} />
       )}
       <DialogActions className={cn('border-t border-border px-5 py-3', page.phone && 'flex-col gap-2')}>
         {created ? (
@@ -171,10 +178,14 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: Add
         ) : (
           <div className={cn('flex gap-2', page.phone && 'w-full flex-col-reverse')}>
             <Button variant="text" onClick={close} disabled={creating} className={full}>Cancel</Button>
-            <Button variant="contained" disabled={!valid || creating} onClick={() => { void submit(); }} className={full}
-              startIcon={creating ? <CircularProgress size={14} /> : undefined}>
-              Create __{name.trim() || 'Name'}
-            </Button>
+            {moveFirst ? (
+              <Button ref={reviewMoveRef} variant="contained" disabled={!valid} onClick={reviewMove} className={full}>Review the move</Button>
+            ) : (
+              <Button variant="contained" disabled={!valid || creating} onClick={() => { void submit(); }} className={full}
+                startIcon={creating ? <CircularProgress size={14} /> : undefined}>
+                Create __{name.trim() || 'Name'}
+              </Button>
+            )}
           </div>
         )}
       </DialogActions>

@@ -32,6 +32,11 @@ const channelPreview = (over: Partial<ChannelReorganizePreview> = {}): ChannelRe
   ...over,
 });
 
+// The same move without a TV shows folder: the server answers null in the change and the plan.
+const withoutTvFolder = (preview: MainFolderReorganizePreview): MainFolderReorganizePreview => ({
+  ...preview, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...preview.mainFolder, tvFolder: null },
+});
+
 const mainPreview = (plan: Partial<MainFolderReorganizePreview['mainFolder']> = {}): MainFolderReorganizePreview => ({
   kind: 'mainFolder',
   label: 'the main folder',
@@ -163,6 +168,16 @@ describe('reorganizeText', () => {
     test('never says Switch for a main folder move', () => {
       expect(applyLabel({ ...mainPreview(), needed: false })).toBe('Move and add __TV Shows');
     });
+
+    test('counts the videos of a main folder move without a TV shows folder, in the singular for one', () => {
+      expect(applyLabel(withoutTvFolder(mainPreview()))).toBe('Move 40 videos');
+      expect(applyLabel({ ...withoutTvFolder(mainPreview()), totals: { directories: 1, videos: 1 } })).toBe('Move 1 video');
+    });
+
+    test('names the Videos folder of a main folder move without a TV shows folder that moves no video', () => {
+      expect(applyLabel({ ...withoutTvFolder(mainPreview()), totals: { directories: 0, videos: 0 } })).toBe('Switch to __Videos');
+      expect(applyLabel({ ...withoutTvFolder(mainPreview({ target: 'Media' })), totals: { directories: 0, videos: 0 } })).toBe('Switch to __Media');
+    });
   });
 
   test('a channel moving to TV leads with where its videos go and lists the notes that apply', () => {
@@ -267,6 +282,41 @@ describe('reorganizeText', () => {
       expect(lines).toContain('__Videos already exists; folders are merged into it and nothing is overwritten.');
       expect(lines).toContain('2 videos saved directly in the downloads folder move into __Videos too.');
       expect(lines).toContain("1 channel's older videos join its own folder: Kids Channel to __Kids (3).");
+    });
+
+    test('without a TV shows folder: its own introduction, and no TV shows folder created', () => {
+      expect(mainFolderLines(withoutTvFolder(mainPreview({ settings: { channels: 3, playlists: 0, isDefault: true } })))).toEqual([
+        'Your videos move out of the downloads folder itself into a Videos folder. It is also the first step before a TV shows '
+          + 'folder can be added.',
+        '2 folders (38 videos) move into __Videos, keeping their names.',
+        'Youtarr creates __Videos.',
+        '3 channels that save to the main folder switch to __Videos.',
+        'The default folder becomes __Videos.',
+      ]);
+    });
+
+    test('without a TV shows folder and no video to move: nothing has to move, and the settings that switch', () => {
+      const preview = withoutTvFolder(mainPreview({
+        directories: [], rootFiles: 0, settings: { channels: 2, playlists: 0, isDefault: true }, totals: { directories: 0, videos: 0 },
+      }));
+      expect(mainFolderLines({ ...preview, needed: false, totals: { directories: 0, videos: 0 } })).toEqual([
+        'Your videos move out of the downloads folder itself into a Videos folder. It is also the first step before a TV shows '
+          + 'folder can be added.',
+        'Nothing has to move.',
+        'Youtarr creates __Videos.',
+        '2 channels that save to the main folder switch to __Videos.',
+        'The default folder becomes __Videos.',
+      ]);
+    });
+
+    test('a named Videos folder is the one every line names', () => {
+      const lines = mainFolderLines(mainPreview({
+        target: 'Media', settings: { channels: 1, playlists: 0, isDefault: true },
+        directories: [{ name: 'A', destination: 'Media', channelId: 'UCa', channelName: 'A', videos: 3, merge: false }],
+      }));
+      expect(lines).toContain('1 folder (3 videos) moves into __Media, keeping its name.');
+      expect(lines).toContain('Youtarr creates __Media.');
+      expect(lines).toContain('The default folder becomes __Media.');
     });
 
     test('names what stays, and where it will no longer appear', () => {
@@ -449,6 +499,44 @@ describe('reorganizeText', () => {
           'Youtarr moved 7 folders (8 videos) out of the main folder.',
           'Youtarr created the TV shows folder __TV Shows.',
         ]);
+      });
+
+      describe('without a TV shows folder', () => {
+        const noTv = { ...detail, tvFolder: null, tvFolderCreated: false };
+
+        test('a completed move names where things went and no TV shows folder', () => {
+          expect(resultLines(mainRun({ total: 5, moved: 5, detail: noTv }))).toEqual([
+            'Youtarr moved 1 folder (3 videos) into __Videos.',
+            'Youtarr moved 1 folder (2 videos) into __Issue1100.',
+            'Youtarr moved 3 videos saved directly in the downloads folder into __Videos.',
+          ]);
+        });
+
+        test('a partial move heads what did not move instead of saying a TV shows folder was not created', () => {
+          expect(resultLines(mainRun({ status: 'partial', total: 6, moved: 5, failed: 1, detail: noTv }))).toEqual([
+            'Youtarr moved 1 folder (3 videos) into __Videos.',
+            'Youtarr moved 1 folder (2 videos) into __Issue1100.',
+            'Youtarr moved 3 videos saved directly in the downloads folder into __Videos.',
+            'Not moved yet:',
+          ]);
+        });
+
+        test('a move that moved nothing counts what did not move', () => {
+          expect(resultLines(mainRun({ status: 'failed', total: 2, moved: 0, failed: 2, detail: { target: 'Videos', tvFolder: null, tvFolderCreated: false } })))
+            .toEqual(['2 folders not moved yet.']);
+          expect(resultLines(mainRun({
+            status: 'failed', total: 1, moved: 0, failed: 1,
+            detail: { target: 'Videos', tvFolder: null, tvFolderCreated: false, videos: 0, destinations: [], looseVideos: 0 },
+          }))).toEqual(['1 folder not moved yet.']);
+        });
+
+        test('a completed move with nothing to move says so', () => {
+          expect(resultLines(mainRun({
+            total: 0, moved: 0, detail: { target: 'Videos', tvFolder: null, tvFolderCreated: false, videos: 0, destinations: [], looseVideos: 0 },
+          }))).toEqual(['Nothing has to move.']);
+          expect(resultLines(mainRun({ total: 0, moved: 0, detail: { target: 'Videos', tvFolder: null, tvFolderCreated: false } })))
+            .toEqual(['Nothing has to move.']);
+        });
       });
 
       test('counts out of the main folder for an older run without a breakdown', () => {

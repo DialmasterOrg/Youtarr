@@ -13,7 +13,11 @@ import type { EpisodeOverride, TitleShowDraft } from './titleShows';
 export type ReorganizeChange =
   | { kind: 'channel'; channelId: string; layout: LibraryLayout; folder?: string }
   | { kind: 'channel'; channelId: string; subFolder: string | null }
-  | { kind: 'mainFolder'; tvFolder: string }
+  /**
+   * Without tvFolder (absent or null) the move only empties the main folder into a Videos folder; without target
+   * the server names that folder. Never send target: null.
+   */
+  | { kind: 'mainFolder'; tvFolder?: string | null; target?: string }
   /** The channel's whole list of title shows after the change, and its episode assignments */
   | { kind: 'titleShows'; channelId: string; shows: TitleShowDraft[]; overrides?: EpisodeOverride[] };
 
@@ -103,7 +107,8 @@ export interface MainFolderPlan {
   /** The Videos folder everything moves into */
   target: string;
   targetExists: boolean;
-  tvFolder: string;
+  /** null: the move creates no TV shows folder */
+  tvFolder: string | null;
   /** Channels and playlists that save to the main folder; isDefault: the default folder is the main folder */
   settings: { channels: number; playlists: number; isDefault: boolean };
   directories: Array<{
@@ -199,7 +204,8 @@ export interface TitleShowsReorganizePreview extends PreviewBase {
 
 export interface MainFolderReorganizePreview extends PreviewBase {
   kind: 'mainFolder';
-  change: { kind: 'mainFolder'; tvFolder: string };
+  /** target only when the request named one, in the spelling the server resolved */
+  change: { kind: 'mainFolder'; tvFolder: string | null; target?: string };
   totals: MainFolderTotals;
   mainFolder: MainFolderPlan;
   /** The Videos folders a library on the whole downloads folder has to show once narrowed (names without __, the target first) */
@@ -246,9 +252,9 @@ export interface ReorganizeDestination {
 
 export interface ReorganizeRunDetail {
   label?: string;
-  /** Main folder move: the Videos folder everything moves into, and the TV shows folder it creates */
+  /** Main folder move: the Videos folder everything moves into, and the TV shows folder it creates (null: none asked for) */
   target?: string;
-  tvFolder?: string;
+  tvFolder?: string | null;
   /** Main folder move: present videos in the main folder when it started, and how many left it (set at the end) */
   videosAtStart?: number;
   videos?: number;

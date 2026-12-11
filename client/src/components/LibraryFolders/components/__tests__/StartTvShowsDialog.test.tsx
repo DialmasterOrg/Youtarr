@@ -45,27 +45,77 @@ describe('StartTvShowsDialog', () => {
     expect(value.openAddFolder).toHaveBeenCalledWith('tv');
   });
 
-  test('a used main folder gives the single step that starts with the move, with the Add TV shows folder button', async () => {
-    const { onClose, value } = renderDialog(makePageValue({ folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })] }));
-    const list = screen.getAllByRole('list').find((candidate) => within(candidate).queryByText(/^Videos are still saved/)) as HTMLElement;
-    const items = within(list).getAllByRole('listitem');
-    expect(items).toHaveLength(1);
-    expect(items[0]).toHaveTextContent('Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with '
-      + 'moving them into a Videos folder; you review the move first.');
-    expect(screen.queryByText('Add a TV shows folder.')).not.toBeInTheDocument();
-    expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument();
+  describe('while the main folder is in use', () => {
+    const inUse = (extra: Partial<LibraryPageValue> = {}) => renderDialog(makePageValue({
+      folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })], ...extra,
+    }));
+    const whatHappens = () => screen.getAllByRole('list')
+      .find((candidate) => within(candidate).queryByText(/^Youtarr moves your videos/)) as HTMLElement;
 
-    await userEvent.click(within(items[0]).getByRole('button', { name: 'Add TV shows folder' }));
+    test('What happens lists the four steps, the TV shows folder name field in the second', () => {
+      inUse();
+      expect(screen.getByRole('heading', { name: 'What happens' })).toBeInTheDocument();
+      const items = within(whatHappens()).getAllByRole('listitem');
+      expect(items).toHaveLength(4);
+      expect(items[0]).toHaveTextContent(/^Youtarr moves your videos out of the downloads folder into a Videos folder\. You review the move first\.$/);
+      expect(items[1]).toHaveTextContent(/^Youtarr creates your TV shows folder\./);
+      expect(within(items[1]).getByLabelText('TV shows folder name')).toHaveValue('TV Shows');
+      expect(within(items[1]).getByText('Saved as __TV Shows in your downloads folder.')).toBeInTheDocument();
+      expect(items[2]).toHaveTextContent('You update your media server libraries. The steps for each server are in the review and again '
+        + 'when the move has finished.');
+      expect(items[3]).toHaveTextContent('You switch a channel to TV show in Channel Settings > TV Show.');
+    });
 
-    expect(onClose).toHaveBeenCalled();
-    expect(value.openAddFolder).toHaveBeenCalledWith('tv');
-  });
+    test('replaces In Youtarr, its Add TV shows folder button and the server steps', () => {
+      inUse();
+      expect(screen.queryByRole('heading', { name: 'In Youtarr' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add TV shows folder' })).not.toBeInTheDocument();
+      expect(screen.queryByText('The steps for your media servers are shown when the move has finished.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^On / })).not.toBeInTheDocument();
+    });
 
-  test('a used main folder lists no media server steps and says when they appear', () => {
-    renderDialog(makePageValue({ folders: [folder('', { channels: 3 }), folder('Kids', { channels: 1 })] }));
-    expect(screen.getByText('The steps for your media servers are shown when the move has finished.')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /^On / })).not.toBeInTheDocument();
-    expect(screen.queryByText(/library for the new TV shows folder only/)).not.toBeInTheDocument();
+    test('keeps the introduction, Your setup now, the library note and the guides', () => {
+      inUse();
+      expect(screen.getByText(/^TV shows folders save each channel as a show/)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Your setup now' })).toBeInTheDocument();
+      expect(screen.getByText('3 channels download straight into the main folder.')).toBeInTheDocument();
+      expect(screen.getByText(/^A library you remove and create again starts over/)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Full Plex guide' })).toBeInTheDocument();
+    });
+
+    test('Review the move opens the main folder move review for the default name, without Add folder', async () => {
+      const { onClose, value } = inUse();
+      await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
+      expect(value.reviewMainFolderMove).toHaveBeenCalledWith('TV Shows', { onClosedWhileRunning: onClose });
+      expect(value.openAddFolder).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test('Review the move sends the typed name, trimmed, and the helper follows it', async () => {
+      const { value } = inUse();
+      const field = screen.getByLabelText('TV shows folder name');
+      await userEvent.clear(field);
+      await userEvent.type(field, ' Science ');
+      expect(screen.getByText('Saved as __Science in your downloads folder.')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
+      expect((value.reviewMainFolderMove as jest.Mock).mock.calls[0][0]).toBe('Science');
+    });
+
+    test('an empty name or one breaking a folder rule disables Review the move, the rule shown under the field', async () => {
+      inUse();
+      const field = screen.getByLabelText('TV shows folder name');
+      await userEvent.clear(field);
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeDisabled();
+      await userEvent.type(field, 'Kids');
+      expect(screen.getByText('There is already a folder named __Kids.')).toBeInTheDocument();
+      expect(field).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeDisabled();
+    });
+
+    test('on phones the field and Review the move take the full width', () => {
+      inUse({ phone: true });
+      expect(screen.getByRole('button', { name: 'Review the move' })).toHaveClass('min-h-[44px]', 'w-full');
+    });
   });
 
   test('a library on the whole downloads folder is edited to the Videos folders, with the TV shows rows below', () => {

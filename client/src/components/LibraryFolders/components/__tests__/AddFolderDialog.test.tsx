@@ -8,13 +8,20 @@ import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
 import { AddFolderDialog } from '../dialogs/AddFolderDialog';
 import { folderNameError } from '../dialogs/AddFolderNameStep';
 import { folder, inPage, makePageValue, renderInPage } from '../../__tests__/renderPage';
-import { LibraryPageProvider, LibraryPageValue, ReviewMoveOptions, useLibraryPage } from '../../LibraryFoldersContext';
+import { LibraryPageProvider, LibraryPageValue, MainFolderMoveOptions, useLibraryPage } from '../../LibraryFoldersContext';
 import { Dialog } from '../../../ui';
-import type { LibraryLayout } from '../../../../types/tvShows';
+import type { LibraryFolder, LibraryLayout } from '../../../../types/tvShows';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 
-const renderDialog = (initialLayout: LibraryLayout = 'tv', onCreated = jest.fn(), onClose = jest.fn()) => {
-  const value = makePageValue({ folders: [folder('', { isDefault: true }), folder('Kids', { channels: 1 })] });
+// The main folder holds nothing and is not the default: a TV shows folder can be created directly.
+const unusedMain = [folder(''), folder('Kids', { isDefault: true, channels: 1 })];
+// The main folder is the default folder: a TV shows folder starts with the main folder move.
+const usedMain = [folder('', { isDefault: true }), folder('Kids', { channels: 1 })];
+const MOVE_FIRST = 'Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with moving them into a '
+  + 'Videos folder; you review the move first.';
+
+const renderDialog = (initialLayout: LibraryLayout = 'tv', onCreated = jest.fn(), onClose = jest.fn(), folders: LibraryFolder[] = unusedMain) => {
+  const value = makePageValue({ folders });
   renderInPage(<AddFolderDialog open initialLayout={initialLayout} onClose={onClose} onCreated={onCreated} />, { value });
   return { onCreated, onClose, value };
 };
@@ -60,21 +67,80 @@ describe('AddFolderDialog', () => {
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
   });
 
+  describe('a TV shows folder while the main folder is in use', () => {
+    const renderInUse = (initialLayout: LibraryLayout = 'tv') => renderDialog(initialLayout, jest.fn(), jest.fn(), usedMain);
+
+    test('as soon as TV shows is the type, the neutral text replaces the help line and the primary button reads Review the move', () => {
+      renderInUse('tv');
+      const note = screen.getByRole('status');
+      expect(note).toHaveTextContent(MOVE_FIRST);
+      expect(note).toHaveClass('text-info');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Youtarr creates .* now\.$/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Create __/ })).not.toBeInTheDocument();
+    });
+
+    test('choosing TV shows after Videos brings the text and the button; going back to Videos gives Create again', async () => {
+      renderInUse('videos');
+      expect(screen.queryByText(MOVE_FIRST)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create __Name' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: /^TV shows/ }));
+      expect(screen.getByText(MOVE_FIRST)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: /^Videos/ }));
+      expect(screen.queryByText(MOVE_FIRST)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create __Name' })).toBeInTheDocument();
+    });
+
+    test('a Videos folder is created as before', async () => {
+      axios.post.mockResolvedValue({ data: { name: 'Science', layout: 'videos', created: true } });
+      const { onCreated } = renderInUse('videos');
+      await createFolder('Science');
+      expect(axios.post).toHaveBeenCalledWith('/api/subfolders', { name: 'Science', layout: 'videos' }, { headers: { 'x-access-token': 'token' } });
+      expect(onCreated).toHaveBeenCalledWith('Science');
+    });
+
+    test('Review the move opens the main folder move review for the typed name and creates nothing', async () => {
+      const { value } = renderInUse();
+      await userEvent.type(screen.getByLabelText('Folder name'), ' Science ');
+      await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
+      expect(value.reviewMainFolderMove).toHaveBeenCalledTimes(1);
+      expect((value.reviewMainFolderMove as jest.Mock).mock.calls[0][0]).toBe('Science');
+      expect(axios.post).not.toHaveBeenCalled();
+    });
+
+    test('Review the move stays disabled while the name is empty or breaks a rule', async () => {
+      renderInUse();
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeDisabled();
+      await userEvent.type(screen.getByLabelText('Folder name'), 'Kids');
+      expect(screen.getByText('There is already a folder named __Kids.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Review the move' })).toBeDisabled();
+    });
+
+    test('no small Review the move button sits under the text', async () => {
+      renderInUse();
+      await userEvent.type(screen.getByLabelText('Folder name'), 'Science');
+      expect(screen.getAllByRole('button', { name: 'Review the move' })).toHaveLength(1);
+    });
+  });
+
   const refuseMainFolderInUse = () => axios.post.mockRejectedValue({ response: { status: 409, data: {
     error: 'The downloads folder is still in use.', code: 'MAIN_FOLDER_IN_USE',
     mainFolder: { inUse: true, channels: 3, playlists: 0, isDefault: true, folders: ['A', 'B'] },
   } } });
 
-  test('a refused TV shows folder over a used main folder stays on step 1, says what uses it and offers the move', async () => {
+  test('a create refused because the main folder is in use turns into the move, in the neutral tone, with what uses it', async () => {
     refuseMainFolderInUse();
     const { onCreated } = renderDialog('tv');
     await createFolder('Science');
-    expect(await screen.findByText('The downloads folder is still in use.')).toBeInTheDocument();
-    expect(screen.getByText('In use by: 3 channels, the default folder, 2 folders in the downloads folder (A, B).')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
-    expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/^The downloads folder is still in use\.In use by: 3 channels/);
-    expect(screen.getByLabelText('Folder name')).toBeInTheDocument();
+    const note = await screen.findByRole('status');
+    expect(note).toHaveTextContent(MOVE_FIRST);
+    expect(note).toHaveTextContent('In use by: 3 channels, the default folder, 2 folders in the downloads folder (A, B).');
+    expect(screen.queryByText('The downloads folder is still in use.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Folder name')).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByRole('button', { name: 'Review the move' })).toBeEnabled();
     expect(onCreated).not.toHaveBeenCalled();
   });
 
@@ -85,15 +151,15 @@ describe('AddFolderDialog', () => {
     });
 
     const reviewTheMove = async () => {
-      refuseMainFolderInUse();
-      const { value, onCreated, onClose } = renderDialog('tv');
-      await createFolder('Science');
-      await userEvent.click(await screen.findByRole('button', { name: 'Review the move' }));
-      const [change, options] = (value.reviewMove as jest.Mock).mock.calls[0];
+      const { value, onCreated, onClose } = renderDialog('tv', jest.fn(), jest.fn(), usedMain);
+      await userEvent.type(screen.getByLabelText('Folder name'), 'Science');
+      await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
+      const [tvFolder, options] = (value.reviewMainFolderMove as jest.Mock).mock.calls[0] as [string, MainFolderMoveOptions];
       return {
-        value, onCreated, onClose, change,
-        finish: (run: ReorganizeRun) => act(() => options.onFinished(run)),
-        closeWhileRunning: () => act(() => options.onClosedWhileRunning()),
+        value, onCreated, onClose, tvFolder,
+        finish: (run: ReorganizeRun) => act(() => options.onFinished?.(run)),
+        created: (name: string) => act(() => options.onTvFolderCreated?.(name)),
+        closeWhileRunning: () => act(() => options.onClosedWhileRunning?.()),
       };
     };
 
@@ -104,25 +170,12 @@ describe('AddFolderDialog', () => {
       expect(onCreated).not.toHaveBeenCalled();
     });
 
-    test('opens the review of the main folder move for the typed name', async () => {
-      const { value, change } = await reviewTheMove();
-      expect(value.reviewMove).toHaveBeenCalledTimes(1);
-      expect(change).toEqual({ kind: 'mainFolder', tvFolder: 'Science' });
-    });
-
     test('a move that created the TV shows folder goes on to step 2 for it, as after a create', async () => {
-      const { finish, onCreated } = await reviewTheMove();
+      const { finish, created } = await reviewTheMove();
       finish(mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }));
+      created('Science');
       expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
-      expect(onCreated).toHaveBeenCalledWith('Science');
       expect(useLibraryCheck).toHaveBeenLastCalledWith('token', { folders: ['Science'], enabled: false });
-    });
-
-    test('a partial move that still created the TV shows folder goes on to step 2', async () => {
-      const { finish, onCreated } = await reviewTheMove();
-      finish({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: true }, 'partial'), failed: 1 });
-      expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
-      expect(onCreated).toHaveBeenCalledWith('Science');
     });
 
     test('a move that did not create the TV shows folder stays on step 1', async () => {
@@ -134,33 +187,33 @@ describe('AddFolderDialog', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    test('a finished move clears the refusal from before it, whatever it moved', async () => {
-      const { finish } = await reviewTheMove();
-      finish({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 });
-      expect(screen.queryByText('The downloads folder is still in use.')).not.toBeInTheDocument();
+    test('a finished move clears a refusal from before it, whatever it moved', async () => {
+      refuseMainFolderInUse();
+      const { value } = renderDialog('tv');
+      await createFolder('Science');
+      await userEvent.click(await screen.findByRole('button', { name: 'Review the move' }));
+      const [, options] = (value.reviewMainFolderMove as jest.Mock).mock.calls[0] as [string, MainFolderMoveOptions];
+      act(() => options.onFinished?.({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 }));
       expect(screen.queryByText(/^In use by:/)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
-    });
-
-    test('a review closed before the move starts leaves step 1 as it was', async () => {
-      const { onClose } = await reviewTheMove();
-      expect(screen.getByLabelText('Folder name')).toHaveValue('Science');
-      expect(screen.getByRole('button', { name: 'Review the move' })).toBeInTheDocument();
-      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Create __Science' })).toBeInTheDocument();
     });
 
     describe('focus once the move dialog over it closes', () => {
       // The page's move dialog: a modal dialog opened over Add folder with the review's options, as index.tsx does.
       function UnderMoveDialog({ run }: { run: ReorganizeRun }) {
         const outer = useLibraryPage();
-        const [move, setMove] = useState<ReviewMoveOptions | null>(null);
-        const value: LibraryPageValue = { ...outer, reviewMove: (_change, options = {}) => setMove(options) };
+        const [move, setMove] = useState<MainFolderMoveOptions | null>(null);
+        const value: LibraryPageValue = { ...outer, reviewMainFolderMove: (_tvFolder, options = {}) => setMove(options) };
+        const finish = () => {
+          move?.onFinished?.(run);
+          if (run.detail.tvFolderCreated) move?.onTvFolderCreated?.(run.detail.tvFolder ?? '');
+        };
         return (
           <LibraryPageProvider value={value}>
             <AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />
             {move && (
               <Dialog open onClose={() => setMove(null)} aria-label="Move" onCloseAutoFocus={move.onCloseAutoFocus}>
-                <button type="button" onClick={() => move.onFinished?.(run)}>Finish move</button>
+                <button type="button" onClick={finish}>Finish move</button>
                 <button type="button" onClick={() => setMove(null)}>Close move</button>
               </Dialog>
             )}
@@ -168,12 +221,18 @@ describe('AddFolderDialog', () => {
         );
       }
 
-      const moveThenClose = async (run: ReorganizeRun, servers: LibraryPageValue['servers'], { finish = true } = {}) => {
-        refuseMainFolderInUse();
+      const moveThenClose = async (run: ReorganizeRun, servers: LibraryPageValue['servers'], {
+        finish = true, folders = usedMain, refused = false,
+      }: { finish?: boolean; folders?: LibraryFolder[]; refused?: boolean } = {}) => {
         renderInPage(<UnderMoveDialog run={run} />, { value: makePageValue({
-          folders: [folder('', { isDefault: true })], servers, configuredServers: servers.map((server) => server.serverType),
+          folders, servers, configuredServers: servers.map((server) => server.serverType),
         }) });
-        await createFolder('Science');
+        if (refused) {
+          refuseMainFolderInUse();
+          await createFolder('Science');
+        } else {
+          await userEvent.type(screen.getByLabelText('Folder name'), 'Science');
+        }
         await userEvent.click(await screen.findByRole('button', { name: 'Review the move' }));
         if (finish) await userEvent.click(await screen.findByRole('button', { name: 'Finish move' }));
         await userEvent.click(await screen.findByRole('button', { name: 'Close move' }));
@@ -198,7 +257,7 @@ describe('AddFolderDialog', () => {
 
       test('on step 1 once Review the move is gone it goes to the folder name', async () => {
         await moveThenClose({ ...mainRun({ target: 'Videos', tvFolder: 'Science', tvFolderCreated: false }, 'partial'), failed: 1 },
-          [{ serverType: 'plex', name: 'Plex' }]);
+          [{ serverType: 'plex', name: 'Plex' }], { folders: unusedMain, refused: true });
         expect(screen.queryByRole('button', { name: 'Review the move' })).not.toBeInTheDocument();
         await waitFor(() => expect(screen.getByLabelText('Folder name')).toHaveFocus());
       });
@@ -213,12 +272,19 @@ describe('AddFolderDialog', () => {
     expect(screen.getByLabelText('Folder name')).toHaveAttribute('aria-invalid', 'true');
   });
 
-  test('a malformed main folder body falls back to the server message alone', async () => {
-    axios.post.mockRejectedValue({ response: { status: 409, data: { error: 'In use.', code: 'MAIN_FOLDER_IN_USE', mainFolder: { channels: 'x' } } } });
+  test.each([
+    ['a malformed main folder body', { channels: 'x' }],
+    ['no main folder body', undefined],
+  ])('a MAIN_FOLDER_IN_USE refusal with %s still turns into the move, without the In use by line', async (_label, mainFolder) => {
+    axios.post.mockRejectedValue({ response: { status: 409, data: { error: 'In use.', code: 'MAIN_FOLDER_IN_USE', mainFolder } } });
     renderDialog('tv');
     await createFolder('Science');
-    expect(await screen.findByText('In use.')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(MOVE_FIRST);
     expect(screen.queryByText(/In use by/)).not.toBeInTheDocument();
+    expect(screen.queryByText('In use.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review the move' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /^Create __/ })).not.toBeInTheDocument();
   });
 
   test('step 2 moves focus to its heading when no media server is connected', async () => {
@@ -257,8 +323,9 @@ describe('AddFolderDialog', () => {
         libraries: [{ id: '1', name: 'YouTube', type: 'videos', location: '/data', relation: 'covers' }],
       }] }],
     } }));
-    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />,
-      { value: makePageValue({ phone: true, servers: [{ serverType: 'jellyfin', name: 'Jellyfin' }], configuredServers: ['jellyfin'] }) });
+    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />, {
+      value: makePageValue({ folders: unusedMain, phone: true, servers: [{ serverType: 'jellyfin', name: 'Jellyfin' }], configuredServers: ['jellyfin'] }),
+    });
     await createFolder('Science');
     expect(await screen.findByRole('button', { name: 'See your options' })).toHaveClass('inline-flex', 'min-h-[44px]', 'items-center');
   });
@@ -266,8 +333,9 @@ describe('AddFolderDialog', () => {
   const stepTwoNote = async (configured: Array<'plex' | 'jellyfin' | 'emby'>) => {
     const names = { plex: 'Plex', jellyfin: 'Jellyfin', emby: 'Emby' };
     (useLibraryCheck as jest.Mock).mockReturnValue(checkResult({ data: { servers: [], folders: [] } }));
-    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />,
-      { value: makePageValue({ servers: configured.map((serverType) => ({ serverType, name: names[serverType] })), configuredServers: configured }) });
+    renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />, {
+      value: makePageValue({ folders: unusedMain, servers: configured.map((serverType) => ({ serverType, name: names[serverType] })), configuredServers: configured }),
+    });
     await createFolder('Science');
     await screen.findByRole('heading', { name: 'Set up your media servers' });
   };
@@ -296,7 +364,7 @@ describe('AddFolderDialog', () => {
       const dialogCheck = checkResult({ data: missingData });
       (useLibraryCheck as jest.Mock).mockReturnValue(dialogCheck);
       const onClose = jest.fn();
-      const value = makePageValue(plexServers);
+      const value = makePageValue({ folders: unusedMain, ...plexServers });
       renderInPage(<AddFolderDialog open initialLayout="tv" onClose={onClose} onCreated={jest.fn()} />, { value });
       await createFolder('Science');
       await screen.findByRole('heading', { name: 'Set up your media servers' });
@@ -349,6 +417,15 @@ describe('AddFolderDialog', () => {
     });
   });
 
+  test('opened on a TV shows folder a main folder move created, it starts at step 2 for that folder', async () => {
+    const onCreated = jest.fn();
+    renderInPage(<AddFolderDialog open initialLayout="tv" createdFolder="Shows" onClose={jest.fn()} onCreated={onCreated} />,
+      { value: makePageValue({ folders: [...unusedMain, folder('Shows', { layout: 'tv' })] }) });
+    expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
+    expect(useLibraryCheck).toHaveBeenLastCalledWith('token', { folders: ['Shows'], enabled: false });
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   test('without servers the step states the first-download line once, however many boxes follow', async () => {
     renderDialog('videos');
     axios.post.mockResolvedValue({ data: { name: 'Science', layout: 'videos', created: true } });
@@ -359,7 +436,7 @@ describe('AddFolderDialog', () => {
   });
 
   test('reopening shows step 1 again, and a changed initialLayout while open keeps a typed name', async () => {
-    const value = makePageValue({ folders: [folder('', { isDefault: true })] });
+    const value = makePageValue({ folders: unusedMain });
     const dialog = (open: boolean, layout: LibraryLayout) => inPage(<AddFolderDialog open={open} initialLayout={layout} onClose={jest.fn()} onCreated={jest.fn()} />, value);
     const { rerender } = renderInPage(<AddFolderDialog open initialLayout="tv" onClose={jest.fn()} onCreated={jest.fn()} />, { value });
     await createFolder('Science');

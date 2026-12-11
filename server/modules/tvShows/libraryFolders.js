@@ -14,8 +14,9 @@ const { describeUsage, effectiveFolderOf } = require('./folderUsage');
 /**
  * @param {Object} [options]
  * @param {Array<'usage'|'files'>} [options.include] - add usage fields / the downloaded video count
- * @returns {Promise<Array<{name: string, layout: string, isDefault: boolean, hasFiles: boolean, channels: number}>>}
- *   name '' is the main folder, listed first
+ * @returns {Promise<Array<{name: string, layout: string, isDefault: boolean, hasFiles: boolean, channels: number,
+ *   inUse?: boolean}>>} name '' is the main folder, listed first; inUse on the main folder only
+ *   (describeMainFolderUse: what a TV shows folder's create refuses on)
  */
 async function listLibraryFolders({ include = [] } = {}) {
   const [usage, channels, mainUse] = await Promise.all([
@@ -34,6 +35,7 @@ async function listLibraryFolders({ include = [] } = {}) {
     isDefault: !configModule.getDefaultSubfolder(),
     hasFiles: mainUse.folders.length > 0,
     channels: channelCounts.get('') || 0,
+    inUse: mainUse.inUse,
   };
   const subfolders = usage.map((item) => ({
     name: item.name,

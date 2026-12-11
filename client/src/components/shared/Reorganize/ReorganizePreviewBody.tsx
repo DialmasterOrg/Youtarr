@@ -15,7 +15,7 @@ import { folderServerPath } from '../LibraryCheck/libraryTypes';
 import { ServerSetup, detectSetup, tvFolderSteps } from '../LibraryCheck/tvSetupPaths';
 import { FolderPathsStep, OwnPathsEditStep } from './CopyPathButton';
 import {
-  DOWNLOADS_WAIT, NO_UNDO, OWN_PATH_CAVEAT, STEPS_AFTER_MOVE, STEPS_HEADING, cannotMoveHeading, channelLines, libraryEditLine,
+  DOWNLOADS_WAIT, NO_UNDO, NOTHING_TO_CHANGE_ON_SERVERS, OWN_PATH_CAVEAT, STEPS_AFTER_MOVE, STEPS_HEADING, cannotMoveHeading, channelLines, libraryEditLine,
   mainFolderLines, moreLine, problemLine, staysLine, staysNote, titleShowLines, watchStateLines,
 } from './reorganizeText';
 
@@ -41,17 +41,24 @@ function distinctFolders(names: string[]): string[] {
   });
 }
 
-// The library folders the check covers: where a channel's videos go, or the
-// main folder and the Videos folders a main folder move fills.
-function checkedFolders(preview: ReorganizePreview): string[] {
-  if (preview.kind !== 'mainFolder') return [preview.channel.to.libraryFolder];
-  const plan = preview.mainFolder;
-  return distinctFolders(['', plan.target, ...plan.joins.map((join) => join.destination)]);
+// The library folders the check covers: where a channel's videos go, or for a main folder move every folder (null).
+// Its Videos folder name only matters when it names an existing folder (one with its own library), and a check of
+// every folder answers for any name at once, so typing a name never asks the media servers again.
+function checkedFolders(preview: ReorganizePreview): string[] | null {
+  return preview.kind === 'mainFolder' ? null : [preview.channel.to.libraryFolder];
 }
 
 const destinationOf = (preview: ReorganizePreview): string => (
   preview.kind === 'mainFolder' ? preview.mainFolder.target : preview.channel.to.libraryFolder
 );
+
+// The steps read only the folders the move fills (the main folder, the target, the joined folders), as when the check
+// asked for those alone: an untouched folder's own library must not make a server's setup read "a library per folder".
+function moveFoldersOnly(data: LibraryCheckResponse | null, plan: MainFolderPlan): LibraryCheckResponse | null {
+  if (!data) return null;
+  const keys = new Set(['', plan.target, ...plan.joins.map((join) => join.destination)].map(folderKey));
+  return { ...data, folders: data.folders.filter((report) => keys.has(folderKey(report.name))) };
+}
 
 // The folders as they will be once the move finishes: an empty main folder and the Videos folders.
 function foldersAfterMove(videosFolders: string[]): LibraryFolder[] {
@@ -173,7 +180,7 @@ function MainFolderServerSteps({ plan, videosFolders, check }: {
                       <SetupRows
                         server={group.serverType}
                         layout="tv"
-                        path={folderServerPath(plan.tvFolder, group.serverType === 'kodi' ? null : downloadsPaths.get(group.serverType), group.name)}
+                        path={folderServerPath(plan.tvFolder ?? '', group.serverType === 'kodi' ? null : downloadsPaths.get(group.serverType), group.name)}
                       />
                     </div>
                   )}
@@ -189,7 +196,10 @@ function MainFolderServerSteps({ plan, videosFolders, check }: {
 
 /** The review of a move: what moves where, what cannot, watch state, and the steps left for the user afterwards. */
 function ReorganizePreviewBody({ preview, token }: ReorganizePreviewBodyProps) {
-  const check = useLibraryCheck(token, { folders: checkedFolders(preview) });
+  // Only the main folder move without a TV shows folder: a library on the whole downloads folder keeps showing the
+  // videos, so no library is narrowed or added and no media server needs asking.
+  const onlyVideos = preview.kind === 'mainFolder' && !preview.mainFolder.tvFolder;
+  const check = useLibraryCheck(token, onlyVideos ? { folders: [], enabled: false } : { folders: checkedFolders(preview) });
   const data = check.data;
   const destination = reportFor(data, destinationOf(preview));
   const mainFolder = preview.kind === 'mainFolder';
@@ -197,7 +207,10 @@ function ReorganizePreviewBody({ preview, token }: ReorganizePreviewBodyProps) {
   const noServerToAsk = data ? data.servers.length === 0 : Boolean(check.error);
   return (
     <div className="flex flex-col gap-3">
-      {preview.kind === 'mainFolder' && <MainFolderSummary preview={preview} serverNames={wholeFolderServerNames(data)} />}
+      {preview.kind === 'mainFolder' && (
+        // Without a library to narrow, the stays note keeps to its first sentence.
+        <MainFolderSummary preview={preview} serverNames={onlyVideos ? [] : wholeFolderServerNames(data)} />
+      )}
       {preview.kind === 'channel' && <ChannelSummary preview={preview} lines={channelLines(preview)} />}
       {preview.kind === 'titleShows' && <ChannelSummary preview={preview} lines={titleShowLines(preview)} />}
       {preview.watchState.length > 0 && (
@@ -210,15 +223,20 @@ function ReorganizePreviewBody({ preview, token }: ReorganizePreviewBodyProps) {
       {hasSteps && (
         <section className="flex flex-col gap-2 rounded-[var(--radius-ui)] bg-muted p-3">
           <Typography variant="body2" className="font-semibold">{STEPS_HEADING}</Typography>
-          {mainFolder && <Line text={STEPS_AFTER_MOVE} muted />}
-          {check.loading && !data && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground"><CircularProgress size={16} /><span>{CHECKING_LINE}</span></div>
-          )}
-          {check.error && <Typography variant="body2" color="error">{`${CHECK_FAILED_PREFIX} ${check.error}`}</Typography>}
-          {data && destination && <LibraryCheckNotes folder={destination} servers={data.servers} />}
-          {preview.kind === 'mainFolder' && noServerToAsk && <OwnPathsReviewEdit token={token} videosFolders={preview.videosFolders} />}
-          {preview.kind === 'mainFolder' && (data || check.error) && (
-            <MainFolderServerSteps plan={preview.mainFolder} videosFolders={preview.videosFolders} check={data} />
+          {onlyVideos ? <Line text={NOTHING_TO_CHANGE_ON_SERVERS} muted /> : (
+            <>
+              {mainFolder && <Line text={STEPS_AFTER_MOVE} muted />}
+              {check.loading && !data && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground"><CircularProgress size={16} /><span>{CHECKING_LINE}</span></div>
+              )}
+              {check.error && <Typography variant="body2" color="error">{`${CHECK_FAILED_PREFIX} ${check.error}`}</Typography>}
+              {data && destination && <LibraryCheckNotes folder={destination} servers={data.servers} />}
+              {preview.kind === 'mainFolder' && noServerToAsk && <OwnPathsReviewEdit token={token} videosFolders={preview.videosFolders} />}
+              {preview.kind === 'mainFolder' && (data || check.error) && (
+                <MainFolderServerSteps plan={preview.mainFolder} videosFolders={preview.videosFolders}
+                  check={moveFoldersOnly(data, preview.mainFolder)} />
+              )}
+            </>
           )}
         </section>
       )}

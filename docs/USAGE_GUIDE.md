@@ -592,36 +592,47 @@ Each video moves completely or not at all: Youtarr never leaves a video's files 
 
 ### Moving out of the main folder
 
-A TV shows folder cannot sit beside videos saved directly in your downloads folder (the main folder): Jellyfin and Emby leave a library empty when its folder is inside another library's folder. So while channels, playlists, the default folder or downloaded videos still use the main folder, adding a TV shows folder starts by moving what is saved there into a Videos folder. You review this move like any other.
+A TV shows folder cannot sit beside videos saved directly in your downloads folder (the main folder): Jellyfin and Emby leave a library empty when its folder is inside another library's folder. So while channels, playlists, the default folder or downloaded videos still use the main folder, adding a TV shows folder starts by moving what is saved there into a Videos folder. You can also make this move on its own, without a TV shows folder, to get your videos out of the downloads folder itself. You review this move like any other.
 
-On **Settings -> Library folders**:
+While the main folder is in use, the **Main folder** on **Settings -> Library folders** shows "Videos are saved directly in the downloads folder" with two buttons:
 
-- **Add folder** with the **TV shows** type answers "Videos are still saved directly in the downloads folder. They have to move into a folder before a TV shows folder can be added.", says what uses the main folder, and offers **Review the move**.
-- **Start using TV shows** lists the move as the first step.
+- **Start using TV shows** opens a dialog that lists what happens, in order: Youtarr moves your videos into a Videos folder (you review the move first), Youtarr creates your TV shows folder, you update your media server libraries, and you switch a channel to TV show in Channel Settings -> TV Show. Enter the name in **TV shows folder name** (`TV Shows` unless you change it; it is saved as `__TV Shows` in your downloads folder) and click **Review the move**.
+- **Move into a Videos folder** opens the review of the move alone, without a TV shows folder.
 
-The review (**Move videos out of the main folder?**) lists:
+Two other places say before you create anything that the move comes first: "Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with moving them into a Videos folder; you review the move first."
 
-- **What moves**: every folder in the main folder with videos Youtarr has on record moves into `__Videos`, keeping its name. When its channel now saves to another Videos folder, its older videos join that folder instead. Videos saved directly in the downloads folder, not in a folder, move into `__Videos` too.
-- **`__Videos`**: if it exists, folders are merged into it and nothing is overwritten; otherwise Youtarr creates it. If `__Videos` is a TV shows folder, Youtarr uses `__Videos 2` instead.
-- **Settings**: channels and playlists that save to the main folder switch to `__Videos`, and if the main folder is your default folder, `__Videos` becomes the default folder.
-- **What stays**: folders and files Youtarr has no videos in stay in the main folder, untouched ("These stay in the main folder: ..."). Once you narrow your media server library, they no longer appear there.
+- **Add folder** with the **TV shows** type: the button reads **Review the move** instead of creating the folder, and opens the review with the name you typed as the TV shows folder.
+- **Channel Settings -> TV Show**, under **Set up a TV shows folder**: **Start using TV shows** takes you to **Settings -> Library folders** with the **Start using TV shows** dialog open.
+
+The review (**Move videos out of the main folder?**) starts with **Videos folder name**, the Videos folder everything moves into. It starts as `Videos`, or `Videos 2` when `__Videos` is a TV shows folder. Type another name to use another folder; once you stop typing, the review is read again for that name. You can name a Videos folder that already exists. A name Youtarr cannot use, for example a TV shows folder's ("__Shows already exists as a TV shows folder. A folder's type cannot be changed."), is explained under the field, and the move button stays disabled. Below the name, the review lists:
+
+- **What moves**: every folder in the main folder with videos Youtarr has on record moves into the Videos folder, keeping its name. When its channel now saves to another Videos folder, its older videos join that folder instead. Videos saved directly in the downloads folder, not in a folder, move into the Videos folder too.
+- **The Videos folder**: if it exists, folders are merged into it and nothing is overwritten; otherwise Youtarr creates it.
+- **Settings**: channels and playlists that save to the main folder switch to the Videos folder, and if the main folder is your default folder, the Videos folder becomes the default folder.
+- **What stays**: folders and files Youtarr has no videos in stay in the main folder, untouched ("These stay in the main folder: ..."). A library on your whole downloads folder keeps showing them until you narrow it, which a move with a TV shows folder asks for.
 - Watch state on each media server, and **Your steps afterwards** (see below).
 
-The button reads **Move and add __TV Shows**, with the name you chose. When the move is complete, Youtarr creates the TV shows folder, and the **Add folder** dialog goes on to the media server steps for it.
+With a TV shows folder, the button reads **Move and add __TV Shows**, with the name you chose. When the move is complete, Youtarr creates the TV shows folder, selects it on **Settings -> Library folders**, and the **Add folder** dialog goes on to the media server steps for it (when you started from **Start using TV shows**, once you close the move's dialog).
+
+Without a TV shows folder, the button counts the videos, for example **Move 340 videos**, and Youtarr creates no TV shows folder. When no video has to move but channels, playlists or the default folder still name the main folder, the review says "Nothing has to move." and the button reads **Switch to __Videos**: the move only switches those settings to the Videos folder.
 
 While it moves, the dialog and the banner count folders ("Moving folder 3 of 12..."). The result:
 
-- All moved: "Youtarr moved 12 folders (340 videos) into __Videos." and "Youtarr created the TV shows folder __TV Shows." A channel saved in another Videos folder gets its own line naming that folder, for example "Youtarr moved 1 folder (2 videos) into __Kids."
-- Some folders did not move: "2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.", with the reason for each. A video whose files are already in `__Videos` under the same name stays where it is ("1 video already has files in __Videos under the same name and was left in place.").
+- All moved: "Youtarr moved 12 folders (340 videos) into __Videos.", and with a TV shows folder "Youtarr created the TV shows folder __TV Shows." A channel saved in another Videos folder gets its own line naming that folder, for example "Youtarr moved 1 folder (2 videos) into __Kids."
+- Some folders did not move, with a TV shows folder: "2 folders not moved yet, so __TV Shows was not created. Retry finishes the move.", with the reason for each. Without one, the folders that did not move are listed under "Not moved yet:" after the ones that did (or after "2 folders not moved yet." when none did), with **Retry**. A video whose files are already in the Videos folder under the same name stays where it is ("1 video already has files in __Videos under the same name and was left in place.").
 - When the TV shows folder was created but something did not move, it is listed under "Not moved yet:" with **Retry**.
+
+**Retry** moves what is left into the same Videos folder, and creates the TV shows folder only if the move was asked to.
 
 The main folder's page on **Settings -> Library folders** keeps a **View the last move** link to this result.
 
 #### Your media server libraries after the move
 
-A library that shows your whole downloads folder has to show your Videos folders instead: Plex would show the new TV shows folder's episodes a second time, and Jellyfin and Emby would leave the new TV library empty. Under **Your steps**, the result lists one edit per such library, with the paths as that server sees them and copy buttons, each marked **To do**, **Done** or **Could not check** (**Check again** asks the servers again). For example:
+Without a TV shows folder, nothing has to change on your media servers: the review's **Your steps afterwards** says "Nothing to change on your media servers: a library on your whole downloads folder still shows these videos.", and the result lists no step. A library pointed at one channel's folder inside the downloads folder is the exception, with or without a TV shows folder: that folder moves into the Videos folder, so point the library at its new place (for example `/path/to/downloads/__Videos/Rick Astley`).
 
-"In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Add these folders, then remove /data/youtube:" followed by every Videos folder, `__Videos` first.
+With a TV shows folder, a library that shows your whole downloads folder has to show your Videos folders instead: Plex would show the new TV shows folder's episodes a second time, and Jellyfin and Emby would leave the new TV library empty. Under **Your steps**, the result lists one edit per such library, with the paths as that server sees them and copy buttons, each marked **To do**, **Done** or **Could not check** (**Check again** asks the servers again). For example:
+
+"In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Add these folders, then remove /data/youtube:" followed by every Videos folder, the one the move went into first.
 
 When **Check again** finds an edit done, Youtarr asks that server to scan. Each edit also names that server's menu for scanning by hand, in case the videos do not show up.
 

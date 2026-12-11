@@ -95,7 +95,6 @@ export function setupLines(setup: DetectedSetup): string[] {
 
 export const MAIN_FOLDER_IN_USE_STEP = 'Videos are still saved directly in the downloads folder. Adding a TV shows folder starts with '
   + 'moving them into a Videos folder; you review the move first.';
-export const SERVER_STEPS_LATER = 'The steps for your media servers are shown when the move has finished.';
 
 export interface YoutarrStep {
   text: string;
@@ -123,11 +122,16 @@ export interface ServerStepGroup {
 export interface TvFolderSteps {
   youtarr: YoutarrStep[];
   servers: ServerStepGroup[];
-  /** Said instead of the server steps while no TV shows folder can be added */
-  serversLater: string | null;
 }
 
-const mainFolderInUse = (setup: DetectedSetup): boolean => Boolean(setup.main && setup.main.layout === 'videos' && inUse(setup.main));
+// The server's own rule (unsubscribed channels included) when it sends one; an older server's list falls back to ours.
+const mainFolderInUse = (main: LibraryFolder | null): boolean => {
+  if (!main || main.layout !== 'videos') return false;
+  return typeof main.inUse === 'boolean' ? main.inUse : inUse(main);
+};
+
+/** Whether videos are still saved in the main folder, so a TV shows folder starts with the main folder move. */
+export const isMainFolderInUse = (folders: LibraryFolder[]): boolean => mainFolderInUse(folders.find((folder) => !folder.name) ?? null);
 
 function groupsFor(setup: DetectedSetup): ServerSetup[] {
   if (setup.servers.length > 0) return setup.servers;
@@ -139,10 +143,9 @@ function groupsFor(setup: DetectedSetup): ServerSetup[] {
 
 export function tvFolderSteps(setup: DetectedSetup): TvFolderSteps {
   const addTvFolder = { action: 'addTvFolder' as const, actionLabel: 'Add TV shows folder' };
-  // Adding the folder is refused over a used main folder, and the refusal offers the move.
-  if (mainFolderInUse(setup)) {
-    return { youtarr: [{ text: MAIN_FOLDER_IN_USE_STEP, ...addTvFolder }], servers: [], serversLater: SERVER_STEPS_LATER };
-  }
+  // Over a used main folder the TV shows folder comes after the main folder move: the dialog lists that move's steps
+  // itself, and the move's review and result give the media server steps.
+  if (mainFolderInUse(setup.main)) return { youtarr: [], servers: [] };
   const servers = groupsFor(setup).map((server): ServerStepGroup => {
     const addTv: ServerStep = {
       text: `Add a ${LIBRARY_TYPE_NAMES[server.serverType].tv} library for the new TV shows folder only:`,
@@ -168,6 +171,5 @@ export function tvFolderSteps(setup: DetectedSetup): TvFolderSteps {
       },
     ],
     servers,
-    serversLater: null,
   };
 }

@@ -299,10 +299,27 @@ describe('ReorganizePreviewBody', () => {
       expect(screen.queryByText(/order/)).not.toBeInTheDocument();
     });
 
-    test('checks the main folder and the folders videos move into', () => {
+    test('the steps read only the folders the move fills from the every-folder check: an untouched folder\'s library changes nothing', () => {
+      mockUseLibraryCheck.mockReturnValue(checkResult({
+        servers: WHOLE_LIBRARY_CHECK.servers,
+        folders: [
+          { name: '', layout: 'videos', hasFiles: true, channels: 2, servers: [{ serverType: 'jellyfin', status: 'missing', issues: [], libraries: [] }] },
+          { name: 'Archive', layout: 'videos', hasFiles: true, channels: 0, servers: [{ serverType: 'jellyfin', status: 'ok', issues: [],
+            libraries: [{ id: '9', name: 'Old stuff', type: 'videos', location: '/yt/__Archive', relation: 'exact' }] }] },
+        ],
+      }));
       render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
 
-      expect(mockUseLibraryCheck).toHaveBeenCalledWith('token', { folders: ['', 'Videos', 'Kids'] });
+      expect(screen.getByText(/^Your Videos folders need a .+ library too\.$/)).toBeInTheDocument();
+    });
+
+    test('checks every folder once, whatever the Videos folder is named', () => {
+      const { rerender } = render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+      const renamed = mainPreview();
+      rerender(<ReorganizePreviewBody preview={{ ...renamed, mainFolder: { ...renamed.mainFolder, target: 'Media' } }} token="token" />);
+
+      expect(mockUseLibraryCheck.mock.calls.every(([, options]) => JSON.stringify(options) === JSON.stringify({ folders: null })))
+        .toBe(true);
     });
 
     test('gives each server its library edit and the new TV shows library, after the move', () => {
@@ -396,6 +413,60 @@ describe('ReorganizePreviewBody', () => {
       render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
 
       expect(mockUseConfig).not.toHaveBeenCalled();
+    });
+
+    describe('without a TV shows folder', () => {
+      const noTv = (): MainFolderReorganizePreview => {
+        const preview = mainPreview();
+        return { ...preview, change: { kind: 'mainFolder', tvFolder: null }, mainFolder: { ...preview.mainFolder, tvFolder: null } };
+      };
+      const NOTHING_TO_CHANGE = 'Nothing to change on your media servers: a library on your whole downloads folder still shows these videos.';
+
+      test('opens with its own introduction and names no TV shows folder', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(WHOLE_LIBRARY_CHECK));
+        render(<ReorganizePreviewBody preview={noTv()} token="token" />);
+
+        expect(screen.getByText('Your videos move out of the downloads folder itself into a Videos folder. It is also the first step '
+          + 'before a TV shows folder can be added.')).toBeInTheDocument();
+        expect(screen.queryByText(/^This is a required first step/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/creates the TV shows folder/)).not.toBeInTheDocument();
+      });
+
+      test('Your steps afterwards says nothing changes on the media servers, with no library edit or TV shows library', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(WHOLE_LIBRARY_CHECK));
+        render(<ReorganizePreviewBody preview={noTv()} token="token" />);
+
+        expect(screen.getByText('Your steps afterwards')).toBeInTheDocument();
+        expect(screen.getByText(NOTHING_TO_CHANGE)).toBeInTheDocument();
+        expect(screen.queryByText('Do these after the move finishes.')).not.toBeInTheDocument();
+        expect(screen.queryByText('On Jellyfin')).not.toBeInTheDocument();
+        expect(screen.queryByRole('list', { name: 'Folders to add' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/library for the new TV shows folder only/)).not.toBeInTheDocument();
+      });
+
+      test('asks no media server library check', () => {
+        render(<ReorganizePreviewBody preview={noTv()} token="token" />);
+
+        expect(mockUseLibraryCheck).toHaveBeenCalled();
+        expect(mockUseLibraryCheck.mock.calls.every(([, options]) => (options as { enabled?: boolean }).enabled === false)).toBe(true);
+      });
+
+      test('gives no generic library edit with no media server connected', () => {
+        mockUseConfig.mockReturnValue({ config: { youtubeOutputDirectory: '/data/youtube' } });
+        mockUseLibraryCheck.mockReturnValue(checkResult({ servers: [], folders: [] }));
+        render(<ReorganizePreviewBody preview={noTv()} token="token" />);
+
+        expect(screen.getByText(NOTHING_TO_CHANGE)).toBeInTheDocument();
+        expect(screen.queryByText(/^If a library on your media server shows your whole downloads folder/)).not.toBeInTheDocument();
+      });
+
+      test('the stays note does not speak of narrowing a library', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(WHOLE_LIBRARY_CHECK));
+        render(<ReorganizePreviewBody preview={noTv()} token="token" />);
+
+        expect(screen.getByText('Youtarr has no videos in them.')).toBeInTheDocument();
+        expect(screen.queryByText(/no longer appear/)).not.toBeInTheDocument();
+      });
     });
   });
 });

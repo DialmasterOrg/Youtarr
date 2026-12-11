@@ -1,11 +1,13 @@
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import ChannelTvSection, { ChannelTvSectionProps } from '../ChannelTvSection';
 import { ChannelTvState } from '../../../../types/tvShows';
 import type { ReorganizeRun } from '../../../../types/reorganize';
 import { ReorganizeRequiredError } from '../../../shared/Reorganize/reorganizeErrors';
+import { SubfolderCreateError } from '../../../../hooks/useSubfolders';
 
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 
@@ -419,6 +421,52 @@ describe('ChannelTvSection', () => {
 
       expect(screen.getByRole('button', { name: 'Create TV shows folder' })).toBeInTheDocument();
       expect(props.onSwitch).not.toHaveBeenCalled();
+    });
+
+    test('with the main folder in use, setting up links Start using TV shows instead of the form', async () => {
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter>
+          <ChannelTvSection channelName="Tech Channel" tv={{ ...videosTv, tvFolders: [], mainFolderInUse: true }} loading={false} error={null}
+            videosFolders={['Gaming']} onSwitch={jest.fn()} onReviewMove={jest.fn()} onOpenRun={jest.fn()} savedHere={false}
+            createSubfolder={jest.fn()} token="test-token" />
+        </MemoryRouter>
+      );
+
+      await user.click(screen.getByRole('button', { name: 'TV show' }));
+
+      expect(screen.getByRole('link', { name: 'Start using TV shows' })).toHaveAttribute('href', '/settings/library?start=tv');
+      expect(screen.queryByRole('button', { name: 'Create TV shows folder' })).not.toBeInTheDocument();
+      expect(screen.queryByText(YOUR_STEP)).not.toBeInTheDocument();
+      expect(screen.queryByText(AFTER_CREATE)).not.toBeInTheDocument();
+    });
+
+    test('a create refused because the main folder is in use drops the step lines with the form', async () => {
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter>
+          <ChannelTvSection channelName="Tech Channel" tv={{ ...videosTv, tvFolders: [] }} loading={false} error={null}
+            videosFolders={['Gaming']} onSwitch={jest.fn()} onReviewMove={jest.fn()} onOpenRun={jest.fn()} savedHere={false}
+            createSubfolder={jest.fn().mockRejectedValue(new SubfolderCreateError('In use.', 'MAIN_FOLDER_IN_USE'))} token="test-token" />
+        </MemoryRouter>
+      );
+
+      await user.click(screen.getByRole('button', { name: 'TV show' }));
+      expect(screen.getByText(AFTER_CREATE)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Create TV shows folder' }));
+
+      expect(await screen.findByRole('link', { name: 'Start using TV shows' })).toBeInTheDocument();
+      expect(screen.queryByText(YOUR_STEP)).not.toBeInTheDocument();
+      expect(screen.queryByText(AFTER_CREATE)).not.toBeInTheDocument();
+    });
+
+    test('an answer without mainFolderInUse keeps the form', async () => {
+      const { user } = renderSection({ tv: { ...videosTv, tvFolders: [] } });
+
+      await user.click(screen.getByRole('button', { name: 'TV show' }));
+
+      expect(screen.getByRole('button', { name: 'Create TV shows folder' })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Start using TV shows' })).not.toBeInTheDocument();
     });
 
     test('creates the TV folder, then switches to it', async () => {
