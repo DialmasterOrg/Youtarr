@@ -303,6 +303,31 @@ describe('useTitleShowForm', () => {
     });
   });
 
+  describe('a pattern\'s own problem', () => {
+    test('names no pattern while the show has no name', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, null));
+      expect(result.current.patternProblems).toEqual([null]);
+    });
+
+    test('asks for the text of each empty pattern once the show has a name', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, null));
+      act(() => result.current.update({ name: 'Beyblade', patterns: [{ ...EMPTY_PATTERN, text: 'Ep {episode}' }, { ...EMPTY_PATTERN }] }));
+      expect(result.current.patternProblems).toEqual([null, 'Write a pattern.']);
+    });
+
+    test('names no pattern of a complete show', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, SHOW));
+      expect(result.current.patternProblems).toEqual([null]);
+    });
+  });
+
+  test('starts a new show again on reset, without the editor closing', () => {
+    const { result } = renderHook(() => useTitleShowForm(true, null));
+    act(() => result.current.update({ name: 'Beyblade', excludeText: 'Clip' }));
+    act(() => result.current.reset());
+    expect(result.current.form).toEqual({ name: '', folderName: '', patterns: [EMPTY_PATTERN], excludeText: '', seasonRows: [] });
+  });
+
   test('starts again from the show each time the editor opens', () => {
     const { result, rerender } = renderHook(({ open }: { open: boolean }) => useTitleShowForm(open, SHOW), {
       initialProps: { open: true },

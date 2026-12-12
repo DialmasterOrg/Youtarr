@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -12,19 +12,29 @@ import {
   Typography,
 } from '../../../ui';
 import { Add } from '../../../../lib/icons';
+import { InfoTooltip } from '../../../shared/InfoTooltip';
 import { TitleShow, TitleShowDraft } from '../../../../types/titleShows';
 import { ReorganizeChange } from '../../../../types/reorganize';
 import { ReorganizeRequiredError } from '../../../shared/Reorganize/reorganizeErrors';
 import { useTitleShowPreview } from '../../hooks/useTitleShowPreview';
 import { ShowFolderTakenError } from '../../hooks/useTitleShows';
+import PatternPlaceholderChips from './PatternPlaceholderChips';
+import PatternReading from './PatternReading';
 import PatternRow from './PatternRow';
-import SeasonNamesEditor from './SeasonNamesEditor';
+import { seasonRowProblem } from './SeasonNamesEditor';
+import SeriesSuggestionChips from './SeriesSuggestionChips';
+import TitleShowMoreOptions from './TitleShowMoreOptions';
 import TitleShowPreviewTabs from './TitleShowPreviewTabs';
+import { usePatternInsert } from './usePatternInsert';
+import { useSeriesSuggestions } from './useSeriesSuggestions';
 import { EMPTY_PATTERN, TitleShowForm, useTitleShowForm } from './useTitleShowForm';
 
-const SYNTAX_HELP = 'Placeholders: {season}, {episode}, {title} (the episode title), {episode_end} and {part} (recognized, '
-  + 'not placed yet). * matches any text, a space any spaces, letters ignore case; start with ^ to match from the start of the title.';
-const EXCLUDE_HELP = 'One per line. A title containing any of them never joins this show (another show can still take it).';
+const PATTERNS_HEADING = 'Title patterns';
+const PATTERNS_INFO = 'A pattern matches anywhere in a title, ignoring case. Start it with ^ to match only from the start of the title. '
+  + '* stands for any text. Patterns are tried in order, and a show higher in the channel\'s list takes a title first.';
+const ADD_PATTERN = 'Add another pattern';
+const ADD_PATTERN_INFO = 'For a series whose titles are written in more than one way. Each pattern has its own Season and '
+  + 'Episode settings, and they are tried in order. To add another show, save this one first.';
 const SAVE_FAILED_MESSAGE = 'Failed to save the show';
 
 export interface TitleShowEditorDialogProps {
@@ -52,14 +62,22 @@ export interface TitleShowEditorDialogProps {
   onRestore?: (showId: number) => Promise<void>;
 }
 
+/** Open More options at the start: the form starts with exclude terms or season names. */
+function hasMoreOptions(show: TitleShow | null, kept: TitleShowForm | null): boolean {
+  if (kept) return Boolean(kept.excludeText.trim()) || kept.seasonRows.length > 0;
+  return show !== null && (show.excludeTerms.length > 0 || Object.keys(show.seasonNames).length > 0);
+}
+
 /** Add or edit a title show: name, folder name, patterns, exclude terms, season names, with a live preview. */
 function TitleShowEditorDialog({
   open, token, channelId, channelName, tvFolder, show, drafts, initialForm = null, plexConnected = false, onClose, onSave, onReviewMove,
   onRestore,
 }: TitleShowEditorDialogProps) {
-  const { form, update, setPattern, draft, valid, problem, previewable } = useTitleShowForm(open, show, initialForm);
+  const { form, update, setPattern, reset, draft, valid, problem, patternProblems, previewable } = useTitleShowForm(open, show, initialForm);
   const problemId = useId();
-  const [saving, setSaving] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  // Which button's save is running: its spinner shows there, and both wait.
+  const [saving, setSaving] = useState<'save' | 'another' | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [taken, setTaken] = useState<ShowFolderTakenError | null>(null);
 
@@ -80,7 +98,25 @@ function TitleShowEditorDialog({
   const previewShows = useMemo(() => (show
     ? drafts.map((entry) => (entry.id === show.id ? draft : entry))
     : [...drafts, draft]), [drafts, draft, show]);
+  // A new show's series suggestions read the titles the other shows leave, until its own preview can say it;
+  // the other shows' preview only while it is for them as they are (a show just saved took its titles).
+  const others = useTitleShowPreview(channelId, token, drafts, { enabled: open && !show });
   const { preview, loading, error, current } = useTitleShowPreview(channelId, token, previewShows, { enabled: open && valid });
+  const titlesFrom = show ? null : (valid && preview) || (others.current ? others.preview : null);
+  // The server lists at most 500 of the titles no show takes: past that, counts are lower bounds.
+  const titles = useMemo(() => (titlesFrom ? {
+    titles: titlesFrom.unmatched.videos.map((video) => video.title),
+    cut: titlesFrom.unmatched.count > titlesFrom.unmatched.videos.length,
+  } : null), [titlesFrom]);
+  const showNames = useMemo(() => drafts.map((entry) => entry.name), [drafts]);
+  const series = useSeriesSuggestions(titles, showNames, form, update, setPattern);
+  const insertion = usePatternInsert(open, form.patterns, setPattern);
+  // Reading lines come from the last preview, dimmed while the next is on its way, but none after a refusal
+  // (the hook keeps its error until a preview succeeds) and none after a pattern was removed or moved
+  // until a preview is current again: the old lines would sit under other patterns.
+  const [reordered, setReordered] = useState(false);
+  if (reordered && current) setReordered(false);
+  const readingPreview = error || (reordered && !current) ? null : preview;
   const compiled = preview?.compiled.find((entry) => entry.key === showKey)?.patterns ?? [];
   // The server's own folder name for this draft (it replaces characters a folder can't hold), else the typed one.
   const previewFolder = current ? preview?.shows.find((entry) => entry.key === showKey)?.folderName : undefined;
@@ -91,21 +127,36 @@ function TitleShowEditorDialog({
     const [moved] = patterns.splice(from, 1);
     patterns.splice(to, 0, moved);
     update({ patterns });
+    insertion.moved(from, to);
+    setReordered(true);
   };
 
-  const save = async () => {
-    setSaving(true);
+  const removePattern = (position: number) => {
+    update({ patterns: form.patterns.filter((_, i) => i !== position) });
+    insertion.removed(position);
+    setReordered(true);
+  };
+
+  // Save and add another keeps the editor open with an empty form for the next new show.
+  const save = async (addAnother = false) => {
+    setSaving(addAnother ? 'another' : 'save');
     setSaveError(null);
     setTaken(null);
     try {
       await onSave(draft);
-      onClose();
+      if (!addAnother) {
+        onClose();
+        return;
+      }
+      reset();
+      insertion.reset();
+      nameRef.current?.focus();
     } catch (err: unknown) {
       if (err instanceof ReorganizeRequiredError) onReviewMove(err.change, form);
       else if (err instanceof ShowFolderTakenError) setTaken(err);
       else setSaveError(err instanceof Error && err.message ? err.message : SAVE_FAILED_MESSAGE);
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   };
 
@@ -114,14 +165,15 @@ function TitleShowEditorDialog({
       <DialogTitle onClose={onClose}>{show ? `Edit ${show.name}` : 'Add a show'}</DialogTitle>
       <DialogContent>
         <Box className="flex flex-col gap-4 pt-2">
+          {series.visible && <SeriesSuggestionChips suggestions={series.suggestions} cut={series.cut} onPick={series.pick} />}
           <Box className="flex flex-col gap-1">
             <Box className="flex flex-wrap gap-3">
               <TextField
-                label="Show name" size="small" className="min-w-[220px] flex-1" value={form.name}
+                ref={nameRef} label="Show name" size="small" shrinkLabel className="min-w-[220px] flex-1" value={form.name}
                 onChange={(event) => update({ name: event.target.value })}
               />
               <TextField
-                label="Folder name" size="small" className="min-w-[220px] flex-1" value={form.folderName}
+                label="Folder name" size="small" shrinkLabel className="min-w-[220px] flex-1" value={form.folderName}
                 placeholder="Same as the name" onChange={(event) => update({ folderName: event.target.value })}
               />
             </Box>
@@ -131,8 +183,11 @@ function TitleShowEditorDialog({
           </Box>
 
           <Box className="flex flex-col gap-2">
-            <Typography variant="body2" className="font-semibold">Title patterns</Typography>
-            <Typography variant="caption" color="text.secondary">{SYNTAX_HELP}</Typography>
+            <Box className="flex items-center">
+              <Typography variant="body2" className="font-semibold">{PATTERNS_HEADING}</Typography>
+              <InfoTooltip text={PATTERNS_INFO} label={`About ${PATTERNS_HEADING}`} />
+            </Box>
+            <PatternPlaceholderChips onInsert={insertion.insert} />
             {form.patterns.map((pattern, position) => (
               <PatternRow
                 // Patterns have no identity beyond their position while being edited.
@@ -144,28 +199,33 @@ function TitleShowEditorDialog({
                 compiledRegex={current ? compiled[position] ?? null : null}
                 missingNameOrPattern={!previewable}
                 onChange={(next) => setPattern(position, next)}
-                onRemove={() => update({ patterns: form.patterns.filter((_, i) => i !== position) })}
+                onRemove={() => removePattern(position)}
                 onMove={(to) => movePattern(position, to)}
+                problem={patternProblems[position]}
+                reading={(
+                  <PatternReading preview={readingPreview} current={current} showKey={showKey} index={position} empty={!pattern.text.trim()} />
+                )}
+                inputRef={insertion.inputRef(position)}
+                onFocus={insertion.onFocus(position)}
               />
             ))}
-            <Box>
+            <Box className="flex items-center">
               <Button variant="text" size="small" startIcon={<Add size={16} />} onClick={() => update({ patterns: [...form.patterns, { ...EMPTY_PATTERN }] })}>
-                Add a pattern
+                {ADD_PATTERN}
               </Button>
+              <InfoTooltip text={ADD_PATTERN_INFO} label={`About ${ADD_PATTERN}`} />
             </Box>
           </Box>
 
-          <Box className="flex flex-wrap gap-4">
-            <Box className="min-w-[260px] flex-1">
-              <TextField
-                label="Exclude titles containing" multiline rows={3} size="small" fullWidth value={form.excludeText}
-                helperText={EXCLUDE_HELP} onChange={(event) => update({ excludeText: event.target.value })}
-              />
-            </Box>
-            <Box className="min-w-[260px] flex-1">
-              <SeasonNamesEditor rows={form.seasonRows} onChange={(seasonRows) => update({ seasonRows })} showPlexHint={plexConnected} />
-            </Box>
-          </Box>
+          <TitleShowMoreOptions
+            excludeText={form.excludeText}
+            onExcludeChange={(excludeText) => update({ excludeText })}
+            seasonRows={form.seasonRows}
+            onSeasonRowsChange={(seasonRows) => update({ seasonRows })}
+            defaultOpen={hasMoreOptions(show, initialForm)}
+            forceOpen={form.seasonRows.some((row) => seasonRowProblem(row, form.seasonRows))}
+            plexConnected={plexConnected}
+          />
 
           {saveError && <Alert severity="error">{saveError}</Alert>}
           {taken && (
@@ -193,14 +253,25 @@ function TitleShowEditorDialog({
           </Box>
         </Box>
       </DialogContent>
-      <DialogActions>
+      <DialogActions className="flex-wrap">
         {problem && <Typography id={problemId} variant="caption" color="text.secondary" className="mr-auto">{problem}</Typography>}
         <Button variant="outlined" onClick={onClose}>Cancel</Button>
+        {!show && (
+          <Button
+            variant="outlined"
+            aria-describedby={problem ? problemId : undefined}
+            disabled={!valid || saving !== null}
+            startIcon={saving === 'another' ? <CircularProgress size={14} /> : undefined}
+            onClick={() => { void save(true); }}
+          >
+            Save and add another
+          </Button>
+        )}
         <Button
           variant="contained"
           aria-describedby={problem ? problemId : undefined}
-          disabled={!valid || saving}
-          startIcon={saving ? <CircularProgress size={14} /> : undefined}
+          disabled={!valid || saving !== null}
+          startIcon={saving === 'save' ? <CircularProgress size={14} /> : undefined}
           onClick={() => { void save(); }}
         >
           Save show

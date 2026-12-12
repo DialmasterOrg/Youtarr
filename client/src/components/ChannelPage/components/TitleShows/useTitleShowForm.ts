@@ -101,9 +101,14 @@ export function useTitleShowForm(open: boolean, show: TitleShow | null, kept: Ti
     patterns: current.patterns.map((entry, i) => (i === position ? withSeasonRule(entry, pattern) : entry)),
   }));
 
+  /** Back to a new show's empty form while the editor stays open (Save and add another) */
+  const reset = () => setForm(initialForm(null));
+  // The one problem the form can tie to a pattern: its empty text, once it is the reason Save is off.
+  const patternProblems = form.patterns.map((pattern) => (problem === NEEDS_PATTERN && !pattern.text.trim() ? NEEDS_PATTERN : null));
+
   const previewable = Boolean(form.name.trim()) && hasPatterns(form);
 
-  return { form, update, setPattern, draft, valid: problem === null, problem, previewable };
+  return { form, update, setPattern, reset, draft, valid: problem === null, problem, patternProblems, previewable };
 }
 
 function initialForm(show: TitleShow | null): TitleShowForm {

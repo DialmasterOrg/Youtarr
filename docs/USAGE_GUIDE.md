@@ -659,15 +659,18 @@ Shows need the channel to be a TV show: its own folder must be a TV shows folder
 
 Open the channel page, click **Edit** (the gear button) in the **Channel Settings** bar and open **TV Show**. Under **Shows in this channel**, click **Add show**. For a channel saved as Videos the section says "Shows need this channel to be a TV show. Switch it to TV show above first." instead.
 
-The **Add a show** editor has:
+The **Add a show** editor has (the info icons beside its headings explain each part):
 
+- **Found in this channel's titles** (a new show only): series found in the titles no show takes yet, each with its number of videos, for example **Final Life (7)**. A series is at least two titles that share the text before an episode number written as `Episode 7`, `Ep. 7`, `Ep 7`, `#7`, `Part 3`, `Pt. 3`, `S2E5` or `Season 2 Episode 5`. Picking one fills in **Show name** and the first pattern, for example `^Final Life: Episode {episode} - {title}`: a starting point you can change. Names that differ only in a number at the end, such as "Hermitcraft 9" and "Hermitcraft 10", are one series with that number as its season (`^Hermitcraft {season}: Episode {episode} - {title}`). Titles another show takes, and a series with the name of one of the channel's shows, are not offered. The series go away once you edit the name or the pattern yourself. When the channel has more than 500 titles no show takes, the counts are lower bounds, for example **Final Life (7+)**.
 - **Show name** and **Folder name** (left empty, the folder takes the show's name). There is no folder to pick: the line under the folder name says where the episodes go, for example "Episodes are saved in __TV Shows/Hermitcraft/." Two shows can't use one folder name in a TV shows folder. When the name is taken, Youtarr offers another one (`Use "Hermitcraft (Grian)"`), or **Restore the removed show** when a removed show of this channel used it.
-- **Title patterns**: one or more patterns, tried in order (see [Title patterns](#title-patterns)), each with its **Season** and **Episode** (see [Season and episode numbers](#season-and-episode-numbers)). **Add a pattern** adds another.
-- **Exclude titles containing**: one term per line. A title containing any of them never joins this show (another show can still take it), for example `Official Trailer`.
-- **Season names**: **Name a season** adds a **Season** (0 to 199, or an upload year from 1928 to 2500) and its **Name**, so your media server shows "V-Force" instead of "Season 2". Plex needs a setting for this, and for a show Plex already lists, **Refresh Metadata**; see [On your media server](#on-your-media-server).
+- **Title patterns**: one or more patterns, tried in order (see [Title patterns](#title-patterns)), each with its **Season** and **Episode** (see [Season and episode numbers](#season-and-episode-numbers)). **Insert:** `{episode}`, `{season}` and `{title}` put that placeholder at the cursor of the pattern you were last in. Under each pattern a line says what it does with the channel's known titles, for example "7 titles become episodes. "Final Life: Episode 1 - Spawn" is S01E01, named "Spawn"." or "No title becomes an episode through this pattern yet."; it is dimmed while the preview of your latest change is on its way.
+- **Add another pattern**: for a series whose titles are written in more than one way. Each pattern has its own **Season** and **Episode**, and they are tried in order. To add another show, save this one first. A show keeps at least one pattern, so a single pattern has no remove button.
+- **More options**, folded for a new show and open when the show has exclude terms or season names:
+  - **Exclude titles containing**: one term per line. A title containing any of them never joins this show (another show can still take it), for example `Official Trailer`.
+  - **Season names**: **Name a season** adds a **Season** (0 to 199, or an upload year from 1928 to 2500) and its **Name**, so your media server shows "V-Force" instead of "Season 2". Plex needs a setting for this, and for a show Plex already lists, **Refresh Metadata**; see [On your media server](#on-your-media-server). With Plex connected, the info icon beside **Season names** says so too.
 - **Preview**: what the show would do, updated as you type (see [The preview](#the-preview)).
 
-**Save show** saves the show. While it can't, the reason is beside it: "Name the show.", "Write a pattern." or "Fix the season names."
+**Save show** saves the show. While it can't, the reason is beside it: "Name the show.", "Write a pattern." or "Fix the season names." For a new show, **Save and add another** saves it and empties the editor for the next one, for a channel with several series.
 
 When several shows match a title, the first show in the list takes the video. The arrow buttons beside each show change the order.
 
@@ -682,7 +685,9 @@ A pattern describes the titles of the series, in a simple syntax:
 
 For example, `Hermitcraft {season}: Episode {episode} - {title}` reads "Hermitcraft 10: Episode 43 - The Big Build" as season 10, episode 43, "The Big Build". A new pattern starts with its **Season** at **Fixed season** 1; writing `{season}` into it sets **Season** to **From the title ({season})** for you (see [Season and episode numbers](#season-and-episode-numbers)).
 
-**Edit as regular expression** shows the pattern as a Python regular expression with the named groups `season`, `episode` and `title` (and `episode_end` and `part`). The button works once the preview has read the pattern, so name the show and write a simple pattern first. **Use the simple syntax** brings back the simple pattern you had: changes made to the expression are not carried back, and a pattern saved as a regular expression has no simple form to go back to.
+A good pattern starts with `^` and the series name and ends with `{title}`, for example `^Name: Episode {episode} - {title}`. The `^` takes only titles that start that way, not every title that mentions the series, and `{title}` gives each episode its own name in its file name (`S01E07 - The Raid [id].mp4`) instead of the whole video title.
+
+**Edit as regular expression** shows the pattern as a Python regular expression with the named groups `season`, `episode` and `title` (and `episode_end` and `part`). The button works once the preview has read the pattern, so name the show and write a simple pattern first. **Use the simple syntax** brings back the simple pattern you had: changes made to the expression are not carried back, and a pattern saved as a regular expression has no simple form to go back to. In a regular expression, **Insert:** puts the named group instead of the placeholder, for example `(?P<episode>[0-9]+)`.
 
 A regular expression is case-sensitive unless it starts with `(?i)` (one switched from a simple pattern does). Channel downloads use the same expression with its groups unnamed, so saving refuses:
 
@@ -710,12 +715,14 @@ An episode's file is named with its code, then the episode title from `{title}` 
 
 Under **Preview** the editor shows what the show would do with the channel's videos Youtarr knows ("Based on 120 known videos. To check more of the channel's videos, use Load More on its page."):
 
-- **Episodes**: each video with the episode it would get, and whether it is **Downloaded**, **Queued** or **Not downloaded**.
-- **Duplicates**: videos whose episode number another video holds (see [Duplicates](#duplicates)).
-- **Gaps**: per season, the numbers no known video holds, for example "Season 10: 41 of 43; missing E7, E12". Seasons numbered by upload year or upload time have none.
-- **Unmatched**: the channel's videos no show takes.
-- **Not supported**: titles Youtarr can't place yet: compilations ("Compilation of episodes 19-20: not supported yet"), parts ("Part 2 of episode 1: not supported yet"), and titles without a number the pattern needs or with one out of range. These videos stay in the channel's own show.
-- **Would change**: videos whose show or episode the change alters, as "from -> to".
+Each tab starts with one line saying what it lists:
+
+- **Episodes**: "Videos this show takes, with the number each one gets." Each says whether it is **Downloaded**, **Queued** or **Not downloaded**.
+- **Duplicates**: "Videos that claim a number another video already holds." (see [Duplicates](#duplicates)).
+- **Gaps**: "Episode numbers missing between the ones found.", per season, for example "Season 10: 41 of 43; missing E7, E12". Seasons numbered by upload year or upload time have none.
+- **Unmatched**: "Videos no show takes. They stay episodes of the channel's own show."
+- **Not supported**: "Videos a pattern matches but Youtarr cannot place, such as compilations and parts.": compilations ("Compilation of episodes 19-20: not supported yet"), parts ("Part 2 of episode 1: not supported yet"), and titles without a number the pattern needs or with one out of range. These videos stay in the channel's own show.
+- **Would change**: "Videos that get a different show or number when you save.", each as "from -> to".
 
 A downloaded video whose file is outside the downloads folder joins its show, but its file stays where it is.
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import SeasonNamesEditor, { SeasonNameRow, rowsToSeasonNames, seasonNamesToRows } from '../SeasonNamesEditor';
 
@@ -50,14 +51,24 @@ describe('SeasonNamesEditor', () => {
     expect(screen.queryByText('0-199, or a year 1928-2500')).not.toBeInTheDocument();
   });
 
-  test('says how Plex shows the names when Plex is connected', () => {
+  test('says how Plex shows the names behind an info icon when Plex is connected', async () => {
+    const user = userEvent.setup();
     render(<SeasonNamesEditor rows={ROWS} onChange={jest.fn()} showPlexHint />);
-    expect(screen.getByText(PLEX_HINT)).toBeInTheDocument();
+    expect(screen.queryByText(PLEX_HINT)).not.toBeInTheDocument();
+    await user.hover(screen.getByRole('button', { name: 'About Season names' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(PLEX_HINT);
   });
 
   test('says nothing about Plex without Plex', () => {
     render(<SeasonNamesEditor rows={ROWS} onChange={jest.fn()} />);
     expect(screen.queryByText(/Use season titles/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'About Season names' })).not.toBeInTheDocument();
+  });
+
+  test('keeps the labels of its fields on the border while they are empty', () => {
+    render(<SeasonNamesEditor rows={[{ season: '', name: '' }]} onChange={jest.fn()} />);
+    expect(screen.getByLabelText('Season number of row 1')).not.toHaveClass('placeholder-transparent');
+    expect(screen.getByLabelText('Name of season 1')).not.toHaveClass('placeholder-transparent');
   });
 
   test('converts rows to season names, dropping empty ones', () => {

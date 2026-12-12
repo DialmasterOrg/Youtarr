@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Button, IconButton, TextField, Typography } from '../../../ui';
 import { Add, Delete } from '../../../../lib/icons';
+import { InfoTooltip } from '../../../shared/InfoTooltip';
 import { isAssignableSeason, MAX_YEAR_SEASON, SEASON_RANGE_TEXT } from '../../../../utils/seasonNumbers';
 
 const PLEX_SEASON_TITLES_HINT = 'Plex shows these names when the library uses the Plex NFO Series agent with '
@@ -55,8 +56,10 @@ function SeasonNamesEditor({ rows, onChange, showPlexHint = false }: SeasonNames
 
   return (
     <Box className="flex flex-col gap-2">
-      <Typography variant="body2" className="font-semibold">Season names</Typography>
-      {showPlexHint && <Typography variant="caption" color="text.secondary">{PLEX_SEASON_TITLES_HINT}</Typography>}
+      <Box className="flex items-center">
+        <Typography variant="body2" className="font-semibold">Season names</Typography>
+        {showPlexHint && <InfoTooltip text={PLEX_SEASON_TITLES_HINT} label="About Season names" />}
+      </Box>
       {rows.map((row, index) => (
         // Rows have no identity beyond their position while being edited.
         // eslint-disable-next-line react/no-array-index-key
@@ -65,6 +68,7 @@ function SeasonNamesEditor({ rows, onChange, showPlexHint = false }: SeasonNames
             label="Season"
             type="number"
             size="small"
+            shrinkLabel
             className="w-[100px]"
             value={row.season}
             onChange={(event) => update(index, { season: event.target.value })}
@@ -76,6 +80,7 @@ function SeasonNamesEditor({ rows, onChange, showPlexHint = false }: SeasonNames
             label="Name"
             size="small"
             fullWidth
+            shrinkLabel
             value={row.name}
             onChange={(event) => update(index, { name: event.target.value })}
             inputProps={{ 'aria-label': `Name of season ${row.season || index + 1}` }}

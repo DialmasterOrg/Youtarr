@@ -2900,6 +2900,12 @@ describe('ChannelSettingsDialog', () => {
       const SHOWS_URL = '/api/channels/channel123/tv/shows';
       const NEEDS_TV_LINE = 'Shows need this channel to be a TV show. Switch it to TV show above first.';
       const PLEX_HINT = /uses the Plex NFO Series agent with "Use season titles" on/;
+      // The Plex note sits behind the Season names info icon, under the show editor's More options.
+      const plexHintOfEditor = async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(await screen.findByRole('button', { name: 'More options' }));
+        await user.hover(screen.getByRole('button', { name: 'About Season names' }));
+        return screen.findByRole('tooltip');
+      };
       const SHOW_3: TitleShow = {
         id: 3, name: 'Show 3', folderName: 'Show 3', libraryFolder: 'TV Shows', position: 0, retired: false, excludeTerms: [],
         seasonNames: {}, counts: { episodes: 4, downloaded: 2, duplicates: 0, unsupported: 0 },
@@ -3011,7 +3017,7 @@ describe('ChannelSettingsDialog', () => {
 
         await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
 
-        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+        expect(await plexHintOfEditor(user)).toHaveTextContent(PLEX_HINT);
       });
 
       test('the show editor says nothing about Plex without a Plex API key', async () => {
@@ -3026,6 +3032,7 @@ describe('ChannelSettingsDialog', () => {
 
         expect(await screen.findByRole('dialog', { name: 'Edit Show 3' })).toBeInTheDocument();
         expect(screen.queryByText(PLEX_HINT)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'About Season names', hidden: true })).not.toBeInTheDocument();
       });
 
       test('reopening after closing on TV Show requests nothing under /tv while General shows', async () => {
@@ -3060,7 +3067,7 @@ describe('ChannelSettingsDialog', () => {
 
         await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
 
-        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+        expect(await plexHintOfEditor(user)).toHaveTextContent(PLEX_HINT);
       });
 
       test('the show editor says how Plex shows season names when PLEX_URL manages Plex', async () => {
@@ -3074,7 +3081,7 @@ describe('ChannelSettingsDialog', () => {
 
         await user.click(await screen.findByRole('button', { name: 'Edit Show 3' }));
 
-        expect(await screen.findByText(PLEX_HINT)).toBeInTheDocument();
+        expect(await plexHintOfEditor(user)).toHaveTextContent(PLEX_HINT);
       });
 
       test('the footer reads Cancel before any show change', async () => {

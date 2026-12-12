@@ -60,6 +60,10 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - The title planner skips a listed video another channel owns by the owner rule (`videoOwner`), since a move would take that file. An older unclassified download counts as its own only by `unclaimedRows`, as in moves.
 - The video dialog's owner for a video with no classification or stored owner is its uploader's `channels` row, else the one `channels` row listing it; with two listers it answers none, as moves do.
 - A classification error stores no text, and the API answers `message: null`: Python's message can carry container paths. The client shows its own fixed sentence.
+- A new show's editor asks one extra preview, of the channel's other shows, per opening and once after each Save and add another, never for an edit: it counts against the classification limiter, so it must never follow typing.
+- Series suggestions read only the unmatched titles of that preview, or of the new show's own preview, so a title another show takes is never offered; a series named like an existing show is dropped, since its folder is taken.
+- A pattern's reading counts only listed episodes carrying its own `patternIndex` (hand-assigned ones have -1; duplicates and unsupported titles are no episodes), and only from a preview without an error, else a refused pattern keeps a stale count.
+- A show keeps at least one pattern: the server refuses an empty list, so the client never removes a show's last pattern.
 
 ## Numbering
 

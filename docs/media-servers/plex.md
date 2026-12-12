@@ -112,7 +112,7 @@ Once the library exists, Youtarr maps the folder to it, so new episodes refresh 
 1. In Plex: Settings > Manage > Libraries, your TV Shows library > Edit Library > Advanced. Turn on **Use season titles**. Without it Plex keeps "Season 1", "Season 2".
 2. A show Plex scans for the first time with the setting on shows its season names at once. For a show Plex already listed when you turned the setting on, the names appear once you choose **Refresh Metadata** on the show in Plex; in Youtarr's test a library scan alone did not show them. A season name you add later to a show Plex already lists needs **Refresh Metadata** on the show again: in Youtarr's test, with **Use season titles** already on, a name added later appeared only after it.
 
-Youtarr's own test of this used the Plex NFO Series agent. In Youtarr, the show editor says the same under **Season names** when Plex is connected.
+Youtarr's own test of this used the Plex NFO Series agent. In Youtarr, the info icon beside **Season names** in the show editor says the same when Plex is connected.
 
 ### Checking your setup
 

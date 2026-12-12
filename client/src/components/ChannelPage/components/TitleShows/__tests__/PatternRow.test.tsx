@@ -45,6 +45,46 @@ describe('PatternRow', () => {
     expect(screen.getByLabelText('Pattern 1')).toHaveClass(...fieldClasses);
   });
 
+  test('shows an example pattern while it is empty', () => {
+    renderRow({ pattern: { ...PATTERN, text: '' } });
+    expect(screen.getByLabelText('Pattern 1')).toHaveAttribute('placeholder', '^Show Name: Episode {episode} - {title}');
+  });
+
+  test('shows no simple-syntax example in an empty regular expression', () => {
+    renderRow({ pattern: { ...PATTERN, kind: 'regex', text: '' } });
+    expect(screen.getByLabelText('Pattern 1')).not.toHaveAttribute('placeholder', '^Show Name: Episode {episode} - {title}');
+  });
+
+  test('keeps the labels of its text fields on the border while they are empty', () => {
+    renderRow({ pattern: { ...PATTERN, text: '' } });
+    expect(screen.getByLabelText('Pattern 1')).not.toHaveClass('placeholder-transparent');
+    expect(screen.getByLabelText('Season number')).not.toHaveClass('placeholder-transparent');
+  });
+
+  test('explains Season and Episode behind info icons', () => {
+    renderRow();
+    expect(screen.getByRole('button', { name: 'About Season' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About Episode' })).toBeInTheDocument();
+  });
+
+  test('shows its own problem under the pattern', () => {
+    renderRow({ pattern: { ...PATTERN, text: '' }, problem: 'Write a pattern.' });
+    expect(screen.getByText('Write a pattern.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Pattern 1')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('shows what the preview read with the pattern', () => {
+    renderRow({ reading: <span>Matches 2 titles.</span> });
+    expect(screen.getByText('Matches 2 titles.')).toBeInTheDocument();
+  });
+
+  test('says when its text field takes focus', () => {
+    const onFocus = jest.fn();
+    renderRow({ onFocus });
+    fireEvent.focus(screen.getByLabelText('Pattern 1'));
+    expect(onFocus).toHaveBeenCalled();
+  });
+
   test('explains the regex syntax only in regex mode', () => {
     renderRow({ pattern: { ...PATTERN, kind: 'regex', text: '(?i)BEYBLADE\\s+EN' } });
     expect(screen.getByText('Python regular expression with named groups season, episode and title')).toBeInTheDocument();
@@ -144,6 +184,19 @@ describe('PatternRow', () => {
     const { onRemove } = renderRow();
     fireEvent.click(screen.getByRole('button', { name: 'Remove pattern 1' }));
     expect(onRemove).toHaveBeenCalled();
+  });
+
+  test('offers no Remove and no arrows while it is the only pattern', () => {
+    renderRow({ count: 1 });
+    expect(screen.queryByRole('button', { name: 'Remove pattern 1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Move pattern 1/ })).not.toBeInTheDocument();
+  });
+
+  test('offers Remove and both arrows beside another pattern', () => {
+    renderRow({ count: 2 });
+    expect(screen.getByRole('button', { name: 'Remove pattern 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move pattern 1 up' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move pattern 1 down' })).toBeInTheDocument();
   });
 
   test('moves the pattern down but not up from the top', () => {

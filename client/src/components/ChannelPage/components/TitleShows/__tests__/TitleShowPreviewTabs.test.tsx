@@ -60,6 +60,25 @@ describe('TitleShowPreviewTabs', () => {
     expect(screen.getByText('Numbered when it downloads')).toBeInTheDocument();
   });
 
+  test('says what the episodes tab lists', () => {
+    renderTabs();
+    expect(screen.getByText('Videos this show takes, with the number each one gets.')).toBeInTheDocument();
+  });
+
+  test.each([
+    ['Duplicates (1)', 'Videos that claim a number another video already holds.'],
+    ['Gaps (1)', 'Episode numbers missing between the ones found.'],
+    ['Unmatched (307)', 'Videos no show takes. They stay episodes of the channel\'s own show.'],
+    [/^Not supported/, 'Videos a pattern matches but Youtarr cannot place, such as compilations and parts.'],
+    [/^Would change/, 'Videos that get a different show or number when you save.'],
+  ])('says what the %s tab lists, only on that tab', async (tab, line) => {
+    renderTabs();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText('Videos this show takes, with the number each one gets.')).not.toBeInTheDocument();
+  });
+
   test('says when no video matches yet', () => {
     const [show] = PREVIEW.shows;
     renderTabs({ preview: { ...PREVIEW, shows: [{ ...show, episodes: [], counts: { ...show.counts, episodes: 0 } }] } });

@@ -12,6 +12,16 @@ const DOWNLOAD_LABELS: Record<EpisodeDownloadState, string> = {
   not_downloaded: 'Not downloaded',
 };
 
+// One line under the tab strip saying what the active tab lists.
+const TAB_LINES: Record<TabKey, string> = {
+  episodes: 'Videos this show takes, with the number each one gets.',
+  duplicates: 'Videos that claim a number another video already holds.',
+  gaps: 'Episode numbers missing between the ones found.',
+  unmatched: 'Videos no show takes. They stay episodes of the channel\'s own show.',
+  unsupported: 'Videos a pattern matches but Youtarr cannot place, such as compilations and parts.',
+  changes: 'Videos that get a different show or number when you save.',
+};
+
 const LOAD_MORE_NOTE = 'To check more of the channel\'s videos, use Load More on its page.';
 
 export const downloadedDuplicateSuffix = (channelName: string): string =>
@@ -103,6 +113,7 @@ function TitleShowPreviewTabs({ preview, showKey, loading, error, channelName }:
         <Tab value="unsupported" label={`Not supported (${unsupportedCount})`} />
         <Tab value="changes" label={`Would change (${preview.changeCount})`} />
       </Tabs>
+      <Typography variant="caption" color="text.secondary">{TAB_LINES[tab]}</Typography>
 
       {tab === 'episodes' && (
         <List label="Episodes" shown={episodes.length} total={show ? show.counts.episodes : 0}>
