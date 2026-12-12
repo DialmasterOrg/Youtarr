@@ -189,6 +189,27 @@ describe('TextField', () => {
 
     expect(screen.getByText('Password')).toHaveStyle({ backgroundColor: 'rgb(18, 18, 20)' });
   });
+
+  it('moves the label into an empty field and hides its placeholder by default', () => {
+    render(<TextField label="Folder" placeholder="Same as the name" value="" onChange={jest.fn()} />);
+
+    expect(screen.getByText('Folder')).toHaveClass('peer-placeholder-shown:top-1/2');
+    expect(screen.getByLabelText('Folder')).toHaveClass('placeholder-transparent');
+  });
+
+  it('keeps the label on the border and shows the placeholder of an empty field with shrinkLabel', () => {
+    render(<TextField label="Folder" placeholder="Same as the name" value="" onChange={jest.fn()} shrinkLabel />);
+
+    expect(screen.getByText('Folder')).not.toHaveClass('peer-placeholder-shown:top-1/2');
+    expect(screen.getByLabelText('Folder')).not.toHaveClass('placeholder-transparent');
+  });
+
+  it('keeps the label of an empty multiline field on the border with shrinkLabel', () => {
+    render(<TextField label="Terms" placeholder="Trailer" multiline rows={3} value="" onChange={jest.fn()} shrinkLabel />);
+
+    expect(screen.getByText('Terms')).not.toHaveClass('peer-placeholder-shown:top-1/2');
+    expect(screen.getByLabelText('Terms')).not.toHaveClass('placeholder-transparent');
+  });
 });
 
 // ─── card.tsx ────────────────────────────────────────────────────────────────

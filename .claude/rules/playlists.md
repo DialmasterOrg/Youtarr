@@ -34,6 +34,7 @@ YouTube playlist following, playlist downloads, and the `.m3u` files.
 - First-setup recovery persists `playlists.auto_download_setup_error`: legacy incomplete snapshots stay enabled and retry with a waiting notice; oversized playlists are disabled with an explanation. Successful setup clears the error.
 - Recovery refreshes the cache without setting a baseline or clearing requests and never counts as a successful idle sweep.
 - Subscribe and restore return 201 with a warning for expected following failures, disable auto-download for size or completeness failures, and preserve settings on a concurrent refresh; warnings travel through the subscription hook and router state to the page.
+- During a main folder move, the playlist routes refuse subscribe, delete, disable and folder saves with 409, because the move switches playlists that save to the main folder. The invariant is in `.claude/rules/reorganize.md` under "The lock".
 
 ## Download selection
 

@@ -9,6 +9,7 @@ const {
   resolveChannelFolderName,
 } = require('./filesystem/pathBuilder');
 const configModule = require('./configModule');
+const { channelTvFolder } = require('./tvShows/channelFolders');
 const { M3U_FOLDER_NAME } = require('./filesystem/constants');
 const { REMOVAL_STATES, removalState } = require('./videoRemovalState');
 
@@ -267,6 +268,10 @@ class M3uGenerator {
         return false;
       }
       if (!channel.m3u_enabled || !channel.enabled) {
+        return false;
+      }
+      // Jellyfin and Emby ignore .m3u files in a Shows library, and Kodi may scan one as a video.
+      if (channelTvFolder(channel)) {
         return false;
       }
       if (!resolveChannelFolderName(channel)) {

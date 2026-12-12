@@ -20,6 +20,13 @@ const { buildChannelUrl } = require('./constants/youtube');
 const logger = require('../logger');
 const logLevelSync = require('./logLevelSync');
 const { buildChannelPath, isFileForVideo, cleanupEmptyParents, moveWithRetries, ensureDirWithRetries, copySyncWithFallback } = require('./filesystem');
+const libraryLayouts = require('./tvShows/libraryLayouts');
+const routing = require('./tvShows/routing');
+const episodePlacement = require('./tvShows/episodePlacement');
+const episodeConflicts = require('./tvShows/episodeConflicts');
+const { episodeFileName } = require('./tvShows/episodeNaming');
+const { LAYOUT_TV } = require('./tvShows/constants');
+const { walkedChannelIdOf, storedOwnerIds } = require('./videoOwner');
 
 // Match the server's log level, including a level chosen in Settings. Quietly:
 // this process starts at LOG_LEVEL for every video, and its output is relayed
@@ -111,13 +118,21 @@ function shouldPrefixChannelNameInTitle() {
 // AtomicParsley writes directly to the iTunes atom container (moov.udta.meta.ilst)
 // which Plex reads for "Other Videos" / Personal Media libraries.
 // It modifies the file in-place (--overWrite), so no temp file dance is needed.
-function embedVideoMetadata(targetPath, jsonData) {
+// tvEpisode ({ showName, episodeTitle }) tags the file as a TV episode. The
+// season and episode atoms are never written: AtomicParsley keeps 16 bits,
+// ffprobe reads 8, and Jellyfin's "Replace all metadata" would read them.
+function embedVideoMetadata(targetPath, jsonData, tvEpisode = null) {
   try {
     const apArgs = [targetPath];
 
-    // Title: "Channel - Title" unless the channel prefix is turned off
+    // Title: "Channel - Title" unless the channel prefix is turned off; an
+    // episode title is never prefixed.
     const channelName = jsonData.uploader || jsonData.channel || jsonData.uploader_id || '';
-    if (channelName && jsonData.title) {
+    if (tvEpisode) {
+      apArgs.push('--title', tvEpisode.episodeTitle || jsonData.title || '');
+      apArgs.push('--TVShowName', tvEpisode.showName);
+      apArgs.push('--TVEpisode', jsonData.id);
+    } else if (channelName && jsonData.title) {
       const title = shouldPrefixChannelNameInTitle()
         ? `${channelName} - ${jsonData.title}`
         : jsonData.title;
@@ -162,7 +177,7 @@ function embedVideoMetadata(targetPath, jsonData) {
     }
 
     // Media type (stik=9 → Movie, used by Plex for personal media)
-    apArgs.push('--stik', 'Movie');
+    apArgs.push('--stik', tvEpisode ? 'TV Show' : 'Movie');
 
     // Content rating via iTunEXTC atom — this is what Plex actually reads
     const iTunEXTC = ratingMapper.mapToITunEXTC(jsonData.normalized_rating);
@@ -344,13 +359,27 @@ function parseOwnerChannelMapEnv() {
   }
 }
 
+// The channel a video already belongs to (videoOwner): its classification's
+// channel, else the owner stored on its row; null for a first download. A
+// failed read answers null, so the lookup keeps the answer it had without it.
+async function storedOwnerChannelId(youtubeId) {
+  try {
+    return (await storedOwnerIds([youtubeId])).get(youtubeId) || null;
+  } catch (err) {
+    logger.warn({ err, youtubeId }, 'Post-process: stored owner channel lookup failed');
+    return null;
+  }
+}
+
 // Find the tracked channel that owns this video when no explicit owner was
-// passed (manual URL paste, channel auto-download). `channelvideos` records
+// passed (manual URL paste, channel auto-download), or when the explicit
+// owner has no channels row. `channelvideos` records
 // every channel that listed a video; for a VEVO/Topic upload that includes both
 // the untracked auto-channel (the video's own channel_id) and the
 // subscribed/artist channel. Prefer the video's own channel_id when tracked,
-// otherwise any tracked associated channel; never an untracked id.
-async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
+// then the channel whose tab the job walked (an unlisted VEVO upload on the
+// artist's tab), then any tracked associated channel; never an untracked id.
+async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId, walkedChannelId = null) {
   if (!youtubeId || youtubeId === 'default') {
     return null;
   }
@@ -362,8 +391,8 @@ async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
       where: { youtube_id: youtubeId },
       attributes: ['channel_id'],
     });
-    // Video's own channel first, then the channels that listed it.
-    const candidates = [metadataChannelId, ...rows.map((r) => r.channel_id)].filter(Boolean);
+    // Video's own channel first, then the walked channel, then the channels that listed it.
+    const candidates = [metadataChannelId, walkedChannelId, ...rows.map((r) => r.channel_id)].filter(Boolean);
     const unique = [...new Set(candidates)];
     if (unique.length === 0) {
       return null;
@@ -384,6 +413,23 @@ async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
         return candidate;
       }
     }
+    // No enabled candidate: a re-download (the Videos page passes the
+    // uploader's id) keeps the owner stored for the video, so a VEVO episode
+    // stays an episode. Read only here, so the common path pays nothing.
+    const storedOwnerId = await storedOwnerChannelId(youtubeId);
+    if (storedOwnerId && !unique.includes(storedOwnerId)) {
+      const [stored] = await Channel.findAll({
+        where: { channel_id: [storedOwnerId] },
+        attributes: ['channel_id', 'enabled'],
+      });
+      if (stored && stored.enabled) {
+        return storedOwnerId;
+      }
+      if (stored) {
+        trackedIds.add(storedOwnerId);
+        unique.push(storedOwnerId);
+      }
+    }
     for (const candidate of unique) {
       if (trackedIds.has(candidate)) {
         return candidate;
@@ -394,6 +440,35 @@ async function resolveTrackedOwnerChannelId(youtubeId, metadataChannelId) {
     logger.warn({ err, youtubeId }, 'Post-process: tracked owner channel lookup failed');
     return null;
   }
+}
+
+// Clean up yt-dlp intermediate files before moving
+// In video_mp3 mode with --extract-audio --keep-video, yt-dlp doesn't always
+// clean up these intermediate files as it normally would
+// Returns the folder listing read before the cleanup.
+async function removeYtdlpIntermediates(videoDirectory) {
+  const filesInDir = await fs.readdir(videoDirectory);
+  for (const file of filesInDir) {
+    // Match yt-dlp fragment patterns: .f###.ext or .f###-###.ext where ext is mp4/m4a/webm/mkv
+    if (/\.f[\d-]+\.(mp4|m4a|webm|mkv)$/i.test(file)) {
+      const fragmentPath = path.join(videoDirectory, file);
+      logger.info({ fragmentPath }, '[Post-Process] Removing yt-dlp fragment file');
+      await fs.remove(fragmentPath);
+    }
+    // Remove original thumbnail files (.webp) - these should have been converted to .jpg
+    else if (/\.webp$/i.test(file)) {
+      const webpPath = path.join(videoDirectory, file);
+      logger.info({ webpPath }, '[Post-Process] Removing original webp thumbnail');
+      await fs.remove(webpPath);
+    }
+    // Remove original subtitle files (.vtt) - these should have been converted to .srt
+    else if (/\.vtt$/i.test(file)) {
+      const vttPath = path.join(videoDirectory, file);
+      logger.info({ vttPath }, '[Post-Process] Removing original vtt subtitle');
+      await fs.remove(vttPath);
+    }
+  }
+  return filesInDir;
 }
 
 // Main execution wrapped in async IIFE to handle async operations
@@ -409,8 +484,34 @@ async function channelFolderBlock(channelFolder) {
   }
 }
 
+// Leave the video unsaved when channelFolderBlock refused its destination,
+// tell the parent why, and exit. The caller returns right after this.
+async function refuseUnavailableDestination(libraryBlock, id, dest) {
+  logger.error(
+    {
+      reason: libraryBlock.reason,
+      storageFolder: libraryBlock.path,
+      detail: libraryBlock.message,
+      src: videoDirectory,
+      dest
+    },
+    '[Post-Process] The destination folder looks unmounted; not moving this video into it'
+  );
+  logger.error({ videoDirectory }, '[Post-Process] The video was not saved; the job\'s cleanup removes its temp files');
+  // Tell the parent why, and wait for the write: stdout is a pipe here,
+  // and exiting would drop a line still queued on it.
+  await new Promise((resolve) => {
+    process.stdout.write(`${DESTINATION_UNAVAILABLE_MARKER}${id}\n`, resolve);
+  });
+  process.exit(1);
+}
+
 (async () => {
   if (fs.existsSync(jsonPath)) {
+    // This process keeps its own layout cache. Left empty, routing answers as
+    // it did before TV folders existed; a failed load is retried once below.
+    let layoutsLoaded = await libraryLayouts.load();
+
     // Read the JSON file to get the upload_date. Every later write of
     // jsonData (temp path, then jobs/info) saves the slimmed copy.
     const jsonData = slimInfoJson(JSON.parse(fs.readFileSync(jsonPath, 'utf-8')));
@@ -479,8 +580,8 @@ async function channelFolderBlock(channelFolder) {
     const explicitOwnerChannelId = ownerChannelId || mappedOwnerChannelId;
     const trackedOwnerChannelId = explicitOwnerChannelId
       ? null
-      : await resolveTrackedOwnerChannelId(id, metadataChannelId);
-    const lookupChannelId = explicitOwnerChannelId || trackedOwnerChannelId || metadataChannelId;
+      : await resolveTrackedOwnerChannelId(id, metadataChannelId, walkedChannelIdOf(jsonData));
+    let lookupChannelId = explicitOwnerChannelId || trackedOwnerChannelId || metadataChannelId;
 
     // Always look up channel to apply default rating (independent of subfolder)
     let channelRecord = null;
@@ -488,12 +589,23 @@ async function channelFolderBlock(channelFolder) {
       try {
         // Use the centralized models export to ensure proper associations/initialization
         const { Channel } = require('../models');
-
-        const channelId = lookupChannelId;
-        channelRecord = await Channel.findOne({
-          where: { channel_id: channelId },
-          attributes: ['id', 'sub_folder', 'title', 'uploader', 'folder_name', 'default_rating', 'enabled', 'skip_video_folder', 'additional_tags']
+        const findChannel = (candidateId) => Channel.findOne({
+          where: { channel_id: candidateId },
+          attributes: ['id', 'channel_id', 'sub_folder', 'title', 'uploader', 'folder_name', 'default_rating', 'enabled', 'skip_video_folder', 'additional_tags', 'description']
         });
+
+        channelRecord = await findChannel(lookupChannelId);
+        // An explicit owner with no channels row (the Videos page passes the
+        // uploader's id, untracked for a VEVO upload) falls through to the
+        // tracked owner lookup instead of ending it.
+        if (!channelRecord && explicitOwnerChannelId) {
+          const fallbackChannelId = await resolveTrackedOwnerChannelId(id, metadataChannelId, walkedChannelIdOf(jsonData));
+          if (fallbackChannelId) {
+            lookupChannelId = fallbackChannelId;
+            channelRecord = await findChannel(fallbackChannelId);
+          }
+        }
+        const channelId = lookupChannelId;
 
         logger.info({ channelId, ownerProvided: !!ownerChannelId, found: !!channelRecord }, 'Post-process channel lookup');
         if (channelRecord) {
@@ -531,6 +643,12 @@ async function channelFolderBlock(channelFolder) {
       } catch (err) {
         logger.error({ err }, 'Post-process error looking up channel');
       }
+    }
+
+    // The owner when it is not the uploader, saved with the info.json so the
+    // row (and a row recovery or library repair rebuilds) keeps its channel.
+    if (channelRecord && channelRecord.channel_id && channelRecord.channel_id !== metadataChannelId) {
+      jsonData._owner_channel_id = channelRecord.channel_id;
     }
 
     // Only an enabled channel contributes routing settings (rating, subfolder). A disabled
@@ -596,24 +714,85 @@ async function channelFolderBlock(channelFolder) {
       logger.info({ source: jsonData.rating_source || 'None' }, 'Post-process no rating applied');
     }
 
-    // Per-video subfolder precedence; see resolveFinalSubfolder for the full contract.
-    channelSubFolder = downloadSettingsResolver.resolveFinalSubfolder({
+    // An empty layout cache would save a TV channel's video as a regular video
+    // in its TV folder, so a failed load gets one more try before routing.
+    if (!layoutsLoaded) {
+      layoutsLoaded = await libraryLayouts.load();
+      if (!layoutsLoaded) {
+        logger.error('[Post-Process] Could not load folder layouts; saving this video by its folder settings');
+      }
+    }
+
+    // A duplicate episode downloaded after all keeps the download's archive
+    // line and loses Youtarr's ignore, wherever it is saved. Duplicates exist
+    // only on installs with a TV shows folder.
+    if (libraryLayouts.hasTvFolders()) {
+      try {
+        await episodeConflicts.noteDownloaded(id);
+      } catch (err) {
+        logger.warn({ err, id }, '[Post-Process] Could not update the duplicate record of a downloaded episode');
+      }
+    }
+
+    // Per-video destination; see resolveDestination for the full contract. It
+    // gets the owner's row whether or not it is enabled: a TV channel's video
+    // is an episode either way, and routing itself counts only an enabled
+    // channel's folder for a regular video.
+    const destination = routing.resolveDestination({
       hardOverride: subfolderOverride,
-      channelRecord: settingsChannelRecord,
+      channelRecord,
       softFallback: subfolderFallbackEnv,
       globalDefault: configModule.getDefaultSubfolder(),
     });
-    if (channelSubFolder) {
-      const baseDir = configModule.directoryPath;
-      targetChannelFolder = buildChannelPath(baseDir, channelSubFolder, actualChannelFolderName);
+
+    // TV layout: the episode's show, number and file name. Throws rather
+    // than save an episode as a regular video in a TV folder.
+    let tvPlacement = null;
+    if (destination.layout === LAYOUT_TV) {
+      try {
+        tvPlacement = await episodePlacement.planEpisode({
+          youtubeId: id,
+          info: jsonData,
+          channelId: channelRecord.channel_id,
+          channelRecord,
+          libraryFolder: destination.libraryFolder,
+          uploaderFolderName: actualChannelFolderName,
+        });
+      } catch (err) {
+        logger.error({ err, id }, '[Post-Process] Could not place the video as a TV episode');
+        throw err;
+      }
+      logger.info({ seasonDir: tvPlacement.seasonDir, stem: tvPlacement.stem }, 'Post-process placing the video as a TV episode');
+    } else {
+      // A 'main-folder' redirect can also end in the main folder (an empty
+      // default folder), so the message names where the video goes, not a move.
+      if (destination.redirectedFrom) {
+        logger.warn(
+          { id, redirectedFrom: destination.redirectedFrom, subfolder: destination.subfolder },
+          destination.subfolder
+            ? '[Post-Process] This folder choice is not available; saving to the default folder instead'
+            : '[Post-Process] This folder choice is not available; saving to the main folder instead'
+        );
+      }
+      channelSubFolder = destination.subfolder;
+      if (channelSubFolder) {
+        const baseDir = configModule.directoryPath;
+        targetChannelFolder = buildChannelPath(baseDir, channelSubFolder, actualChannelFolderName);
+      }
+      logger.info({ subfolder: channelSubFolder }, 'Post-process resolved target subfolder');
     }
-    logger.info({ subfolder: channelSubFolder }, 'Post-process resolved target subfolder');
+    // Final name of one of this video's files (episodes are renamed to the stem).
+    const finalFileName = (filePath) => (tvPlacement
+      ? episodeFileName(path.basename(filePath), id, tvPlacement.stem)
+      : path.basename(filePath));
 
     // Phase 2: Calculate the final path for _actual_filepath with subfolder if applicable
     // Downloads always go to temp first, so we need to store the FINAL path, not the temp path
     let finalVideoPathForJson;
 
-    if (targetChannelFolder) {
+    if (tvPlacement) {
+      finalVideoPathForJson = path.join(tvPlacement.seasonDir, finalFileName(videoPath));
+    } else if (targetChannelFolder) {
       // Channel has subfolder - calculate path with subfolder included
       const videoFileName = path.basename(videoPath);
       if (outgoingFlat) {
@@ -644,7 +823,8 @@ async function channelFolderBlock(channelFolder) {
     fs.moveSync(jsonPath, newJsonPath, { overwrite: true }); // move the file
 
     // Generate NFO file for Jellyfin/Kodi/Emby compatibility if enabled
-    if (shouldWriteVideoNfoFiles()) {
+    // (episodes get an episode NFO once their files are in place)
+    if (!tvPlacement && shouldWriteVideoNfoFiles()) {
       nfoGenerator.writeVideoNfoFile(videoPath, jsonData);
     }
 
@@ -664,14 +844,23 @@ async function channelFolderBlock(channelFolder) {
       }
     }
 
+    // Downloads keep MP3 out of TV folders; an MP3 that still arrives is
+    // placed as the episode, which TV library scanners skip.
+    if (tvPlacement && isAudioFile && !companionVideoPath) {
+      logger.warn({ id, seasonDir: tvPlacement.seasonDir }, '[Post-Process] MP3-only download saved as a TV episode; media servers show no video for it');
+    }
+
     // MP3 files carry yt-dlp's own embedded tags, so AtomicParsley only runs
     // against an MP4: the download itself, or the companion in video_mp3 mode.
+    const tvEpisodeTags = tvPlacement
+      ? { showName: tvPlacement.show.name, episodeTitle: tvPlacement.assignment.episodeTitle }
+      : null;
     if (companionVideoPath) {
-      embedVideoMetadata(companionVideoPath, jsonData);
+      embedVideoMetadata(companionVideoPath, jsonData, tvEpisodeTags);
     } else if (isAudioFile) {
       logger.info('[Post-Process] Audio file detected, skipping video metadata embedding');
     } else {
-      embedVideoMetadata(videoPath, jsonData);
+      embedVideoMetadata(videoPath, jsonData, tvEpisodeTags);
     }
 
     if (fs.existsSync(imagePath)) {
@@ -747,8 +936,47 @@ async function channelFolderBlock(channelFolder) {
     // Downloads are always staged in temp, so we move to final location here
     // This handles subfolder routing atomically (one move instead of two)
     let finalVideoPath = videoPath;
+    let movedChannelFolderPath = null;
 
-    if (tempPathManager.isTempPath(videoPath)) {
+    if (tvPlacement) {
+      const { seasonDir, stem, showDir } = tvPlacement;
+      // Ask before creating the show folder, as the branch below does for a
+      // channel folder.
+      const libraryBlock = await channelFolderBlock(showDir);
+      if (libraryBlock) {
+        await refuseUnavailableDestination(libraryBlock, id, seasonDir);
+        return;
+      }
+
+      logger.info({ from: videoDirectory, to: seasonDir }, '[Post-Process] Moving episode files');
+      try {
+        await removeYtdlpIntermediates(videoDirectory);
+        // Keep the preferred subtitle track(s) per language before the files
+        // are renamed to the episode stem (see the branch below).
+        // Best effort: a leftover extra subtitle must never block the move.
+        try {
+          const filesInDir = await fs.readdir(videoDirectory);
+          await pruneSubtitleSidecars(videoDirectory, filesInDir, id, jsonData);
+        } catch (err) {
+          logger.warn({ err, videoDirectory }, '[Post-Process] Subtitle pruning failed; keeping every subtitle file');
+        }
+        await episodePlacement.moveEpisodeFiles({ sourceDir: videoDirectory, youtubeId: id, seasonDir, stem });
+        if (tempPathManager.isTempPath(videoPath)) {
+          await cleanupEmptyParents(videoDirectory, tempPathManager.getTempBasePath());
+        }
+        finalVideoPath = path.join(seasonDir, finalFileName(videoPath));
+        movedChannelFolderPath = showDir;
+      } catch (error) {
+        logger.error({ err: error, src: videoDirectory, dest: seasonDir }, '[Post-Process] ERROR moving episode files');
+        process.exit(1);
+        return;
+      }
+      if (!fs.existsSync(finalVideoPath)) {
+        logger.error({ finalVideoPath }, '[Post-Process] Final episode file doesn\'t exist after move');
+        process.exit(1);
+        return;
+      }
+    } else if (tempPathManager.isTempPath(videoPath)) {
       logger.info({ isFlatMode }, '[Post-Process] Moving files from temp to final location');
 
       // Calculate target video directory based on subfolder setting
@@ -784,23 +1012,7 @@ async function channelFolderBlock(channelFolder) {
       // library to every later check. Ask before creating one.
       const libraryBlock = await channelFolderBlock(targetChannelFolderForMove);
       if (libraryBlock) {
-        logger.error(
-          {
-            reason: libraryBlock.reason,
-            storageFolder: libraryBlock.path,
-            detail: libraryBlock.message,
-            src: videoDirectory,
-            dest: targetVideoDirectory
-          },
-          '[Post-Process] The destination folder looks unmounted; not moving this video into it'
-        );
-        logger.error({ videoDirectory }, '[Post-Process] The video was not saved; the job\'s cleanup removes its temp files');
-        // Tell the parent why, and wait for the write: stdout is a pipe here,
-        // and exiting would drop a line still queued on it.
-        await new Promise((resolve) => {
-          process.stdout.write(`${DESTINATION_UNAVAILABLE_MARKER}${id}\n`, resolve);
-        });
-        process.exit(1);
+        await refuseUnavailableDestination(libraryBlock, id, targetVideoDirectory);
         return;
       }
 
@@ -808,30 +1020,7 @@ async function channelFolderBlock(channelFolder) {
         // Ensure parent channel directory exists (with retries for NFS/cross-filesystem transient errors)
         await ensureDirWithRetries(targetChannelFolderForMove, { retries: 5, delayMs: 500 });
 
-        // Clean up yt-dlp intermediate files before moving
-        // In video_mp3 mode with --extract-audio --keep-video, yt-dlp doesn't always
-        // clean up these intermediate files as it normally would
-        const filesInDir = await fs.readdir(videoDirectory);
-        for (const file of filesInDir) {
-          // Match yt-dlp fragment patterns: .f###.ext or .f###-###.ext where ext is mp4/m4a/webm/mkv
-          if (/\.f[\d-]+\.(mp4|m4a|webm|mkv)$/i.test(file)) {
-            const fragmentPath = path.join(videoDirectory, file);
-            logger.info({ fragmentPath }, '[Post-Process] Removing yt-dlp fragment file');
-            await fs.remove(fragmentPath);
-          }
-          // Remove original thumbnail files (.webp) - these should have been converted to .jpg
-          else if (/\.webp$/i.test(file)) {
-            const webpPath = path.join(videoDirectory, file);
-            logger.info({ webpPath }, '[Post-Process] Removing original webp thumbnail');
-            await fs.remove(webpPath);
-          }
-          // Remove original subtitle files (.vtt) - these should have been converted to .srt
-          else if (/\.vtt$/i.test(file)) {
-            const vttPath = path.join(videoDirectory, file);
-            logger.info({ vttPath }, '[Post-Process] Removing original vtt subtitle');
-            await fs.remove(vttPath);
-          }
-        }
+        const filesInDir = await removeYtdlpIntermediates(videoDirectory);
 
         // yt-dlp is asked for every regional and script variant of each
         // selected subtitle language and cannot prefer an uploaded "en-GB"
@@ -891,6 +1080,7 @@ async function channelFolderBlock(channelFolder) {
           ? videoDirectory
           : (isFlatMode ? videoDirectory : path.dirname(videoDirectory));
         await cleanupEmptyParents(parentDir, tempBasePath);
+        movedChannelFolderPath = targetChannelFolderForMove;
 
         // Verify the final file exists
         if (!fs.existsSync(finalVideoPath)) {
@@ -937,7 +1127,7 @@ async function channelFolderBlock(channelFolder) {
         // Calculate final path for companion video (same directory as the audio file)
         const finalCompanionVideoPath = path.join(
           path.dirname(finalVideoPath),
-          path.basename(companionVideoPath)
+          finalFileName(companionVideoPath)
         );
 
         // Store both paths for videoMetadataProcessor
@@ -966,6 +1156,18 @@ async function channelFolderBlock(channelFolder) {
     } catch (jsonErr) {
       logger.error({ err: jsonErr }, '[Post-Process] Error updating JSON file with final path');
       // Don't fail the process, but log the error
+    }
+
+    if (tvPlacement) {
+      try {
+        await episodePlacement.writeEpisodeMetadata({
+          placement: tvPlacement,
+          info: jsonData,
+          showPlot: channelRecord ? channelRecord.description : null,
+        });
+      } catch (err) {
+        logger.warn({ err, id }, '[Post-Process] Error writing episode NFO files');
+      }
     }
 
     // Create fanart.jpg in video folder if enabled (for Plex background image on compatible clients)
@@ -1010,14 +1212,17 @@ async function channelFolderBlock(channelFolder) {
     }
 
     // Copy channel thumbnail as poster.jpg to channel folder (must be done AFTER all moves)
-    // Calculate the final channel folder path based on the final video path
-    // In flat mode, the file is directly in the channel folder
-    const finalChannelFolderPath = outgoingFlat
+    // Use the channel folder the move wrote to; without a move, derive it from
+    // the final video path (in flat mode, the file is directly in the channel folder)
+    const finalChannelFolderPath = movedChannelFolderPath || (outgoingFlat
       ? path.dirname(finalVideoPath)
-      : path.dirname(path.dirname(finalVideoPath));
-    if (jsonData.channel_id) {
-      await copyChannelPosterIfNeeded(jsonData.channel_id, finalChannelFolderPath);
-      await copyChannelBackdropIfNeeded(jsonData.channel_id, finalChannelFolderPath);
+      : path.dirname(path.dirname(finalVideoPath)));
+    // A show's art is its owner channel's, which is not the uploader for a
+    // VEVO/Topic upload routed to the owner's show.
+    const artChannelId = tvPlacement ? tvPlacement.show.channel_id : jsonData.channel_id;
+    if (artChannelId) {
+      await copyChannelPosterIfNeeded(artChannelId, finalChannelFolderPath);
+      await copyChannelBackdropIfNeeded(artChannelId, finalChannelFolderPath);
     }
 
     // Save to the videos + channelvideos tables now so listing pages can show

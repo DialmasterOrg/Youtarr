@@ -35,13 +35,21 @@ paths:
 Channel subscriptions, listings, title filters, per-tab download counts, channel search and bulk import.
 
 - `channelModule.js` is the public facade; the domain lives in `modules/channel/` (`fetchRegistry` in-flight guard, `channelYtdlpExecutor`, `channelIdentity`, `tabState`, `channelMappers`, `videoEntryParser`, `channelVideoWriter`/`channelVideoQuery`, `channelThumbnails`, `channelBackdropBackfill`, `channelMetadataFetcher`, `tabManager`, `channelProvisioning`, `channelCatalog`, `autoDownloadScheduler`, `channelVideoFetcher`, `channelVideosService`).
+- `/updatechannels` refuses with 409 through `channelCatalog`: any enable or disable during a main folder move, else disabling a channel a running move covers. The invariant is in `.claude/rules/reorganize.md` under "The lock".
 - Channel title filters are evaluated with Python's `re` through `titleFilterRegex` (`utils/title-filter-regex.py`, one process per batch, JSON on stdin) so the preview and validation match yt-dlp's `--match-filter` exactly.
+- The same script has a `check` mode (compiles title show patterns) and a `classify` mode (each title's first matching pattern and its groups); title shows are in `.claude/rules/title-shows.md`.
 - `ytdlpCommandBuilder.buildMatchFilters` escapes only `'` and `&`, because yt-dlp's `match_str` unescapes nothing else. Playlist title filters use the same Python engine but are applied in Node before queueing (`playlistFilters`), never through `--match-filter`.
 - Per-channel `auto_removal_protected` and `auto_removal_keep_recent_count` are mutually exclusive: a request setting both is rejected, and enabling protection clears the count. Both guards go dormant while the channel is unsubscribed.
 - `channelDownloadAllModule` selects every known never-downloaded channel video, excluding ignored, YouTube-removed, members-only videos the cookies cannot open (`membersAccess`), live, anything ever downloaded even if since deleted, and `archiveOnlyIds` entries: download-all is not a re-download mechanism. It queues one `doSpecificDownloads` job, `Channel Download All: <title>`.
 - `channelSearchModule`: YouTube Data API `search.list` type=channel plus `channels.list` enrichment when a key is configured, else a yt-dlp channel-filtered results page; `subscribed` comes from enabled Channel rows; `videoCount` is API-path only.
 - `channelVideosService.applyArchiveFlag` sets `inArchive` on the page `buildChannelVideosResponse` returns, so the date probe before each listing never reads the archive. The channel page counts such videos as previously downloaded, which turns on "Allow re-downloading".
 - The channel listing takes `deletedFilter` as the last positional argument through `channelModule` -> `channelVideosService` -> `channelVideoQuery`, and reads plain rows (`raw: true`): the library check spreads them, and a Sequelize instance loses its getters when spread.
+- `showId` comes last, after `deletedFilter`; the route and `channelModule` pass it only when set, so calls without a show keep their argument list. `channelVideosService` turns it into the show's video ids for `channelVideoQuery`.
+- Planned episode chips (`applyPlannedEpisodes`) are added only for a channel saved in a TV shows folder with an active title show: a resting channel's videos would save as regular videos, and other channels cost no query.
+- `/getchannels` adds `titleShows` only to TV channel entries the cached `hasActiveShows` names, with one count query only when the page holds one, so an install without title shows runs none; a failed count leaves the field out.
+- With the show-only switch, Download All takes only `assigned` and `pending_number` episodes of active title shows, and only while the channel's own folder is a TV shows folder; without an active show the switch is ignored.
+- A direct switch into a TV shows folder classifies listed videos without a classification row (`classifyFoundWhileResting`, only with active title shows): refreshes classify nothing while a channel rests. A move's own save skips it; its run classifies fully.
+- Channel Settings goes back to General when it closes, not when it opens: the dialog stays mounted, so reopening on TV Show would send its `/tv` and `/tv/shows` requests before anyone chose that tab.
 - `getChannelVideos` waits on yt-dlp only for a tab with no rows or no `last_fetched_by_tab` entry; otherwise it answers from the database and refreshes through `channelVideoFetcher.refreshTabTracked`, because that wait was the page's loading screen.
 - A finished `autoRefresh` stays in `fetchRegistry` as `lastResult` for 2 minutes; the client offers its new rows and reloads only an empty list, because a refetch moves rows under selections.
 - A listing the list request waited for also leaves a `lastResult`, which views that asked meanwhile need. The waiting client gets its `finishedAt` as `listingFinishedAt` and offers nothing for that result: its rows already hold those videos.
@@ -80,6 +88,7 @@ Channel subscriptions, listings, title filters, per-tab download counts, channel
 - That `refetch` is stable and runs the current render's fetch: a save holds it across an await, and one captured earlier replaced the list with fewer pages than the page counter said were loaded.
 - The Channels page debounces socket-triggered reloads by a second, because adding channels sends a burst of `channelsUpdated`; Save and Retry reload at once.
 - `useChannelList` applies only its newest request's response, because search-as-you-type overlaps requests. An unmatched name goes to Find Channels as `?q=`, run once on open: a YouTube search costs 100 quota units or seconds of yt-dlp, so never as-you-type.
+- The Channels page learns whether any TV folder exists from `hasTvFolders` on the `/getchannels` response (a layout cache read), never an extra request, so installs without TV folders load the page with the same requests as before.
 
 ## Per-tab download counts (issue #865)
 

@@ -9,7 +9,7 @@ const { DOWNLOAD_RESOLUTIONS, AUDIO_FORMATS } = require('../modules/constants/do
  * absent. Unknown keys are ignored. Rating is validated and normalized via
  * ratingMapper (NR/null -> null).
  */
-function createOverrideSettingsValidator({ channelSettingsModule, ratingMapper }) {
+function createOverrideSettingsValidator({ channelSettingsModule, ratingMapper, folderChoice }) {
   return function validateOverrideSettings(input) {
     if (input === undefined) return { ok: true, value: undefined };
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return { ok: false };
@@ -34,6 +34,7 @@ function createOverrideSettingsValidator({ channelSettingsModule, ratingMapper }
       if (input.subfolder !== null) {
         if (typeof input.subfolder !== 'string') return { ok: false };
         if (!channelSettingsModule.validateSubFolder(input.subfolder).valid) return { ok: false };
+        if (folderChoice.videosFolderProblem(input.subfolder, { emptyMeans: 'none' })) return { ok: false };
       }
       out.subfolder = input.subfolder;
     }

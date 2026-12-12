@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandlers } = require('./testUtils');
+const { findRouteHandlers, mockTvShowsModules, mockReorganizeModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   method: 'GET',
@@ -178,6 +178,7 @@ const createServerModule = ({
         const jobModuleMock = {
           onJobAbandoned: jest.fn(),
           onJobEnded: jest.fn(),
+          onBeforeNextJob: jest.fn(),
           getJob: jest.fn(),
           getRunningJobs: jest.fn(() => []),
           getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([]),
@@ -212,6 +213,7 @@ const createServerModule = ({
         };
         const scheduledTaskManagerMock = {
           setRunRecorder: jest.fn(),
+          setExclusiveBlocker: jest.fn(),
           getStatus: jest.fn(() => []),
           stopAll: jest.fn(),
           updateTask: jest.fn()
@@ -251,6 +253,8 @@ const createServerModule = ({
           updateChannelSettings: jest.fn(),
           getAllSubFolders: jest.fn()
         }));
+        mockTvShowsModules();
+        const { runner: reorganizeRunnerMock } = mockReorganizeModules();
         jest.doMock('../modules/subfolderModule', () => ({
           getAll: jest.fn().mockResolvedValue([]),
           register: jest.fn().mockResolvedValue(undefined),
@@ -283,6 +287,9 @@ const createServerModule = ({
         }));
         jest.doMock('../modules/cronJobs', () => cronJobsMock);
         jest.doMock('../modules/mediaServers/watchStatusScheduler', () => watchStatusSchedulerMock);
+        jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
+        jest.doMock('../modules/mediaServers/watchStatusHolds', () => ({ hasHolds: jest.fn(() => false), loadHasHolds: jest.fn().mockResolvedValue(false), applyHolds: jest.fn(async (serverType, matches) => matches), expireHolds: jest.fn().mockResolvedValue(0) }));
+        jest.doMock('../modules/mediaServers/watchStatusPushBack', () => ({ pushPendingHolds: jest.fn().mockResolvedValue({}), recordServerPaths: jest.fn().mockResolvedValue(), scheduleFollowUps: jest.fn() }));
         jest.doMock('../modules/scheduledTaskRuns', () => scheduledTaskRunsMock);
         jest.doMock('../modules/scheduledTaskManager', () => scheduledTaskManagerMock);
         jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
@@ -323,6 +330,8 @@ const createServerModule = ({
         state.autoDownloadSchedulerMock = autoDownloadSchedulerMock;
         state.downloadRunTrackerMock = downloadRunTrackerMock;
         state.jobModuleMock = jobModuleMock;
+        state.videosModuleMock = videosModuleMock;
+        state.reorganizeRunnerMock = reorganizeRunnerMock;
         state.sessionUpdateMock = effectiveSession?.update || defaultSessionUpdate;
 
         const finalize = () => resolve(state);
@@ -394,6 +403,93 @@ describe('server initialization', () => {
     expect(isDownloadActive()).toBe(true);
   });
 
+  test('wires the move runner and reads the watch state hold flag before the watch sync is scheduled', async () => {
+    const {
+      reorganizeRunnerMock, jobModuleMock, scheduledTaskManagerMock, videosModuleMock, watchStatusSchedulerMock,
+    } = await createServerModule();
+    const watchStatusHolds = require('../modules/mediaServers/watchStatusHolds');
+
+    expect(reorganizeRunnerMock.initialize).toHaveBeenCalledWith({
+      jobModule: jobModuleMock,
+      scheduledTaskManager: scheduledTaskManagerMock,
+      videosModule: videosModuleMock,
+      mediaServerSync: require('../modules/mediaServers/mediaServerSync'),
+      watchStatusSync: require('../modules/mediaServers/watchStatusSync'),
+      channelSettingsModule: require('../modules/channelSettingsModule'),
+    });
+    expect(watchStatusHolds.loadHasHolds).toHaveBeenCalledTimes(1);
+    expect(watchStatusHolds.loadHasHolds.mock.invocationCallOrder[0])
+      .toBeLessThan(watchStatusSchedulerMock.scheduleTask.mock.invocationCallOrder[0]);
+    // Recovery and the startup rescan start after listen, which a test process never runs.
+    expect(reorganizeRunnerMock.recover).not.toHaveBeenCalled();
+  });
+
+  test('holds the lock for a move a restart interrupted before the watch sync is scheduled and the routes are registered', async () => {
+    const {
+      serverModule, reorganizeRunnerMock, watchStatusSchedulerMock,
+    } = await createServerModule({ skipInitialize: true });
+    let finishGuard;
+    reorganizeRunnerMock.guardInterrupted.mockReturnValue(new Promise((resolve) => { finishGuard = resolve; }));
+
+    const initializing = serverModule.initialize();
+    for (let tick = 0; tick < 100 && reorganizeRunnerMock.guardInterrupted.mock.calls.length === 0; tick += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(reorganizeRunnerMock.guardInterrupted).toHaveBeenCalledTimes(1);
+    expect(reorganizeRunnerMock.initialize.mock.invocationCallOrder[0])
+      .toBeLessThan(reorganizeRunnerMock.guardInterrupted.mock.invocationCallOrder[0]);
+    expect(watchStatusSchedulerMock.scheduleTask).not.toHaveBeenCalled();
+    finishGuard();
+    await initializing;
+
+    expect(watchStatusSchedulerMock.scheduleTask).toHaveBeenCalled();
+  });
+
+  test('starts the startup rescan only once an interrupted move has been resumed', async () => {
+    const { serverModule, reorganizeRunnerMock, videosModuleMock } = await createServerModule({ skipInitialize: true });
+    let finishRecovery;
+    reorganizeRunnerMock.recover.mockReturnValue(new Promise((resolve) => { finishRecovery = resolve; }));
+
+    const started = serverModule.resumeMovesThenRescan({ reorganizeRunner: reorganizeRunnerMock, videosModule: videosModuleMock });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(videosModuleMock.backfillVideoMetadata).not.toHaveBeenCalled();
+    finishRecovery();
+    await started;
+
+    expect(videosModuleMock.backfillVideoMetadata).toHaveBeenCalledWith({ trigger: 'startup' });
+    expect(reorganizeRunnerMock.recover.mock.invocationCallOrder[0])
+      .toBeLessThan(videosModuleMock.backfillVideoMetadata.mock.invocationCallOrder[0]);
+  });
+
+  test('still starts the startup rescan when resuming an interrupted move fails', async () => {
+    const { serverModule, reorganizeRunnerMock, videosModuleMock } = await createServerModule({ skipInitialize: true });
+    reorganizeRunnerMock.recover.mockRejectedValue(new Error('database down'));
+
+    await serverModule.resumeMovesThenRescan({ reorganizeRunner: reorganizeRunnerMock, videosModule: videosModuleMock });
+
+    expect(videosModuleMock.backfillVideoMetadata).toHaveBeenCalledWith({ trigger: 'startup' });
+  });
+
+  test('holds the scheduled tasks that touch downloaded files while a move runs', async () => {
+    const { scheduledTaskManagerMock } = await createServerModule();
+    const reorganizeLock = require('../modules/reorganize/reorganizeLock');
+    const blocker = scheduledTaskManagerMock.setExclusiveBlocker.mock.calls[0][0];
+
+    expect(blocker('videoRescanFrequency')).toBeNull();
+    const token = reorganizeLock.acquire({ label: 'Chan' });
+    try {
+      for (const id of [
+        'videoRescanFrequency', 'archiveBackfillFrequency', 'autoRemovalFrequency', 'watchStatusSyncFrequency', 'ytdlpUpdateFrequency',
+      ]) {
+        expect(blocker(id)).toEqual({ reason: 'moving-downloads', message: 'Waiting for the move of Chan to finish.' });
+      }
+      expect(blocker('channelDownloadFrequency')).toBeNull();
+      expect(blocker('sessionCleanupFrequency')).toBeNull();
+    } finally {
+      reorganizeLock.release(token);
+    }
+  });
+
   test('hands the download run tracker to the automatic downloads scheduler', async () => {
     const { autoDownloadSchedulerMock, downloadRunTrackerMock } = await createServerModule();
 
@@ -417,6 +513,56 @@ describe('server initialization', () => {
     listener({ jobId: 'job-1' });
 
     expect(downloadRunTrackerMock.handleJobEnded).toHaveBeenCalledWith({ jobId: 'job-1' });
+  });
+
+  test('writes duplicate episodes\' complete.list changes only between download jobs, hooked in before the startup flush', async () => {
+    const { jobModuleMock } = await createServerModule();
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    const { isDownloadRunning } = archiveSuppressor.initialize.mock.calls[0][0];
+
+    expect(isDownloadRunning()).toBe(false);
+    jobModuleMock.getInProgressJobId.mockReturnValue('job-1');
+    expect(isDownloadRunning()).toBe(true);
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+    expect(archiveSuppressor.initialize.mock.invocationCallOrder[0])
+      .toBeLessThan(jobModuleMock.onBeforeNextJob.mock.invocationCallOrder[0]);
+    expect(jobModuleMock.onBeforeNextJob.mock.invocationCallOrder[0])
+      .toBeLessThan(archiveSuppressor.flush.mock.invocationCallOrder[0]);
+  });
+
+  // Only a TV shows folder can hold title shows, so an install without one
+  // runs no conflict query per job; the startup flush always runs.
+  test('runs the startup flush but no flush before a job while no TV shows folder exists', async () => {
+    const { jobModuleMock } = await createServerModule();
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+
+    await jobModuleMock.onBeforeNextJob.mock.calls[0][0]();
+
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+  });
+
+  test('runs the startup flush and a flush before each job when a TV shows folder exists', async () => {
+    const { serverModule, jobModuleMock } = await createServerModule({ skipInitialize: true });
+    const archiveSuppressor = require('../modules/tvShows/archiveSuppressor');
+    const { libraryLayouts } = require('../modules/tvShows');
+    libraryLayouts.hasTvFolders.mockReturnValue(true);
+    await serverModule.initialize();
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(1);
+
+    await jobModuleMock.onBeforeNextJob.mock.calls[0][0]();
+
+    expect(archiveSuppressor.flush).toHaveBeenCalledTimes(2);
+  });
+
+  test('starts loading the channels with title shows without waiting for the load', async () => {
+    const { serverModule } = await createServerModule({ skipInitialize: true });
+    const { titleShowStore } = require('../modules/tvShows');
+    titleShowStore.loadChannelsWithShows.mockReturnValue(new Promise(() => {}));
+
+    await serverModule.initialize();
+
+    expect(titleShowStore.loadChannelsWithShows).toHaveBeenCalledTimes(1);
   });
 
   test('initializes database and exposes health route', async () => {
@@ -682,8 +828,29 @@ describe('server initialization', () => {
       sortBy: 'name',
       sortOrder: 'desc',
       subFolder: undefined,
+      layout: undefined,
     });
     expect(res.statusCode).toBe(200);
+  });
+
+  test('passes the layout filter to /getchannels handler', async () => {
+    const { app, channelModuleMock } = await createServerModule();
+
+    const handlers = findRouteHandlers(app, 'get', '/getchannels');
+    const getChannelsHandler = handlers[1];
+
+    const req = createMockRequest({
+      path: '/getchannels',
+      headers: { 'x-access-token': 'valid-token' },
+      query: { layout: 'tv' }
+    });
+    const res = createMockResponse();
+
+    await getChannelsHandler(req, res);
+
+    expect(channelModuleMock.getChannelsPaginated).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: 'tv' })
+    );
   });
 
   test('handles /getVideos endpoint with default parameters', async () => {

@@ -5,6 +5,7 @@ Complete guide for integrating Youtarr with Emby Media Server.
 ## Table of Contents
 - [Overview](#overview)
 - [Library Setup](#library-setup)
+- [TV Shows](#tv-shows)
 - [Metadata Configuration](#metadata-configuration)
 - [Native Playlist Sync](#native-playlist-sync)
 - [Channel Playlist Files (.m3u)](#channel-playlist-files-m3u)
@@ -20,6 +21,7 @@ Youtarr provides comprehensive Emby support through:
 - Optional channel and video backdrop art
 - Embedded MP4 metadata
 - Multi-library support for content organization
+- TV shows: channels saved in a TV shows folder as shows with season folders and episode NFO files (see [TV Shows](#tv-shows))
 - Compatible folder structure
 - Native playlist sync: subscribed YouTube playlists appear as Emby playlists (see [Native Playlist Sync](#native-playlist-sync))
 
@@ -39,7 +41,7 @@ Youtarr writes each video as a standalone "movie" with its own NFO metadata, so 
 
 - **`Movies` (current recommendation)**: the most reliable option. Every video displays as a movie with full metadata and artwork. Limitation: Emby will NOT automatically import Youtarr's optional per-channel `.m3u` playlist files as playlists; that only happens in Mixed Content libraries. See [Channel Playlist Files (.m3u)](#channel-playlist-files-m3u).
 - **`Mixed Content`**: automatically imports the per-channel `.m3u` files as Emby playlists, but [Emby's own documentation](https://emby.media/support/articles/Library-Setup.html) notes that "support for mixed content is limited", and its TV-detection heuristics can misclassify channel content as TV series: video titles that look episode-like ("Season 3", "Episode 12") can be picked up as episodes and display with wrong metadata. This tends to work on smaller libraries and break as the library grows, since more titles means more chances for a false match.
-- **`TV Shows`**: not currently supported. Writing videos and metadata in a way that is compatible with TV Shows libraries is on our roadmap but is not supported yet.
+- **`TV shows`**: for TV shows folders only, where channels are saved as TV shows. See [TV Shows](#tv-shows).
 
 ### Step 2: Add Media Folders
 
@@ -50,6 +52,8 @@ Configure folder settings:
    - `/path/to/youtube/__kids`
    - `/path/to/youtube/__music`
    - `/path/to/youtube` (all content)
+
+A new Videos folder (added with **Add folder** on Settings > Library folders, or with **Add Subfolder**) has no directory on disk until Youtarr saves something into it (its first download, or the downloads of a channel you move into it), so add it to the library after that.
 
 ### Step 3: Configure Library Settings
 
@@ -62,16 +66,72 @@ In the library configuration:
 **Metadata savers**:
 - **Disable**: Nfo ("Save metadata to NFO")
 
-> **Warning**: Do NOT enable Emby's NFO metadata saver. Youtarr generates and maintains the `.nfo` file for every video it downloads. If the saver is enabled, Emby will update and overwrite those files with its own data (for example, incorrectly guessed season/episode tags), which can cause problems for your library.
+> **Warning**: Do NOT enable Emby's Nfo metadata saver. Youtarr generates and maintains the `.nfo` file for every video it downloads. If the saver is enabled, Emby will update and overwrite those files with its own data (for example, incorrectly guessed season/episode tags), which can cause problems for your library.
 
 **Image fetchers**:
 - **Local Images** (enable)
 - Disable all internet image providers
 
 **Advanced Settings**:
-- **Save artwork and metadata into media folders**: No (see the NFO saver warning above)
+- **Save artwork and metadata into media folders**: No (see the Nfo saver warning above)
 - **Prefer embedded metadata**: Yes
 - **Enable real-time monitoring**: Optional
+
+## TV Shows
+
+A channel saved in a TV shows folder is stored as a TV show: a show folder, a `Season YYYY` folder per year, and episodes named `SYYYYEMMDDHHMM - Title [id].ext`, for example `__TV Shows/<Show>/Season 2026/S2026E09281530 - Title [id].mp4`. The episode number is the upload's month, day, hour and minute (UTC). Youtarr also writes `tvshow.nfo` in the show folder and an `.nfo` file for every episode.
+
+In Youtarr, create a TV shows folder (Settings > Library folders > Add TV shows folder, or Channel Settings > TV Show) and switch a channel to it in Channel Settings > TV Show. A channel that already has downloaded videos moves them when it switches; you review the move first (see [Moving Existing Downloads](../USAGE_GUIDE.md#moving-existing-downloads)).
+
+### Library setup
+
+Youtarr does not create Emby libraries, so this step is yours. Until the library exists, episodes download but do not appear in Emby.
+
+In Emby, go to Settings (gear icon) > Emby Server > Library and click **New Library**:
+
+1. **Content type**: `TV shows`. Do not use `Mixed content`.
+2. **Folders**: click **Add** and pick the TV shows folder itself, for example `Q:\Youtube\__TV Shows`. Use the path as Emby sees it.
+3. **Metadata Readers**: leave Nfo on (the default).
+4. **Metadata Savers**: leave Nfo off (the default).
+5. **Metadata Downloaders**: turn all off, for every type listed (Series, Season and Episode).
+6. **Image Fetchers**: turn TheTVDB, FanArt, TheMovieDb and The Open Movie Database off, for every type listed.
+
+Image Capture can stay on. Everything else keeps its default.
+
+**Note:** Do NOT enable Emby's Nfo metadata saver. Emby would rewrite the `.nfo` files Youtarr maintains.
+
+To have Emby pick up files already on disk, right-click the library card and choose **Scan Library Files**.
+
+If you limit Youtarr to some libraries with **Video Library IDs** (Settings > Emby), the TV library must be in that list. Otherwise new episodes wait for Emby's own scan. Leave the list empty and Youtarr refreshes every library.
+
+### Season names
+
+[Shows inside a channel](../USAGE_GUIDE.md#shows-inside-a-channel) are show folders in the channel's TV shows folder, so the TV shows library you already have shows them. Seasons you name in Youtarr are written to the show's `tvshow.nfo` and to `season.nfo` in the season folder, and Emby shows them with the library settings above. Emby's metadata refresh lags its file scan: right after the first scan a named season can still read "Season 2", and in Youtarr's test the name showed after a second scan a minute later.
+
+### One library per folder
+
+Emby shows a folder in one library only. A TV shows library for `__TV Shows` therefore stays empty while another library, for example a Movies library on your whole downloads folder, includes it.
+
+To fix that, edit the other library: add your Videos folders one by one, then remove the downloads folder. Add first: that way the videos never drop out of Emby, and their watch state stays. Then scan the TV library.
+
+### Checking your setup
+
+Settings > Library folders checks each connected server and lists what is missing or wrong for every folder: no library yet, a library of the wrong type, the Nfo saver on, online metadata downloaders on, a library that covers the folder from above, or a TV library missing from Video Library IDs. Channel Settings > TV Show shows the same checks for the channel's folder.
+
+### After a main folder move
+
+If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). After a move that also added a TV shows folder, an Emby library on your whole downloads folder has to show your Videos folders instead, or the new TV shows library stays empty (see [One library per folder](#one-library-per-folder)). A move without a TV shows folder needs no change to that library: it still shows the videos. Either way, a library pointed at one channel's folder inside the downloads folder needs that folder's new place in the Videos folder.
+
+After a move with a TV shows folder, do these steps once the move has finished. The move's result lists them with your library's name and the paths as Emby sees them, each with a copy button:
+
+1. In Emby: Settings > Library, your library > Edit. Add every Videos folder, the one the move went into first (`__Videos` unless you named another; for example `Q:\Youtube\__Videos` and `Q:\Youtube\__kids`), then remove the downloads folder itself (`Q:\Youtube`).
+2. Create the TV shows library for the new TV shows folder, as in the TV Shows library setup above.
+
+The result marks the library edit **To do** or **Done**; **Check again** asks Emby again. When an edit turns Done, Youtarr asks Emby to scan. If videos do not show up, right-click the library card and choose **Scan Library Files**.
+
+### Watch state after a move
+
+Emby shows every moved file as a new, unwatched item, also when the file stays inside one library (the main folder move with one library on your whole downloads folder). Once Emby has scanned the moved files, Youtarr restores the played state and resume position of every user whose watch status it syncs. Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync, and gives up after 14 days. Narrowing a library afterwards keeps the watch state of the videos it still shows. See [Watch state after a move](../USAGE_GUIDE.md#watch-state-after-a-move).
 
 ## Metadata Configuration
 
@@ -127,7 +187,7 @@ Once connected, open a playlist in Youtarr and turn on its Emby sync chip. See [
 
 Connecting Emby also makes new downloads show up sooner: whenever a download job adds videos, Youtarr asks Emby to refresh its libraries (once per job), so you don't have to wait for real-time monitoring or the next scheduled scan. Real-time monitoring often misses changes on network shares and Docker bind mounts. A failed refresh is only logged as a warning; the download itself is unaffected.
 
-Connecting Emby also enables watch status sync: Youtarr periodically pulls per-video watch state (played, percent watched, last watched) for every user on the server and shows it as Watched chips and filters on its listing pages. It's one-way; Youtarr never marks anything watched on Emby. Emby decides when a video counts as played: edit the library and set **Max resume percentage**; stop after that point and the title counts as fully played. Settings live under **Settings -> Watch Status**; see [Track Watch Status from Media Servers](../USAGE_GUIDE.md#track-watch-status-from-media-servers).
+Connecting Emby also enables watch status sync: Youtarr periodically pulls per-video watch state (played, percent watched, last watched) for every user on the server and shows it as Watched chips and filters on its listing pages. Youtarr only reads it, except after a move of your downloads, when it restores the watch state of the moved videos (see [Watch state after a move](#watch-state-after-a-move)). Emby decides when a video counts as played: edit the library and set **Max resume percentage**; stop after that point and the title counts as fully played. Settings live under **Settings -> Watch Status**; see [Track Watch Status from Media Servers](../USAGE_GUIDE.md#track-watch-status-from-media-servers).
 
 ### Visibility
 
@@ -197,11 +257,11 @@ Configure in Advanced settings:
 
 **Metadata Settings**:
 - **Prefer local metadata**: Yes
-- **Save metadata within media folders**: No (Emby would overwrite Youtarr's `.nfo` files; see the NFO saver warning in [Library Setup](#library-setup))
+- **Save metadata within media folders**: No (Emby would overwrite Youtarr's `.nfo` files; see the Nfo saver warning in [Library Setup](#library-setup))
 - **Save subtitles within media folders**: Yes (if using)
 
 **Image Settings**:
-- **Save artwork within media folders**: No (see the NFO saver warning in [Library Setup](#library-setup))
+- **Save artwork within media folders**: No (see the Nfo saver warning in [Library Setup](#library-setup))
 - **Download images in advance**: Your preference
 - **Enable thumbnail generation**: Optional
 
@@ -276,6 +336,14 @@ Configure in Advanced settings:
    ```
 3. For Docker: Verify volume permissions
 4. Check SELinux/AppArmor if applicable
+
+### TV Library Is Empty
+
+**Problem**: A TV shows library for a TV shows folder has nothing in it, while the episodes appear in another library
+
+**Cause**: Another library includes the TV shows folder, usually a library on the whole downloads folder. Emby shows a folder in one library only.
+
+**Solution**: Edit the other library: add your Videos folders one by one, then remove the downloads folder, then scan. See [One library per folder](#one-library-per-folder).
 
 ### Duplicate Entries
 

@@ -33,14 +33,15 @@ For multi-part requests (e.g., "review this PR AND explain WebSocket handling"),
 ### Backend (`server/`)
 
 - `server.js` is the Express entry point, `db.js` the Sequelize setup, `logger.js` the Pino logger (request correlation; file transport and log scrubber in `logging/`).
-- `routes/`: one file per API area (auth, channels, videos, videoDetail, videoSearch, videoTrash, channelSearch, config, jobs, plex, setup, subscriptions, apikeys, ytdlpOptions, health, status, maintenance, playlists, playlistSubscribeSettings, mediaServers, subfolders, schedules, logs, feeds, arrBridge, arrBridgeSettings, youtubeApiKey, externalApi, externalRequests; `runNowResponse` and `overrideSettingsValidator` are helpers). Every file is a dependency-injection factory wired in `routes/index.js`; `middleware/` holds the External API auth.
-- `models/`: Sequelize models (apikey, apikeychannelgrant, arrbridgegrab, arrbridgesearch, channel, channelvideo, externalapiusagebucket, externalrequest, job, jobvideo, jobvideodownload, mediaserveruser, playlist, playlistsyncstate, playlistvideo, scheduledtaskrun, session, subfolder, video, videowatchstatus, watchstatussynccursor).
+- `routes/`: one file per API area (auth, channels, videos, videoDetail, videoSearch, videoTrash, channelSearch, config, jobs, plex, setup, subscriptions, apikeys, ytdlpOptions, health, status, maintenance, playlists, playlistSubscribeSettings, mediaServers, subfolders, libraryFolders, schedules, logs, feeds, arrBridge, arrBridgeSettings, youtubeApiKey, externalApi, externalRequests, tvShows, tvTitleShows, tvReorganize; `runNowResponse` and `overrideSettingsValidator` are helpers). Every file is a dependency-injection factory wired in `routes/index.js`; `middleware/` holds the External API auth.
+- `models/`: Sequelize models (apikey, apikeychannelgrant, arrbridgegrab, arrbridgesearch, channel, channelvideo, episodeconflict, externalapiusagebucket, externalrequest, job, jobvideo, jobvideodownload, mediaserveruser, playlist, playlistsyncstate, playlistvideo, reorganizerun, scheduledtaskrun, session, subfolder, tvshow, tvshowpattern, tvshowseason, video, videoclassification, videomembersaccess, videowatchstatus, watchstatushold, watchstatussynccursor).
 - `modules/`: class-based singletons holding the business logic, by area:
   - Downloads: `downloadModule`, `jobModule` (facade over `modules/job/`: registry, queue, lifecycle, persistence, restart recovery, legacy jobs.json migration, archive backfill), `modules/download/` (yt-dlp command builder, executor, progress monitor, finalizer, run tracker, retry and diagnosis helpers), `ytdlpModule`, cookie handling, `membersAccess` + `membersAccessState` (members-only access per cookie file), `storageGuard`, `archiveModule`, `modules/filenamePreview/` (filename template preview), `modules/constants/` (shared constants).
   - Channels: `channelModule` (facade) over `modules/channel/`, `channelSettingsModule`, `channelDownloadAllModule`, `channelSearchModule`, `titleFilterRegex`, `modules/subscriptionImport/`.
   - Playlists: `playlistModule`, `playlistDownloadModule`, `m3uGenerator`, `playlistOutputRefresh`.
-  - Videos and the library: `videosModule`, `videoMetadataModule`, `videoSearchModule`, `videoDeletionModule`, `videoTrashModule`, `videoRemovalState`, `libraryRootCheck`, the rescan (`rescanRowUpdate`, `videoRowGuard`, `rescanMissingGate`), the info.json cache (`infoJsonSlimmer`, `infoJsonCachePruner`), `subfolderModule`, `modules/filesystem/` (path and file abstraction; the sub-module aggregator pattern to copy).
-  - Media servers: `plexModule`, `nfoGenerator`, `modules/mediaServers/` (adapter registry, playlist sync, watch status sync).
+  - Videos and the library: `videosModule`, `videoMetadataModule`, `videoSearchModule`, `videoDeletionModule`, `videoTrashModule`, `videoRemovalState`, `libraryRootCheck`, the rescan (`rescanRowUpdate`, `videoRowGuard`, `rescanMissingGate`), the info.json cache (`infoJsonSlimmer`, `infoJsonCachePruner`), `subfolderModule`, `modules/tvShows/` (folder layouts and folder-choice rules, routing of a downloaded video, channel shows and episode placement, episode naming and numbering, TV NFO files, and shows inside a channel: title patterns, numbering, duplicates), `modules/filesystem/` (path and file abstraction; the sub-module aggregator pattern to copy).
+  - Moving downloads: `modules/reorganize/` (the move lock, run records, the per-video and whole-folder moves of a channel switching between Videos and TV show, the moves a change to a channel's shows needs, the main folder move into a Videos folder).
+  - Media servers: `plexModule`, `nfoGenerator`, `modules/mediaServers/` (adapter registry, playlist sync, watch status sync, the library check that reads each server's libraries for the Library folders page).
   - Scheduling: `scheduleConfig`, `scheduledTaskManager`, `scheduledTaskRuns`, `cronJobs`.
   - Runtime: `configModule`, `webSocketServer` + `webSocketAuth`, `messageEmitter`, `databaseSocket`, `databaseHealthModule`, `sessionAuth`, `apiKeyModule`, `logLevelSync`, `logFilesModule`.
   - Notifications: `notificationModule`, `modules/notifications/` (service registry, formatters, senders).
@@ -54,7 +55,7 @@ For multi-part requests (e.g., "review this PR AND explain WebSocket handling"),
 ### Frontend (`client/src/`)
 
 - `App.tsx`: routing plus the global `fetch()` override and axios response interceptor that turn a 503 `requiresDbFix` response into the database error overlay.
-- `components/`: one directory per feature (`Subscriptions/`, `ChannelPage/`, `PlaylistPage/`, `VideosPage/`, `FindVideos/`, `FindChannels/`, `DownloadManager/`, `SubscriptionImport/`, `Settings/` + `Configuration/`, `ExternalRequests/`); `components/shared/` for cross-feature pieces (`VideoModal/`, `DeleteVideosDialog`, `AddChannelDialog`); `components/ui/` for theme-neutral primitives; `components/layout/` for the app shell and nav.
+- `components/`: one directory per feature (`Subscriptions/`, `ChannelPage/`, `PlaylistPage/`, `VideosPage/`, `FindVideos/`, `FindChannels/`, `DownloadManager/`, `SubscriptionImport/`, `Settings/` + `Configuration/`, `LibraryFolders/`, `ExternalRequests/`); `components/shared/` for cross-feature pieces (`VideoModal/`, `DeleteVideosDialog`, `AddChannelDialog`); `components/ui/` for theme-neutral primitives; `components/layout/` for the app shell and nav.
 - `hooks/`, `contexts/`, `providers/` (auth token, WebSocket, theme, video activity), `themes/` (the `ALL_THEMES` registry), `config/` (the `CONFIG_FIELDS` registry), `types/`, `utils/`.
 
 ### Database
@@ -83,6 +84,9 @@ Each file loads on its own when you Read, Edit or Write a matching file. A diff 
 - `media-servers.md`: Plex, Jellyfin and Emby playlist and watch status sync.
 - `videos.md`: rescan, library repair, deleted vs. missing, trash, auto-removal, info.json cache.
 - `video-search.md`: Find Videos search, local status, single-video lookup.
+- `library-folders.md`: library folder layouts (Videos or TV shows) and the folder-choice rules.
+- `title-shows.md`: shows inside a TV channel (title shows): patterns, numbering, duplicates, the show-only switch.
+- `reorganize.md`: moving downloads (channel switches, show changes, the main folder move), the move lock, runs, watch state holds.
 - `scheduling.md`: cron expressions, task manager, run history, Scheduling page.
 - `server-runtime.md`: process, DNS and database sockets, logging, WebSocket, sessions.
 - `settings-config.md`: config.json, `/updateconfig`, Settings pages.
@@ -142,7 +146,7 @@ npm run lint:ts                                               # TypeScript typec
 
 `./scripts/build-dev.sh` then `./scripts/start-dev.sh` run `docker-compose.dev.yml`: containers `youtarr-dev` and `youtarr-db-dev`, app on host port 3087.
 
-- `server/` and `migrations/` are bind-mounted and `node --watch` restarts the server on code changes; run a new migration with `docker restart youtarr-dev`. Client changes need a rebuild (the two scripts above), or the Vite dev server on port 3000.
+- `server/` and `migrations/` are bind-mounted, but nothing reloads on save (the image's entrypoint ignores the Compose `node --watch` command): run `docker restart youtarr-dev` after a server change and to run a new migration. Client changes need a rebuild (the two scripts above), or the Vite dev server on port 3000.
 - Logs: `docker logs youtarr-dev`. Database: `docker exec youtarr-db-dev mysql -uroot -p123qweasd youtarr -e "<sql>"` (the default dev password; `DB_ROOT_PASSWORD` overrides it).
 - Run yt-dlp probes in the container (`docker exec youtarr-dev yt-dlp ...`): it has the version Youtarr actually runs, and a host install may differ.
 - `git commit` runs a pre-commit hook: lint, typecheck and both full test suites. Expect it to take minutes, and give the command a long timeout.

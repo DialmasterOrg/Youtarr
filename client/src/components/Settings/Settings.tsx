@@ -44,7 +44,9 @@ import { ConfigState, SnackbarState } from '../Configuration/types';
 import { validateConfig } from '../Configuration/utils/configValidation';
 import { FILENAME_PRESETS } from '../../utils/filenameTemplate/presets';
 import { validatePrefix } from '../../utils/filenameTemplate/validate';
-import { SETTINGS_PAGES, SettingsIndex } from './SettingsIndex';
+import { SettingsIndex } from './SettingsIndex';
+import { settingsHeading } from './settingsHeading';
+import LibraryFolders from '../LibraryFolders';
 import { MaintenanceSection } from './MaintenanceSection';
 import { AboutSection } from './AboutSection';
 import { SchedulingSection } from '../Configuration/sections/SchedulingSection';
@@ -68,6 +70,7 @@ export function Settings({ token, onRequestsNavLinkPreview }: SettingsProps) {
     isPlatformManaged,
     deploymentEnvironment,
     loggingStatus,
+    hasTvFolders,
     customArgsCheck,
     loading: isLoading,
     setConfig,
@@ -266,13 +269,7 @@ export function Settings({ token, onRequestsNavLinkPreview }: SettingsProps) {
     setHasUnsavedChanges(changed);
   }, [config, initialConfig]);
 
-  // null on the index itself
-  const subPageTitle = useMemo(() => {
-    if (location.pathname === '/settings') return null;
-    const suffix = location.pathname.replace('/settings/', '');
-    const page = SETTINGS_PAGES.find((entry) => entry.key === suffix);
-    return page?.title || suffix;
-  }, [location.pathname]);
+  const heading = settingsHeading(location.pathname);
 
   return (
     <div>
@@ -299,21 +296,23 @@ export function Settings({ token, onRequestsNavLinkPreview }: SettingsProps) {
         onClose={() => setChannelApplyTarget(null)}
       />
 
-      <div style={{ marginBottom: 16 }}>
-        <Typography variant="h5" style={{ fontWeight: 800 }}>
-          {subPageTitle === null ? 'Settings' : (
-            <>
-              <RouterLink to="/settings" className="hover:underline">Settings</RouterLink> / {subPageTitle}
-            </>
-          )}
-        </Typography>
-      </div>
+      {heading && (
+        <div style={{ marginBottom: 16 }}>
+          <Typography variant="h5" style={{ fontWeight: 800 }}>
+            {heading.subPage === null ? 'Settings' : (
+              <>
+                <RouterLink to="/settings" className="hover:underline">Settings</RouterLink> / {heading.subPage}
+              </>
+            )}
+          </Typography>
+        </div>
+      )}
 
       {isLoading ? (
         <ConfigurationSkeleton compact />
       ) : (
         <Routes>
-          <Route index element={<SettingsIndex />} />
+          <Route index element={<SettingsIndex token={token} hasTvFolders={hasTvFolders} />} />
           <Route
             path="core"
             element={
@@ -325,6 +324,19 @@ export function Settings({ token, onRequestsNavLinkPreview }: SettingsProps) {
                 token={token}
                 filenameTemplateSaveRequirement={filenameTemplateSaveRequirement}
                 onFilenameTemplatePreviewSuccess={handleFilenameTemplatePreviewSuccess}
+              />
+            }
+          />
+          <Route
+            path="library/*"
+            element={
+              <LibraryFolders
+                token={token}
+                config={config}
+                isPlatformManaged={isPlatformManaged}
+                deploymentEnvironment={deploymentEnvironment}
+                plexLibraries={plexLibraries}
+                setSnackbar={setSnackbar}
               />
             }
           />

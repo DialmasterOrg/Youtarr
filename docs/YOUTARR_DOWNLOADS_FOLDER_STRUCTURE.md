@@ -20,19 +20,19 @@ is also used for manually downloaded files from channels that are not set up in 
 
 ```
 <YOUTUBE_OUTPUT_DIR>/
-├── Channel Name/
-│   ├── poster.jpg                               # Channel poster
-│   ├── backdrop.jpg                             # Optional; written from the channel banner when "Backdrop images" is on
-│   ├── Channel Name.m3u                         # Optional; written when the channel's "Generate channel playlist file" setting is on
-│   ├── Channel Name (MP3).m3u                   # Video + MP3 channels only: the same setting's list of the MP3s
-│   └── Channel - Title - id/
-│       ├── Channel - Title [id].mp4             # Video file
-│       ├── Channel - Title [id].nfo             # Video metadata
-│       ├── Channel - Title [id].[lang].srt      # Subtitle file(s)
-│       ├── Channel - Title [id].jpg             # Video thumbnail
-│       ├── Channel - Title [id]-fanart.jpg      # Optional; written when "Video fanart" is on
-│       └── Channel - Title [id]-backdrop.jpg    # Optional; written when "Backdrop images" is on
-├── Another Channel/
+|-- Channel Name/
+|   |-- poster.jpg                               # Channel poster
+|   |-- backdrop.jpg                             # Optional; written from the channel banner when "Backdrop images" is on
+|   |-- Channel Name.m3u                         # Optional; written when the channel's "Generate channel playlist file" setting is on
+|   |-- Channel Name (MP3).m3u                   # Video + MP3 channels only: the same setting's list of the MP3s
+|   `-- Channel - Title - id/
+|       |-- Channel - Title [id].mp4             # Video file
+|       |-- Channel - Title [id].nfo             # Video metadata
+|       |-- Channel - Title [id].[lang].srt      # Subtitle file(s)
+|       |-- Channel - Title [id].jpg             # Video thumbnail
+|       |-- Channel - Title [id]-fanart.jpg      # Optional; written when "Video fanart" is on
+|       `-- Channel - Title [id]-backdrop.jpg    # Optional; written when "Backdrop images" is on
+|-- Another Channel/
 ```
 
 The optional artwork and `.m3u` files follow the channel wherever it lives; they are written the same way in the subfolder and flat layouts below.
@@ -41,20 +41,20 @@ The optional artwork and `.m3u` files follow the channel wherever it lives; they
 
 ```
 YouTube Downloads/
-├── __Kids/                                        # Kids subfolder
-│   └── Channel Name/
-│       ├── poster.jpg                             # Channel poster
-│       ├── Channel Name.m3u                       # Optional channel playlist file
-│       └── Channel - Title - id/
-│           ├── Channel - Title [id].mp4           # Video file
-│           ├── Channel - Title [id].nfo           # Video metadata
-│           ├── Channel - Title [id].[lang].srt    # Subtitle file
-│           └── Channel - Title [id].jpg           # Video thumbnail
-├── __Music/                                       # Music subfolder
-│   └── Music Channel/
-│       └── [videos]
-└── Regular Channel/                               # Channel with no subfolder setting
-    └── [videos]
+|-- __Kids/                                        # Kids subfolder
+|   `-- Channel Name/
+|       |-- poster.jpg                             # Channel poster
+|       |-- Channel Name.m3u                       # Optional channel playlist file
+|       `-- Channel - Title - id/
+|           |-- Channel - Title [id].mp4           # Video file
+|           |-- Channel - Title [id].nfo           # Video metadata
+|           |-- Channel - Title [id].[lang].srt    # Subtitle file
+|           `-- Channel - Title [id].jpg           # Video thumbnail
+|-- __Music/                                       # Music subfolder
+|   `-- Music Channel/
+|       `-- [videos]
+`-- Regular Channel/                               # Channel with no subfolder setting
+    `-- [videos]
 ```
 
 ## Layout For Channels with Flat File Structure (No Video Subfolders)
@@ -67,32 +67,60 @@ You can use a flat file structure, where video files are placed directly in the 
 
 ```
 <YOUTUBE_OUTPUT_DIR>/
-├── Channel Name/
-│   ├── poster.jpg                             # Channel poster
-│   ├── Channel Name.m3u                       # Optional channel playlist file
-│   ├── Channel - Title [id].mp4               # Video file
-│   ├── Channel - Title [id].nfo               # Video metadata
-│   ├── Channel - Title [id].[lang].srt        # Subtitle file(s)
-│   ├── Channel - Title [id].jpg               # Video thumbnail
-│   ├── Channel - Another Title [id].mp4
-│   ├── Channel - Another Title [id].nfo
-│   ├── Channel - Another Title [id].[lang].srt
-│   └── Channel - Another Title [id].jpg
+|-- Channel Name/
+|   |-- poster.jpg                             # Channel poster
+|   |-- Channel Name.m3u                       # Optional channel playlist file
+|   |-- Channel - Title [id].mp4               # Video file
+|   |-- Channel - Title [id].nfo               # Video metadata
+|   |-- Channel - Title [id].[lang].srt        # Subtitle file(s)
+|   |-- Channel - Title [id].jpg               # Video thumbnail
+|   |-- Channel - Another Title [id].mp4
+|   |-- Channel - Another Title [id].nfo
+|   |-- Channel - Another Title [id].[lang].srt
+|   `-- Channel - Another Title [id].jpg
 ```
 
 This also works in combination with subfolder settings:
 
 ```
 YouTube Downloads/
-├── __Kids/
-│   └── Channel Name/                              # Flat structure + subfolder
-│       ├── poster.jpg
-│       ├── Channel Name.m3u
-│       ├── Channel - Title [id].mp4
-│       ├── Channel - Title [id].nfo
-│       ├── Channel - Title [id].[lang].srt
-│       └── Channel - Title [id].jpg
+|-- __Kids/
+|   `-- Channel Name/                              # Flat structure + subfolder
+|       |-- poster.jpg
+|       |-- Channel Name.m3u
+|       |-- Channel - Title [id].mp4
+|       |-- Channel - Title [id].nfo
+|       |-- Channel - Title [id].[lang].srt
+|       `-- Channel - Title [id].jpg
 ```
+
+## Layout For TV Shows Folders
+
+A channel saved as a TV show is a show folder inside a TV shows folder, with a season folder per upload year and episodes numbered by upload time. Its [shows inside the channel](USAGE_GUIDE.md#shows-inside-a-channel) are show folders of their own, next to it in the same TV shows folder, numbered the way the video titles number them:
+
+```
+<YOUTUBE_OUTPUT_DIR>/
+`-- __TV Shows/                                    # A TV shows folder
+    |-- Grian/                                     # The channel's own show
+    |   |-- tvshow.nfo                             # Show metadata
+    |   |-- poster.jpg                             # Channel poster
+    |   `-- Season 2026/
+    |       |-- S2026E09281530 - Title [id].mp4    # Season = upload year, episode = upload month, day, hour, minute (UTC)
+    |       `-- S2026E09281530 - Title [id].nfo    # Episode metadata
+    `-- Hermitcraft/                               # A show inside the Grian channel
+        |-- tvshow.nfo                             # Show metadata and season names
+        |-- Season 10/
+        |   |-- season.nfo                         # Only for a named season
+        |   |-- S10E05 - Episode title [id].mp4    # Season and episode from the title
+        |   `-- S10E05 - Episode title [id].nfo
+        `-- Season 11/
+            `-- S11E01 - Episode title [id].mp4
+```
+
+- Episodes sit directly in their season folder, as `SNNENN - <title> [id].<ext>`, with season and episode numbers of at least two digits (`S01E05`, `S01E100`; `Season 00` for season 0). A show numbered by upload year or upload time uses the year as its season (`Season 2026`) and, for upload-time episodes, the same eight-digit episode numbers as the channel's own show.
+- The title in an episode's file name is the episode title the show's pattern takes from the video title, else the whole video title, cut to 64 bytes.
+- `season.nfo` is written only for a season you named; the names are also in the show's `tvshow.nfo`.
+- Videos that no show takes stay in the channel's own show.
 
 ## The `__playlists__` Folder
 
@@ -100,13 +128,13 @@ If you subscribe to any YouTube playlists, Youtarr creates a `__playlists__` fol
 
 ```
 <YOUTUBE_OUTPUT_DIR>/
-├── __playlists__/
-│   ├── .ignore                                # Marker so Jellyfin/Emby skip this folder during library scans
-│   ├── My Favorite Talks.m3u
-│   ├── Workout Mix.m3u                        # A Video + MP3 playlist: the videos
-│   └── Workout Mix (MP3).m3u                  # ...and its MP3s
-├── Channel Name/
-│   └── [videos]
+|-- __playlists__/
+|   |-- .ignore                                # Marker so Jellyfin/Emby skip this folder during library scans
+|   |-- My Favorite Talks.m3u
+|   |-- Workout Mix.m3u                        # A Video + MP3 playlist: the videos
+|   `-- Workout Mix (MP3).m3u                  # ...and its MP3s
+|-- Channel Name/
+|   `-- [videos]
 ```
 
 The `.m3u` files use relative paths, so they keep working if you move your library to a different location. Each one lists only the items you've actually downloaded, in playlist order (for MP3 Only playlists the entries are the MP3 files). A Video + MP3 playlist gets a second file, `<playlist title> (MP3).m3u`, with the MP3s, while its regular `.m3u` lists the videos; see [Playlist files](USAGE_GUIDE.md#playlist-files-m3u). The empty `.ignore` file is deliberate: it keeps Jellyfin and Emby from auto-importing every playlist during library scans.

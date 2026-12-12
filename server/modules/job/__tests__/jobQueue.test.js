@@ -64,6 +64,27 @@ describe('jobQueue', () => {
 
     });
 
+    test('runs the before-next-job listeners before starting the next job', async () => {
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', action: () => { order.push('job'); } } });
+
+      await jobQueue.startNextJob();
+
+      expect(order).toEqual(['listener', 'job']);
+    });
+
+    test('starts the next job when a before-next-job listener fails', async () => {
+      const mockAction = jest.fn();
+      jobQueue.onBeforeNextJob(async () => { throw new Error('archive busy'); });
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', action: mockAction } });
+
+      await jobQueue.startNextJob();
+
+      expect(mockAction).toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith({ err: expect.any(Error) }, 'Before-next-job listener failed');
+    });
+
     test('starts nothing and changes no job when none is pending', async () => {
       jobLifecycle.updateJob = jest.fn();
       jobRegistry.replaceAll({
@@ -340,6 +361,73 @@ describe('jobQueue', () => {
       );
     });
 
+    // Title shows write complete.list between jobs, and a channel job counts
+    // archive lines from its start: pending writes land first.
+    test('finishes the before-next-job work before a new job starts In Progress', async () => {
+      jobRegistry.replaceAll({});
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobLifecycle.addJob.mockImplementation(async (job) => { order.push(job.status); return 'new-job-id'; });
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(order).toEqual(['listener', 'In Progress']);
+    });
+
+    test('finishes the before-next-job work before a queued job flips to In Progress', async () => {
+      jobRegistry.replaceAll({});
+      const order = [];
+      jobQueue.onBeforeNextJob(async () => { order.push('listener'); });
+      jobLifecycle.updateJob.mockImplementation(async (id, values) => { order.push(values.status); });
+
+      await jobQueue.addOrUpdateJob({ id: 'next-job', jobType: 'download' }, true);
+
+      expect(order).toEqual(['listener', 'In Progress']);
+    });
+
+    test('queues a new job when another started while the before-next-job work ran', async () => {
+      jobRegistry.replaceAll({});
+      jobQueue.onBeforeNextJob(async () => { jobRegistry.replaceAll({ other: { status: 'In Progress' } }); });
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending' }));
+    });
+
+    test('adds the job when a before-next-job listener fails', async () => {
+      jobRegistry.replaceAll({});
+      jobQueue.onBeforeNextJob(async () => { throw new Error('archive busy'); });
+
+      const result = await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'In Progress' }));
+      expect(result).toBe('new-job-id');
+    });
+
+    test('queues a job behind one In Progress without running the before-next-job work', async () => {
+      jobRegistry.replaceAll({ 'existing-job': { status: 'In Progress' } });
+      const listener = jest.fn().mockResolvedValue();
+      jobQueue.onBeforeNextJob(listener);
+
+      await jobQueue.addOrUpdateJob({ jobType: 'download' });
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(expect.objectContaining({ status: 'Pending' }));
+    });
+
+    // Without a listener nothing is awaited before the check-and-set, so two
+    // callers can never both read an idle queue.
+    test('with no before-next-job listener, marks a new job In Progress before it first yields', async () => {
+      jobRegistry.replaceAll({});
+      const jobData = { jobType: 'download' };
+
+      const added = jobQueue.addOrUpdateJob(jobData);
+      const statusBeforeYield = jobData.status;
+      await added;
+
+      expect(statusBeforeYield).toBe('In Progress');
+    });
+
     test('should not emit jobsUpdated when next job cannot start', async () => {
       jobRegistry.replaceAll({
         'existing-job': { status: 'In Progress' }
@@ -355,6 +443,125 @@ describe('jobQueue', () => {
         'jobsUpdated',
         expect.anything()
       );
+    });
+  });
+
+  describe('while downloads are being moved', () => {
+    let reorganizeLock;
+    let token;
+
+    beforeEach(() => {
+      jobRegistry = require('../jobRegistry');
+      jobLifecycle = require('../jobLifecycle');
+      jobQueue = require('../jobQueue');
+      reorganizeLock = require('../../reorganize/reorganizeLock');
+      jobQueue.listenForReorganizeEnd();
+      token = reorganizeLock.acquire({ label: 'Chan' });
+    });
+
+    afterEach(() => {
+      reorganizeLock.release(token);
+    });
+
+    test('startNextJob starts nothing', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction } });
+
+      await jobQueue.startNextJob();
+
+      expect(mockAction).not.toHaveBeenCalled();
+    });
+
+    test('a new download job is added Pending though nothing is In Progress', async () => {
+      jobLifecycle.addJob = jest.fn().mockResolvedValue('new-job-id');
+      jobRegistry.replaceAll({});
+
+      await jobQueue.addOrUpdateJob({ jobType: 'Manually Added Urls' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(
+        expect.objectContaining({ jobType: 'Manually Added Urls', status: 'Pending' })
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        { jobType: 'Manually Added Urls' }, 'Downloads are being moved. Adding job to the queue until the move finishes'
+      );
+      expect(logger.info).not.toHaveBeenCalledWith(expect.anything(), 'A job is already in progress. Adding job to the queue');
+    });
+
+    test('a queued download job is not flipped to In Progress', async () => {
+      jobLifecycle.updateJob = jest.fn();
+      jobRegistry.replaceAll({ 'next-job': { status: 'Pending', jobType: 'Channel Downloads' } });
+
+      const result = await jobQueue.addOrUpdateJob({ id: 'next-job', jobType: 'Channel Downloads' }, true);
+
+      expect(jobLifecycle.updateJob).not.toHaveBeenCalled();
+      expect(result).toBeUndefined();
+    });
+
+    test('a job that is not a download is not held', async () => {
+      jobLifecycle.addJob = jest.fn().mockResolvedValue('import-id');
+      jobRegistry.replaceAll({});
+
+      await jobQueue.addOrUpdateJob({ jobType: 'Import Subscriptions' });
+
+      expect(jobLifecycle.addJob).toHaveBeenCalledWith(
+        expect.objectContaining({ jobType: 'Import Subscriptions', status: 'In Progress' })
+      );
+    });
+
+    test('the end of the move starts the held job', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({ 'job-1': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction } });
+
+      reorganizeLock.release(token);
+      for (let tick = 0; tick < 5 && mockAction.mock.calls.length === 0; tick += 1) {
+        await new Promise(setImmediate);
+      }
+
+      expect(mockAction).toHaveBeenCalledTimes(1);
+    });
+
+    test('the end of the move starts nothing while a job runs', async () => {
+      const mockAction = jest.fn();
+      jobRegistry.replaceAll({
+        'job-1': { status: 'In Progress', jobType: 'Import Subscriptions' },
+        'job-2': { status: 'Pending', jobType: 'Channel Downloads', action: mockAction },
+      });
+
+      reorganizeLock.release(token);
+      await new Promise(setImmediate);
+
+      expect(mockAction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('hasPendingDownloadJobs', () => {
+    beforeEach(() => {
+      jobRegistry = require('../jobRegistry');
+      jobQueue = require('../jobQueue');
+    });
+
+    test('is true while a download job waits in the queue', () => {
+      jobRegistry.replaceAll({
+        'job-1': { status: 'Complete', jobType: 'Channel Downloads' },
+        'job-2': { status: 'Pending', jobType: 'Manually Added Urls' },
+      });
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(true);
+    });
+
+    test('is false when the only queued job is not a download', () => {
+      jobRegistry.replaceAll({
+        'job-1': { status: 'In Progress', jobType: 'Channel Downloads' },
+        'job-2': { status: 'Pending', jobType: 'Import Subscriptions' },
+      });
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(false);
+    });
+
+    test('is false with no jobs', () => {
+      jobRegistry.replaceAll({});
+
+      expect(jobQueue.hasPendingDownloadJobs()).toBe(false);
     });
   });
 });

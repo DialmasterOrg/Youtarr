@@ -17,6 +17,7 @@ import VideoMetadata from './components/VideoMetadata';
 import VideoActions from './components/VideoActions';
 import VideoTechnical from './components/VideoTechnical';
 import VideoWatchStatusSection from './components/VideoWatchStatusSection';
+import VideoEpisodeSection from './components/VideoEpisodeSection';
 import { useVideoMetadata } from './hooks/useVideoMetadata';
 import { useWatchStatus } from './hooks/useWatchStatus';
 import { useMembersAccessCheck } from './hooks/useMembersAccessCheck';
@@ -47,6 +48,8 @@ function VideoModal({
   onAvailabilityDetected,
   onPublishedDateDetected,
   allowIgnore,
+  tvChannel = false,
+  onEpisodeChanged,
 }: VideoModalProps) {
   const isMobile = useMediaQuery('(max-width: 599px)');
 
@@ -337,6 +340,15 @@ function VideoModal({
               loading={metadataLoading}
               onAddChannel={canAddChannel ? () => setAddChannelOpen(true) : undefined}
             />
+            {tvChannel && (
+              <VideoEpisodeSection
+                open={open}
+                token={token}
+                youtubeId={video.youtubeId}
+                title={video.title}
+                onChanged={onEpisodeChanged}
+              />
+            )}
             <VideoWatchStatusSection statuses={watchStatuses} />
             <VideoTechnical
               video={displayVideo}

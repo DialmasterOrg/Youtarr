@@ -9,6 +9,8 @@ const YtdlpCommandBuilder = require('./download/ytdlpCommandBuilder');
 const { spawnYtDlp } = require('./ytdlpProcess');
 const { toYoutubeUrl } = require('./youtubeUrlParser');
 const { buildChannelUrl, buildVideoThumbnailUrl } = require('./constants/youtube');
+const folderChoice = require('./tvShows/folderChoice');
+const { GLOBAL_DEFAULT_SENTINEL } = require('./filesystem/constants');
 
 // A bare playlist id, which yt-dlp accepts in place of a URL.
 const PLAYLIST_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -522,8 +524,12 @@ class PlaylistModule {
     // channel consistent with the playlist's settings dialog. The playlist's
     // download filters are not copied: a pattern written for one playlist would
     // silently block downloads if the channel is later subscribed to.
+    // A folder the playlist may no longer use (a TV folder from a restore or a
+    // hand edit, which would make this a TV channel nobody added) seeds the
+    // default folder instead.
+    const folderProblem = folderChoice.videosFolderProblem(playlist.default_sub_folder, { emptyMeans: 'main' });
     const seed = {
-      sub_folder: playlist.default_sub_folder,
+      sub_folder: folderProblem ? GLOBAL_DEFAULT_SENTINEL : playlist.default_sub_folder,
       video_quality: playlist.video_quality,
       audio_format: playlist.audio_format,
       default_rating: playlist.default_rating,

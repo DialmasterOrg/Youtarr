@@ -86,6 +86,7 @@ export interface PlatformManagedState {
   useTmpForDownloads: boolean;
   ytdlpUpdates: boolean;
   externalApiEnabled: boolean;
+  youtubeOutputDirectory?: boolean;
 }
 
 export interface DeploymentEnvironment {

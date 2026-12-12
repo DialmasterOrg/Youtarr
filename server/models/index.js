@@ -21,6 +21,13 @@ const ExternalApiUsageBucket = require('./externalapiusagebucket');
 const VideoMembersAccess = require('./videomembersaccess');
 const ArrBridgeGrab = require('./arrbridgegrab');
 const ArrBridgeSearch = require('./arrbridgesearch');
+const TvShow = require('./tvshow');
+const VideoClassification = require('./videoclassification');
+const ReorganizeRun = require('./reorganizerun');
+const WatchStatusHold = require('./watchstatushold');
+const TvShowPattern = require('./tvshowpattern');
+const TvShowSeason = require('./tvshowseason');
+const EpisodeConflict = require('./episodeconflict');
 
 Job.hasMany(JobVideo, { foreignKey: 'job_id', as: 'jobVideos' });
 Job.hasMany(JobVideoDownload, { foreignKey: 'job_id', as: 'jobVideoDownloads' });
@@ -40,6 +47,13 @@ PlaylistSyncState.belongsTo(Playlist, { foreignKey: 'playlist_id', targetKey: 'i
 
 Video.hasMany(VideoWatchStatus, { foreignKey: 'video_id', as: 'watchStatuses' });
 VideoWatchStatus.belongsTo(Video, { foreignKey: 'video_id', as: 'video' });
+
+TvShow.hasMany(VideoClassification, { foreignKey: 'show_id', as: 'classifications' });
+VideoClassification.belongsTo(TvShow, { foreignKey: 'show_id', as: 'show' });
+TvShow.hasMany(TvShowPattern, { foreignKey: 'show_id', as: 'patterns' });
+TvShowPattern.belongsTo(TvShow, { foreignKey: 'show_id', as: 'show' });
+TvShow.hasMany(TvShowSeason, { foreignKey: 'show_id', as: 'seasons' });
+TvShowSeason.belongsTo(TvShow, { foreignKey: 'show_id', as: 'show' });
 
 ApiKey.hasMany(ApiKeyChannelGrant, { foreignKey: 'api_key_id', as: 'channelGrants' });
 ApiKeyChannelGrant.belongsTo(ApiKey, { foreignKey: 'api_key_id', as: 'apiKey' });
@@ -79,4 +93,11 @@ module.exports = {
   VideoMembersAccess,
   ArrBridgeGrab,
   ArrBridgeSearch,
+  TvShow,
+  VideoClassification,
+  ReorganizeRun,
+  WatchStatusHold,
+  TvShowPattern,
+  TvShowSeason,
+  EpisodeConflict,
 };

@@ -134,7 +134,7 @@ Youtarr can mirror subscribed YouTube playlists into Plex, Jellyfin, and Emby as
 
 ## Watch Status Sync
 
-Youtarr can pull per-video, per-user watch status from Plex, Jellyfin, and Emby, show a Watched chip on its listing pages, and let you filter your library by watched state. The sync is one-way; nothing is written back to your servers. See [Track Watch Status from Media Servers](USAGE_GUIDE.md#track-watch-status-from-media-servers) for the workflow and the [Configuration Reference](CONFIG.md#watch-status-sync) for the config keys.
+Youtarr can pull per-video, per-user watch status from Plex, Jellyfin, and Emby, show a Watched chip on its listing pages, and let you filter your library by watched state. Youtarr only reads from your servers, except to restore watch state after it moves your downloads (see [Watch state after a move](USAGE_GUIDE.md#watch-state-after-a-move)). See [Track Watch Status from Media Servers](USAGE_GUIDE.md#track-watch-status-from-media-servers) for the workflow and the [Configuration Reference](CONFIG.md#watch-status-sync) for the config keys.
 
 ## Quick Start Guides
 

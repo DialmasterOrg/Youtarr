@@ -6,6 +6,7 @@ jest.mock('../../../logger');
 jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoModel());
 jest.mock('../../../models/video', () => mockFactories.mockVideoModel());
 jest.mock('../../mediaServers/watchStatusQueries', () => ({ getWatchedByMap: jest.fn() }));
+jest.mock('../../tvShows/episodeInfo', () => ({ getEpisodeInfoMap: jest.fn() }));
 jest.mock('../../../db', () => mockFactories.mockDb());
 jest.mock('../../fileCheckModule', () => mockFactories.mockFileCheckModule());
 
@@ -14,6 +15,7 @@ describe('channelVideoQuery', () => {
   let ChannelVideo;
   let watchStatusQueries;
   let fileCheckModule;
+  let episodeInfo;
 
   beforeEach(() => {
     jest.resetModules();
@@ -23,7 +25,47 @@ describe('channelVideoQuery', () => {
     watchStatusQueries = require('../../mediaServers/watchStatusQueries');
     watchStatusQueries.getWatchedByMap.mockResolvedValue(new Map());
     fileCheckModule = require('../../fileCheckModule');
+    episodeInfo = require('../../tvShows/episodeInfo');
+    episodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map());
     channelVideoQuery = require('../channelVideoQuery');
+  });
+
+  describe('show filter', () => {
+    // Arguments up to deletedFilter, then the show filter (the last one).
+    const page = (showFilter, checkFiles = false) => channelVideoQuery.fetchNewestVideosFromDb(
+      'UC123', 50, 0, 'off', '', 'date', 'desc', checkFiles, 'video', null, null, null, null, 'off', 'off', 'off', 'off', null, 'off', showFilter
+    );
+    const stats = (showFilter) => channelVideoQuery.getChannelVideoStats(
+      'UC123', 'off', '', 'video', null, null, null, null, 'off', 'off', 'off', 'off', null, 'off', showFilter
+    );
+
+    beforeEach(() => {
+      const Video = require('../../../models/video');
+      ChannelVideo.findAll.mockResolvedValue([
+        { youtube_id: 'video1', publishedAt: '2024-01-03', toJSON() { return this; } },
+        { youtube_id: 'video2', publishedAt: '2024-01-02', toJSON() { return this; } },
+        { youtube_id: 'video3', publishedAt: '2024-01-01', toJSON() { return this; } },
+      ]);
+      Video.findAll = jest.fn().mockResolvedValue([
+        { id: 1, youtubeId: 'video1', removed: false, filePath: '/path/1.mp4' },
+        { id: 3, youtubeId: 'video3', removed: true, removed_reason: 'not_found', filePath: '/path/3.mp4' },
+      ]);
+    });
+
+    test('a show filter keeps only the show\'s videos', async () => {
+      const result = await page(new Set(['video2', 'video3']));
+      expect(result.map((video) => video.youtube_id)).toEqual(['video2', 'video3']);
+    });
+
+    test('a show filter limits the count', async () => {
+      const result = await stats(new Set(['video1']));
+      expect(result).toEqual({ totalCount: 1, oldestVideoDate: '2024-01-03' });
+    });
+
+    test('no show filter keeps every video', async () => {
+      const result = await page(null);
+      expect(result.map((video) => video.youtube_id)).toEqual(['video1', 'video2', 'video3']);
+    });
   });
 
   describe('enrichVideosWithDownloadStatus', () => {
@@ -367,6 +409,43 @@ describe('channelVideoQuery', () => {
 
       expect(watchStatusQueries.getWatchedByMap).toHaveBeenCalledWith([]);
       expect(result[0].watchedBy).toEqual([]);
+    });
+  });
+
+  describe('enrichVideosWithDownloadStatus episode details', () => {
+    const EPISODE = { showName: 'Show', season: 2024, episode: 3151200, code: 'S2024E03151200' };
+
+    test('carries episode for a downloaded video in the map, null for others', async () => {
+      const Video = require('../../../models/video');
+      Video.findAll = jest.fn().mockResolvedValue([
+        { id: 1, youtubeId: 'video1', removed: false, filePath: '/d/video1.mp4' },
+        { id: 2, youtubeId: 'video2', removed: false, filePath: '/d/video2.mp4' }
+      ]);
+      episodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map([['video1', EPISODE]]));
+
+      const result = await channelVideoQuery.enrichVideosWithDownloadStatus([
+        { youtube_id: 'video1' }, { youtube_id: 'video2' }, { youtube_id: 'video3' }
+      ]);
+
+      expect(episodeInfo.getEpisodeInfoMap).toHaveBeenCalledWith([
+        { youtubeId: 'video1', filePath: '/d/video1.mp4' },
+        { youtubeId: 'video2', filePath: '/d/video2.mp4' }
+      ]);
+      expect(result[0].episode).toEqual(EPISODE);
+      expect(result[1].episode).toBeNull();
+      expect(result[2].episode).toBeNull();
+    });
+
+    test('leaves episode null, warns and still resolves when the lookup fails', async () => {
+      const Video = require('../../../models/video');
+      const logger = require('../../../logger');
+      Video.findAll = jest.fn().mockResolvedValue([{ id: 1, youtubeId: 'video1', removed: false }]);
+      episodeInfo.getEpisodeInfoMap.mockRejectedValue(new Error('db down'));
+
+      const result = await channelVideoQuery.enrichVideosWithDownloadStatus([{ youtube_id: 'video1' }]);
+
+      expect(result[0].episode).toBeNull();
+      expect(logger.warn).toHaveBeenCalled();
     });
   });
 

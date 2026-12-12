@@ -270,7 +270,32 @@ function createExternalApiRoutes({
    *     parameters:
    *       - { in: path, name: youtubeId, required: true, schema: { type: string, minLength: 11, maxLength: 11 } }
    *     responses:
-   *       200: { description: Full policy-filtered video detail }
+   *       200:
+   *         description: Full policy-filtered video detail
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 metadata:
+   *                   type: object
+   *                   nullable: true
+   *                   description: Curated metadata (the fields of the app's video detail); only episode is listed here
+   *                   properties:
+   *                     episode:
+   *                       type: object
+   *                       nullable: true
+   *                       description: Show and episode code when the downloaded file is a TV episode; null otherwise; absent when nothing is cached
+   *                       properties:
+   *                         showName:
+   *                           type: string
+   *                           nullable: true
+   *                         season:
+   *                           type: integer
+   *                         episode:
+   *                           type: integer
+   *                         code:
+   *                           type: string
    *       404: { description: Missing, hidden, ungranted, or ineligible video }
    */
   router.get('/videos/:youtubeId', async (req, res) => {

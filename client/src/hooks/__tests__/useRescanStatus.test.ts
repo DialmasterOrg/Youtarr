@@ -229,9 +229,9 @@ describe('useRescanStatus', () => {
   test('triggerRescan surfaces 409 as a user-friendly error', async () => {
     mockedAxios.get.mockResolvedValueOnce({ data: { running: false, lastRun: null } });
     const err = new Error('Conflict') as Error & {
-      response: { status: number; data: { error: string } };
+      response: { status: number; data: { error: string; reason: string } };
     };
-    err.response = { status: 409, data: { error: 'Rescan already in progress' } };
+    err.response = { status: 409, data: { error: 'Rescan already in progress', reason: 'running' } };
     mockedAxios.post.mockRejectedValueOnce(err);
 
     const { result } = renderHook(() => useRescanStatus('tok'), {
@@ -247,6 +247,33 @@ describe('useRescanStatus', () => {
     expect(outcome).toEqual({ started: false });
     expect(result.current.error).toBe('Rescan already in progress');
     expect(result.current.running).toBe(true);
+  });
+
+  test('a 409 for another reason keeps the refusal text and turns the running guess off', async () => {
+    mockedAxios.get.mockResolvedValueOnce({ data: { running: false, lastRun: null } });
+    const err = new Error('Conflict') as Error & {
+      response: { status: number; data: { error: string; reason: string; availableAt: null } };
+    };
+    err.response = {
+      status: 409,
+      data: { error: 'Waiting for the move of PrestonPlayz to finish.', reason: 'moving-downloads', availableAt: null },
+    };
+    mockedAxios.post.mockRejectedValueOnce(err);
+
+    const { result } = renderHook(() => useRescanStatus('tok'), {
+      wrapper: makeWrapper([])
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let outcome: { started: boolean } | undefined;
+    await act(async () => {
+      outcome = await result.current.triggerRescan();
+    });
+
+    expect(outcome).toEqual({ started: false });
+    expect(result.current.error).toBe('Waiting for the move of PrestonPlayz to finish.');
+    expect(result.current.running).toBe(false);
+    expect(result.current.progress).toBeNull();
   });
 
   test('triggerRescan reverts optimistic running state when start fails', async () => {
@@ -271,9 +298,9 @@ describe('useRescanStatus', () => {
   test('clears transient errors when WebSocket status advances', async () => {
     mockedAxios.get.mockResolvedValueOnce({ data: { running: false, lastRun: null } });
     const err = new Error('Conflict') as Error & {
-      response: { status: number; data: { error: string } };
+      response: { status: number; data: { error: string; reason: string } };
     };
-    err.response = { status: 409, data: { error: 'Rescan already in progress' } };
+    err.response = { status: 409, data: { error: 'Rescan already in progress', reason: 'running' } };
     mockedAxios.post.mockRejectedValueOnce(err);
 
     const subscribers: Subscriber[] = [];

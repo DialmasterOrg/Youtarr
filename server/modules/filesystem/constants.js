@@ -174,6 +174,32 @@ const M3U_FILE_PATTERN = /\.m3u(\.tmp)?$/i;
 const APPLEDOUBLE_FILE_PATTERN = /^\._/;
 
 /**
+ * Library folder name of the downloads folder itself; subfolders are named
+ * without their __ prefix.
+ */
+const MAIN_LIBRARY_FOLDER = '';
+
+/**
+ * Season folder inside a TV show folder: "Season 00", "Season 01", "Season 2024".
+ */
+const SEASON_FOLDER_PATTERN = /^Season (\d+)$/;
+
+/**
+ * Season-level metadata and art that cannot keep an emptied season folder
+ * alive in a TV library folder: season.nfo plus the season poster names Plex,
+ * Jellyfin, Emby and Kodi read. Episode files and their sidecars carry the
+ * video's [id] and are deleted with it.
+ */
+const TV_SEASON_IGNORABLE_FILE_PATTERN = /^(season\.nfo|(poster|folder|banner|fanart|backdrop|landscape|thumb)\.(jpe?g|png|webp|tbn)|season(\d+|-specials)(-(poster|banner|fanart|landscape))?\.(jpe?g|png|webp|tbn))$/i;
+
+/**
+ * Show-level metadata and art that cannot keep a TV show folder alive once its
+ * season folders are gone: tvshow.nfo, show art, season posters stored at the
+ * show level, and .plexignore. Only applied inside TV library folders.
+ */
+const TV_SHOW_IGNORABLE_FILE_PATTERN = /^(tvshow\.nfo|\.plexignore|(poster|folder|banner|fanart|backdrop|landscape|logo|clearlogo|clearart|thumb)\.(jpe?g|png|webp|tbn)|season(\d+|-specials|-all)(-(poster|banner|fanart|landscape))?\.(jpe?g|png|webp|tbn))$/i;
+
+/**
  * Entries Youtarr itself creates at the top of the downloads folder: the
  * local temp folder, the playlist m3u folder, and the write test the download
  * preflight leaves behind if it is interrupted. Youtarr may create them on a
@@ -186,11 +212,16 @@ const HEALTHCHECK_FILE_PREFIX = '.youtarr_healthcheck_';
 // Temporary hardlinks handed to Sonarr and Radarr (modules/arrBridge). Never
 // library content: every walk of the downloads folder skips it.
 const ARR_STAGING_DIR_NAME = '.arr-staging';
+// Suffix of the staging copy a move of downloads makes across filesystems
+// (fileOperations.moveFileNoClobber, reorganize/relocate). Not library
+// content: the rescan walk skips folders ending in it.
+const NO_CLOBBER_STAGING_SUFFIX = '.reorganize.part';
 
 module.exports = {
   SUBFOLDER_PREFIX,
   LOCAL_TEMP_DIR_NAME,
   ARR_STAGING_DIR_NAME,
+  NO_CLOBBER_STAGING_SUFFIX,
   M3U_FOLDER_NAME,
   HEALTHCHECK_FILE_PREFIX,
   GLOBAL_DEFAULT_SENTINEL,
@@ -211,5 +242,9 @@ module.exports = {
   FRAGMENT_FILE_PATTERN,
   CHANNEL_CLEANUP_IGNORABLE_FILES,
   M3U_FILE_PATTERN,
-  APPLEDOUBLE_FILE_PATTERN
+  APPLEDOUBLE_FILE_PATTERN,
+  MAIN_LIBRARY_FOLDER,
+  SEASON_FOLDER_PATTERN,
+  TV_SEASON_IGNORABLE_FILE_PATTERN,
+  TV_SHOW_IGNORABLE_FILE_PATTERN
 };

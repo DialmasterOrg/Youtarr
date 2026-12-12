@@ -79,6 +79,11 @@ const buildDeps = (overrides = {}) => ({
     register: jest.fn().mockResolvedValue(undefined),
     ...overrides.subfolderModule,
   },
+  folderChoice: {
+    videosFolderProblem: jest.fn().mockReturnValue(null),
+    channelFolderProblem: jest.fn().mockReturnValue(null),
+    ...overrides.folderChoice,
+  },
   // Real ratingMapper: it is a pure module with no DB/IO deps, so route tests
   // exercise the actual rating validation/normalization.
   ratingMapper: require('../../modules/ratingMapper'),
@@ -1252,6 +1257,118 @@ describe('PUT /api/playlists/:playlistId/settings', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({ error: 'Invalid default_sub_folder' });
     expect(p.update).not.toHaveBeenCalled();
+  });
+
+  test('refuses a default_sub_folder the folder rules refuse without persisting', async () => {
+    const message = 'TV shows folders are set per channel, in Channel Settings.';
+    const deps = buildDeps({ folderChoice: { videosFolderProblem: jest.fn().mockReturnValue(message) } });
+    const p = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(p);
+
+    const handler = getHandler('put', '/api/playlists/:playlistId/settings', deps);
+    const res = createResponse();
+    await handler({ params: { playlistId: 'PLtest123' }, body: { default_sub_folder: 'Shows' }, log: loggerMock }, res);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: message });
+    expect(p.update).not.toHaveBeenCalled();
+    expect(deps.subfolderModule.register).not.toHaveBeenCalled();
+  });
+
+  test('saves a default_sub_folder the folder rules allow', async () => {
+    const deps = buildDeps();
+    const p = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(p);
+
+    const handler = getHandler('put', '/api/playlists/:playlistId/settings', deps);
+    const res = createResponse();
+    await handler({ params: { playlistId: 'PLtest123' }, body: { default_sub_folder: 'Shows' }, log: loggerMock }, res);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(p.update).toHaveBeenCalledWith({ default_sub_folder: 'Shows' });
+    expect(res.json).toHaveBeenCalledWith({ settings: { default_sub_folder: 'Shows' } });
+  });
+});
+
+describe('while a move covers every folder', () => {
+  const MOVING = { error: 'Downloads are being moved. Try again when that finishes.', code: 'REORGANIZE_RUNNING' };
+  const reorganizeLock = require('../../modules/reorganize/reorganizeLock');
+  let token;
+  let deps;
+  let playlist;
+
+  beforeEach(() => {
+    token = reorganizeLock.acquire({ label: 'the main folder' });
+    reorganizeLock.setScope(token, { everything: true });
+    deps = buildDeps();
+    playlist = makePlaylist();
+    deps.models.Playlist.findOne.mockResolvedValue(playlist);
+  });
+
+  afterEach(() => {
+    reorganizeLock.release(token);
+  });
+
+  const call = async (method, path, req) => {
+    const res = createResponse();
+    await getHandler(method, path, deps)({ log: loggerMock, params: { playlistId: 'PLtest123' }, ...req }, res);
+    return res;
+  };
+
+  test('a settings save that writes default_sub_folder answers the lock\'s 409', async () => {
+    const res = await call('put', '/api/playlists/:playlistId/settings', { body: { default_sub_folder: 'Kids', video_quality: '720' } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('a settings save without default_sub_folder saves', async () => {
+    await call('put', '/api/playlists/:playlistId/settings', { body: { video_quality: '720' } });
+
+    expect(playlist.update).toHaveBeenCalledWith({ video_quality: '720' });
+  });
+
+  test('an unfollow answers the lock\'s 409', async () => {
+    const res = await call('delete', '/api/playlists/:playlistId', {});
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('turning a playlist off answers the lock\'s 409', async () => {
+    const res = await call('patch', '/api/playlists/:playlistId', { body: { enabled: false } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(playlist.update).not.toHaveBeenCalled();
+  });
+
+  test('other playlist flags still save', async () => {
+    await call('patch', '/api/playlists/:playlistId', { body: { sync_to_plex: true } });
+
+    expect(playlist.update).toHaveBeenCalledWith({ sync_to_plex: true });
+  });
+
+  test('subscribing answers the lock\'s 409 before asking YouTube', async () => {
+    const res = await call('post', '/api/playlists', { body: { url: 'https://youtube.com/playlist?list=PLtest' } });
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(MOVING);
+    expect(deps.playlistModule.getPlaylistInfo).not.toHaveBeenCalled();
+    expect(deps.playlistModule.upsertPlaylist).not.toHaveBeenCalled();
+  });
+
+  test('a move that covers only a channel refuses none of them', async () => {
+    reorganizeLock.release(token);
+    token = reorganizeLock.acquire({ label: 'Chan' });
+    reorganizeLock.setScope(token, { channelIds: ['UC1'] });
+
+    await call('delete', '/api/playlists/:playlistId', {});
+
+    expect(playlist.update).toHaveBeenCalledWith({ enabled: false });
   });
 });
 

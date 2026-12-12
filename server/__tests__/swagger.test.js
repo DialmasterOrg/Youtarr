@@ -40,4 +40,31 @@ describe('Swagger contract', () => {
 
     expect(detail.get.description).toContain('sync_status');
   });
+
+  // A comma ends an unquoted value inside a YAML flow mapping ({ description: a, b }).
+  test('documents every title show route with its whole response descriptions', () => {
+    const base = '/api/channels/{channelId}/tv';
+    const operations = [
+      [`${base}/shows`, 'get'], [`${base}/shows`, 'post'], [`${base}/shows/order`, 'put'],
+      [`${base}/shows/{showId}`, 'put'], [`${base}/shows/{showId}`, 'delete'], [`${base}/shows/{showId}/restore`, 'post'],
+      [`${base}/shows/{showId}/missing`, 'get'], [`${base}/preview`, 'post'], [`${base}/show-only`, 'put'],
+      [`${base}/conflicts/{youtubeId}/use-copy`, 'post'], [`${base}/recheck`, 'post'],
+      ['/api/videos/{youtubeId}/episode', 'get'], ['/api/videos/{youtubeId}/episode', 'put'],
+    ];
+    const missing = operations.filter(([route, method]) => !(swaggerSpec.paths[route] || {})[method]);
+    const responses = (route, method) => swaggerSpec.paths[route][method].responses;
+
+    expect(missing).toEqual([]);
+    expect([
+      responses(`${base}/shows/{showId}/restore`, 'post')[400].description,
+      responses(`${base}/preview`, 'post')[400].description,
+      responses(`${base}/conflicts/{youtubeId}/use-copy`, 'post')[404].description,
+      responses('/api/videos/{youtubeId}/episode', 'put')[400].description,
+    ]).toEqual([
+      'Invalid show id, or the show isn\'t removed',
+      'Invalid show or pattern, or a pattern check that took too long',
+      'Channel not found, or the video is not a duplicate of the channel',
+      'Invalid assignment, or the video\'s channel has no shows',
+    ]);
+  });
 });

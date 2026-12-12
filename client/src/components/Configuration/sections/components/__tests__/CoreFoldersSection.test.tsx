@@ -13,6 +13,7 @@ const mockCreateSubfolder = jest.fn(() => Promise.resolve());
 jest.mock('../../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
     subfolders: ['__Sports', '__Music'],
+    tvSubfolders: [],
     loading: false,
     error: null,
     refetch: jest.fn(),
@@ -54,6 +55,14 @@ describe('CoreFoldersSection', () => {
     // resetMocks wipes the implementations before each test
     mockCreateSubfolder.mockResolvedValue(undefined);
     axios.get.mockResolvedValue({ data: { count: 0, channelNames: [] } });
+  });
+
+  test('links to the Library folders page under the default subfolder', () => {
+    renderSection();
+    expect(screen.getByText(/Folder types and media server libraries are on the/)).toHaveTextContent(
+      'Folder types and media server libraries are on the Library folders page.'
+    );
+    expect(screen.getByRole('link', { name: 'Library folders' })).toHaveAttribute('href', '/settings/library');
   });
 
   test('shows the downloads folder as a read-only path', () => {

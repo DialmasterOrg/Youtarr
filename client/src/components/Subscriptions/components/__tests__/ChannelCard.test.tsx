@@ -83,6 +83,15 @@ jest.mock('../chips', () => ({
       'data-keep-recent-count': keepRecentCount ?? undefined,
     }, autoRemovalProtected ? 'Protected (All)' : `Protected (${keepRecentCount})`);
   },
+  TvChip: function MockTvChip() {
+    const React = require('react');
+    return React.createElement('div', { 'data-testid': 'tv-chip' }, 'TV');
+  },
+  ShowsChip: function MockShowsChip({ count }: { count: number }) {
+    const React = require('react');
+    if (!count) return null;
+    return React.createElement('div', { 'data-testid': 'shows-chip' }, `${count} shows`);
+  },
 }));
 
 describe('ChannelCard Component', () => {
@@ -267,6 +276,34 @@ describe('ChannelCard Component', () => {
     test('does not render ProtectedChip without auto-removal settings', () => {
       renderWithProviders(<ChannelCard {...defaultProps} />);
       expect(screen.queryByTestId('protected-chip')).not.toBeInTheDocument();
+    });
+
+    test('renders TvChip for a channel saved as a TV show', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'tv' }} />
+      );
+      expect(screen.getByTestId('tv-chip')).toBeInTheDocument();
+    });
+
+    test('does not render TvChip for a channel in a Videos folder', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'videos' }} />
+      );
+      expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+
+    test('counts the shows of a TV channel with shows', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'tv', titleShows: 2 }} />
+      );
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+    });
+
+    test('renders no shows chip for a channel without shows', () => {
+      renderWithProviders(
+        <ChannelCard {...defaultProps} channel={{ ...mockChannel, layout: 'tv' }} />
+      );
+      expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
     });
   });
 

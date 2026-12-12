@@ -120,6 +120,9 @@ jest.mock('../../shared/VideoList', () => {
     renderContent: (viewMode: string) => unknown;
     infiniteScrollSentinel: unknown;
     pagination: unknown;
+    customFilters?: unknown;
+    customFiltersActive?: boolean;
+    onClearCustomFilters?: () => void;
   }
   return {
     ...actual,
@@ -166,6 +169,21 @@ jest.mock('../../shared/VideoList', () => {
           { type: 'button', 'data-testid': 'watched-filter-only', onClick: () => watchedFilter?.onChange?.('only') },
           `Watched: ${watchedFilter?.value}`
         ),
+        props.customFilters,
+        // As the real filter panel's Clear All: shown for active configs or an active custom filter.
+        (actual.hasActiveFilters(props.filters) || props.customFiltersActive)
+          ? React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                actual.clearAllFilters(props.filters);
+                props.onClearCustomFilters?.();
+              },
+            },
+            'Clear All'
+          )
+          : null,
         props.itemCount === 0 ? emptyContent : props.renderContent(props.state.viewMode),
         props.infiniteScrollSentinel,
         props.pagination,
@@ -188,6 +206,8 @@ jest.mock('../ChannelVideosDialogs', () => ({
     defaultAudioFormat?: string | null;
     defaultAudioFormatSource?: string;
     defaultProtect?: boolean;
+    tvShowName?: string | null;
+    tvHasShows?: boolean;
     tabStats?: { total: number | null; loaded?: number };
     onRefreshConfirm: () => void;
   }) {
@@ -206,6 +226,8 @@ jest.mock('../ChannelVideosDialogs', () => ({
         'data-default-audio-format': String(props.defaultAudioFormat),
         'data-default-audio-format-source': props.defaultAudioFormatSource,
         'data-default-protect': String(props.defaultProtect),
+        'data-tv-show-name': props.tvShowName ?? '',
+        'data-tv-has-shows': String(props.tvHasShows),
         'data-tab-total': props.tabStats?.total,
         'data-tab-loaded': props.tabStats?.loaded,
       },
@@ -220,11 +242,15 @@ jest.mock('../DownloadAllVideosDialog', () => ({
     open: boolean;
     tabType: string;
     defaultProtect?: boolean;
+    tvShowName?: string | null;
+    tvHasShows?: boolean;
   }) {
     const React = require('react');
     return React.createElement('div', {
       'data-testid': 'download-all-dialog',
       'data-default-protect': String(props.defaultProtect),
+      'data-tv-show-name': props.tvShowName ?? '',
+      'data-tv-has-shows': String(props.tvHasShows),
       'data-open': String(props.open),
       'data-tab-type': props.tabType,
     });
@@ -236,17 +262,42 @@ jest.mock('../../shared/VideoModal', () => ({
   default: function MockVideoModal(props: {
     video: { youtubeId: string; title: string; channelName: string };
     onIgnoreChanged: (youtubeId: string, isIgnored: boolean) => void;
+    tvChannel?: boolean;
+    onEpisodeChanged?: (youtubeId: string) => void;
   }) {
     const React = require('react');
     return React.createElement(
       'div',
-      { role: 'dialog', 'aria-label': props.video.title, 'data-channel-name': props.video.channelName },
+      {
+        role: 'dialog',
+        'aria-label': props.video.title,
+        'data-channel-name': props.video.channelName,
+        'data-tv-channel': String(Boolean(props.tvChannel)),
+      },
       React.createElement(
         'button',
         { onClick: () => props.onIgnoreChanged(props.video.youtubeId, true) },
         'Mock modal ignore'
+      ),
+      React.createElement(
+        'button',
+        { onClick: () => props.onEpisodeChanged?.(props.video.youtubeId) },
+        'Mock modal episode change'
       )
     );
+  },
+}));
+
+jest.mock('../components/TitleShows/MissingEpisodesDialog', () => ({
+  __esModule: true,
+  default: function MockMissingEpisodesDialog(props: { open: boolean; channelId: string; showId: number | null }) {
+    const React = require('react');
+    if (!props.open) return null;
+    return React.createElement('div', {
+      'data-testid': 'missing-episodes-dialog',
+      'data-channel-id': props.channelId,
+      'data-show-id': String(props.showId),
+    });
   },
 }));
 
@@ -1020,6 +1071,158 @@ describe('ChannelVideos', () => {
 
       expect(dialogs()).toHaveAttribute('data-default-protect', 'true');
       expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-default-protect', 'true');
+    });
+
+    test("hand a TV channel's show name to both download dialogs", async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show' });
+
+      expect(dialogs()).toHaveAttribute('data-tv-show-name', 'My Show');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-show-name', 'My Show');
+    });
+  });
+
+  describe('shows', () => {
+    const SHOWS = [{ id: 3, name: 'Beyblade' }, { id: 4, name: 'Clips' }];
+
+    const chooseShow = async (name: string) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+      await userEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name }));
+    };
+
+    test('offers no show filter for a channel without shows', async () => {
+      await renderWithTabsLoaded();
+
+      expect(screen.queryByRole('button', { name: 'Show' })).not.toBeInTheDocument();
+      expect(lastVideosQuery().showId).toBeNull();
+    });
+
+    test('lists the chosen show\'s episodes', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+
+      await chooseShow('Clips');
+
+      expect(lastVideosQuery()).toMatchObject({ showId: 4, page: 1 });
+    });
+
+    test('Clear All returns to All videos in the same update as the other filters', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+      await chooseShow('Clips');
+      await userEvent.click(screen.getByTestId('watched-filter-only'));
+      expect(lastVideosQuery()).toMatchObject({ showId: 4, watchedFilter: 'only' });
+      const callsBefore = mockUseChannelVideos.mock.calls.length;
+
+      await userEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+
+      const callsAfter = mockUseChannelVideos.mock.calls.slice(callsBefore).map(([query]) => query);
+      expect(callsAfter.length).toBeGreaterThan(0);
+      expect(callsAfter.every((query) => query.showId === null && query.watchedFilter === 'off' && query.page === 1)).toBe(true);
+    });
+
+    test('Clear All is offered for a chosen show alone', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+      expect(screen.queryByRole('button', { name: 'Clear All' })).not.toBeInTheDocument();
+
+      await chooseShow('Clips');
+      await userEvent.click(screen.getByRole('button', { name: 'Clear All' }));
+
+      expect(lastVideosQuery()).toMatchObject({ showId: null, page: 1 });
+    });
+
+    test('lists every video again when the chosen show is removed', async () => {
+      const { rerender } = renderChannelVideos({ tvShowName: 'My Show', titleShows: SHOWS });
+      await screen.findByRole('tab', { name: /Videos/i });
+      await chooseShow('Clips');
+
+      rerender(<ChannelVideos token={mockToken} tvShowName="My Show" titleShows={[SHOWS[0]]} />);
+
+      expect(lastVideosQuery().showId).toBeNull();
+    });
+
+    test('opens the missing episodes of the chosen show', async () => {
+      await renderWithTabsLoaded({ channelId: 'UC123456', tvShowName: 'My Show', titleShows: SHOWS });
+      await chooseShow('Beyblade');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Missing episodes' }));
+
+      expect(screen.getByTestId('missing-episodes-dialog')).toHaveAttribute('data-show-id', '3');
+    });
+
+    test('lets the video modal ask for episodes for a TV channel with shows', async () => {
+      listVideos(mockVideos);
+      renderChannelVideos({ tvShowName: 'My Show', titleShows: SHOWS });
+
+      await userEvent.click(screen.getByTestId('open-video-video2'));
+
+      expect(screen.getByRole('dialog', { name: 'Test Video 2' })).toHaveAttribute('data-tv-channel', 'true');
+    });
+
+    test('keeps the video modal from asking for episodes on a TV channel without shows', async () => {
+      listVideos(mockVideos);
+      renderChannelVideos({ tvShowName: 'My Show' });
+
+      await userEvent.click(screen.getByTestId('open-video-video2'));
+
+      expect(screen.getByRole('dialog', { name: 'Test Video 2' })).toHaveAttribute('data-tv-channel', 'false');
+    });
+
+    test('lets an open video modal ask for episodes once the channel\'s shows arrive', async () => {
+      listVideos(mockVideos);
+      const { rerender } = renderChannelVideos({ tvShowName: 'My Show' });
+      await userEvent.click(screen.getByTestId('open-video-video2'));
+
+      rerender(<ChannelVideos token={mockToken} tvShowName="My Show" titleShows={SHOWS} />);
+
+      expect(screen.getByRole('dialog', { name: 'Test Video 2' })).toHaveAttribute('data-tv-channel', 'true');
+    });
+
+    test('keeps the video modal from asking for episodes on a channel saved as Videos', async () => {
+      listVideos(mockVideos);
+      renderChannelVideos();
+
+      await userEvent.click(screen.getByTestId('open-video-video2'));
+
+      expect(screen.getByRole('dialog', { name: 'Test Video 2' })).toHaveAttribute('data-tv-channel', 'false');
+    });
+
+    test('tells both download dialogs that a TV channel has shows', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show', titleShows: SHOWS });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'true');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'true');
+    });
+
+    test('tells both download dialogs that a TV channel without shows has none', async () => {
+      await renderWithTabsLoaded({ tvShowName: 'My Show' });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'false');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'false');
+    });
+
+    test('tells both download dialogs that a channel saved as Videos has no shows', async () => {
+      await renderWithTabsLoaded({ titleShows: SHOWS });
+
+      expect(screen.getByTestId('channel-videos-dialogs')).toHaveAttribute('data-tv-has-shows', 'false');
+      expect(screen.getByTestId('download-all-dialog')).toHaveAttribute('data-tv-has-shows', 'false');
+    });
+
+    test('reloads the list when an episode is changed in the video modal', async () => {
+      listVideos(mockVideos);
+      renderChannelVideos({ tvShowName: 'My Show' });
+      await userEvent.click(screen.getByTestId('open-video-video2'));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Mock modal episode change' }));
+
+      expect(mockRefetchVideos).toHaveBeenCalled();
+    });
+
+    test('reloads the list when the page asks for it', async () => {
+      const { rerender } = renderChannelVideos({ tvShowName: 'My Show', refreshKey: 0 });
+      await screen.findByRole('tab', { name: /Videos/i });
+      expect(mockRefetchVideos).not.toHaveBeenCalled();
+
+      rerender(<ChannelVideos token={mockToken} tvShowName="My Show" refreshKey={1} />);
+
+      expect(mockRefetchVideos).toHaveBeenCalledTimes(1);
     });
   });
 

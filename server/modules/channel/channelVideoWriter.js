@@ -1,5 +1,9 @@
 const ChannelVideo = require('../../models/channelvideo');
+const Channel = require('../../models/channel');
+const logger = require('../../logger');
 const channelVideoReanchor = require('../channelVideoReanchor');
+const titleShowStore = require('../tvShows/titleShowStore');
+const titleShowSaver = require('../tvShows/titleShowSaver');
 const { PUBLISHED_AT_SOURCE } = require('../constants/publishedAtSource');
 
 class ChannelVideoWriter {
@@ -33,6 +37,7 @@ class ChannelVideoWriter {
     // ordering correct around scattered exact dates, since a fetched/existing
     // approximate date newer than a nearby exact date must be clamped below it.
     const entries = [];
+    const createdIds = [];
     for (const video of videos) {
       const [videoRecord, created] = await ChannelVideo.findOrCreate({
         where: {
@@ -57,6 +62,7 @@ class ChannelVideoWriter {
 
       if (created) {
         createdCount += 1;
+        createdIds.push(video.youtube_id);
       } else {
         const updates = {
           title: video.title,
@@ -131,7 +137,26 @@ class ChannelVideoWriter {
       }
     }
 
+    await this.classifyNewVideos(channelId, createdIds);
+
     return { created: createdCount };
+  }
+
+  /**
+   * Put videos a refresh found into the channel's title shows (only new
+   * ones: an existing video keeps its episode whatever its title says now).
+   * A channel without an active title show costs no query. Never fails the
+   * refresh.
+   */
+  async classifyNewVideos(channelId, youtubeIds) {
+    if (youtubeIds.length === 0 || !titleShowStore.hasActiveShows(channelId)) return;
+    try {
+      const channel = await Channel.findOne({ where: { channel_id: channelId } });
+      if (!channel) return;
+      await titleShowSaver.classifyNew({ channel, youtubeIds });
+    } catch (err) {
+      logger.warn({ err, channelId }, 'Could not classify new videos into the channel\'s title shows');
+    }
   }
 }
 

@@ -42,6 +42,13 @@ Video.init(
       type: DataTypes.STRING,
       allowNull: true,
     },
+    // The subscribed channel the download was filed for when it is not the
+    // uploader (modules/videoOwner.js). NULL = the owner is channel_id.
+    owner_channel_id: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+      defaultValue: null,
+    },
     filePath: {
       type: DataTypes.STRING(500),
       allowNull: true,

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { LIBRARY_FOLDERS_PATH } from '../../../utils/libraryLayouts';
 import { useSubfolders } from '../../../hooks/useSubfolders';
 import { stripSubfolderPrefix } from '../../../utils/subfolderDisplay';
 import {
@@ -127,6 +129,10 @@ export const PlexSubfolderMappings: React.FC<PlexSubfolderMappingsProps> = ({
       <Typography variant="caption" color="text.secondary" className="block mb-4">
         Map each subfolder to a specific Plex library. Subfolders without a mapping use the
         default library selected above.
+      </Typography>
+      <Typography variant="caption" color="text.secondary" className="block mb-4">
+        The <RouterLink to={LIBRARY_FOLDERS_PATH} className="underline">Library folders</RouterLink> page
+        checks which Plex library holds each folder.
       </Typography>
 
       {loadingData && (

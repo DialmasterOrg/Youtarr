@@ -13,10 +13,15 @@ const parseFilterMode = (value) =>
  * @param {Object} deps.archiveModule - Archive module
  * @param {Object} deps.channelDownloadAllModule - Channel download-all module
  * @param {Object} deps.ratingMapper - Rating validation/normalization module
+ * @param {Object} [deps.jobModule] - Its running job or queued download jobs block switching a channel between
+ *   Videos and TV show
  * @returns {express.Router}
  */
-module.exports = function createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard }) {
+module.exports = function createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice, jobModule }) {
   const router = express.Router();
+  const isDownloadRunning = () => Boolean(
+    jobModule && (jobModule.getInProgressJobId() || jobModule.hasPendingDownloadJobs())
+  );
   const logger = require('../logger');
   const channelSettingsModule = require('../modules/channelSettingsModule');
   const ChannelVideo = require('../models/channelvideo');
@@ -26,6 +31,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
   const validateOverrideSettings = createOverrideSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
 
   // Shared by the download-all routes: 'videos' when absent, null when invalid.
@@ -75,9 +81,31 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *         schema:
    *           type: string
    *         description: Filter by subfolder
+   *       - in: query
+   *         name: layout
+   *         schema:
+   *           type: string
+   *           enum: [tv, videos]
+   *         description: Only channels saved as TV shows (tv) or as Videos (videos); any other value is ignored
    *     responses:
    *       200:
    *         description: List of channels
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 channels:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       titleShows:
+   *                         type: integer
+   *                         description: How many active shows (title shows) the channel has; sent only for a TV channel with at least one
+   *                 hasTvFolders:
+   *                   type: boolean
+   *                   description: Whether any TV shows folder exists (false when the list could not be read)
    *       500:
    *         description: Failed to fetch channels
    */
@@ -90,6 +118,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
         sortBy: req.query.sortBy,
         sortOrder: req.query.sortOrder,
         subFolder: req.query.subFolder,
+        layout: req.query.layout,
       });
       res.json(result);
     } catch (error) {
@@ -159,9 +188,9 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *       200:
    *         description: Channels updated successfully
    *       400:
-   *         description: Invalid payload, or invalid settings on an add item (no channel is changed)
+   *         description: Invalid payload, invalid settings on an add item (no channel is changed), or an MP3 download type for a channel in a TV shows folder
    *       409:
-   *         description: An add item changes the subfolder of a channel that has downloads in progress
+   *         description: An add item changes the subfolder of a channel that has downloads in progress, or switches a channel that has downloaded videos between Videos and TV show (subscribe first, then switch it in Channel Settings); or a move of downloaded files covers a channel of the change, or covers every channel. Nothing is changed.
    *       500:
    *         description: Failed to update channels
    */
@@ -199,6 +228,10 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
       }
       if (error.message?.includes('Cannot change subfolder while downloads are in progress')) {
         return res.status(409).json({ error: error.message });
+      }
+      // Folder rule and TV layout refusals (MP3 in a TV folder, switching a channel with downloads)
+      if (error.status === 400 || error.status === 409) {
+        return res.status(error.status).json({ error: error.message });
       }
       req.log.error({ err: error }, 'Failed to update channels');
       res.status(500).json({
@@ -686,8 +719,24 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *     responses:
    *       200:
    *         description: Settings updated successfully
+   *       400:
+   *         description: The main folder while TV shows folders exist, or an MP3 download type for a channel in a TV shows folder
    *       409:
-   *         description: Cannot change subfolder while downloads are in progress
+   *         description: Downloads for the channel are in progress; the change switches the channel between Videos and TV show (or to another TV shows folder) while a download runs or is queued; a move of downloaded files covers the channel (code REORGANIZE_RUNNING); or the channel has downloaded videos, so the switch needs a move (code REORGANIZE_REQUIRED, with change)
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 error: { type: string }
+   *                 code: { type: string, enum: [REORGANIZE_REQUIRED, REORGANIZE_RUNNING] }
+   *                 change:
+   *                   type: object
+   *                   description: 'With REORGANIZE_REQUIRED: the change to preview and start as a move'
+   *                   properties:
+   *                     kind: { type: string, enum: [channel] }
+   *                     channelId: { type: string }
+   *                     subFolder: { type: string, nullable: true }
    *       500:
    *         description: Failed to update settings
    */
@@ -695,13 +744,20 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
     try {
       const result = await channelSettingsModule.updateChannelSettings(
         req.params.channelId,
-        req.body
+        req.body,
+        { isDownloadRunning }
       );
       res.json(result);
     } catch (error) {
       console.error('Error updating channel settings:', error);
-      const statusCode = error.message.includes('Cannot change subfolder while downloads are in progress') ? 409 : 500;
-      res.status(statusCode).json({ error: error.message });
+      const refusal = error.status === 400 || error.status === 409;
+      const statusCode = refusal ? error.status
+        : (error.message.includes('Cannot change subfolder while downloads are in progress') ? 409 : 500);
+      res.status(statusCode).json({
+        error: error.message,
+        ...(refusal && error.code ? { code: error.code } : {}),
+        ...(refusal && error.change ? { change: error.change } : {}),
+      });
     }
   });
 
@@ -916,6 +972,12 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *           type: string
    *           enum: [G, PG, PG-13, R, NC-17, TV-Y, TV-Y7, TV-G, TV-PG, TV-14, TV-MA]
    *         description: Hide videos rated above this rating. Unrated videos are always included. A video not yet downloaded is judged by the channel's default rating, if one is set.
+   *       - in: query
+   *         name: showId
+   *         schema:
+   *           type: integer
+   *           minimum: 1
+   *         description: Only the episodes of this title show of the channel (numbered or waiting for a number). For a TV channel with an active title show, videos not downloaded yet also carry `plannedEpisode` (show name, season, episode and code, or null).
    *     responses:
    *       200:
    *         description: List of channel videos
@@ -935,6 +997,19 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *                         type: string
    *                         nullable: true
    *                         description: YouTube availability; `subscriber_only` marks a members-only video
+   *                       episode:
+   *                         type: object
+   *                         nullable: true
+   *                         description: Show and episode code when the downloaded file is a TV episode; null otherwise
+   *                         properties:
+   *                           showName:
+   *                             type: string
+   *                           season:
+   *                             type: integer
+   *                           episode:
+   *                             type: integer
+   *                           code:
+   *                             type: string
    *                       members_access:
    *                         type: string
    *                         enum: [no_cookies, unchecked, confirmed, denied]
@@ -950,7 +1025,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *                   type: boolean
    *                   description: True when a YouTube listing of the tab is running that this request did not wait for. The videos returned are the stored ones; follow the listing through the fetch-status endpoint, whose `lastResult` says how many videos it added.
    *       400:
-   *         description: Invalid maxRating
+   *         description: Invalid maxRating or showId
    *       404:
    *         description: Channel not found
    *       500:
@@ -982,9 +1057,14 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
     if (!maxRating.valid) {
       return res.status(400).json({ error: 'Invalid maxRating' });
     }
+    // Only the episodes of one of the channel's title shows.
+    const showId = req.query.showId === undefined || req.query.showId === '' ? null : Number(req.query.showId);
+    if (showId !== null && (!Number.isInteger(showId) || showId <= 0)) {
+      return res.status(400).json({ error: 'Invalid showId' });
+    }
     let result;
     try {
-      result = await channelModule.getChannelVideos(channelId, page, pageSize, downloadedFilter, searchQuery, sortBy, sortOrder, tabType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, maxRating.value, deletedFilter);
+      result = await channelModule.getChannelVideos(channelId, page, pageSize, downloadedFilter, searchQuery, sortBy, sortOrder, tabType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, maxRating.value, deletedFilter, ...(showId === null ? [] : [showId]));
     } catch (error) {
       if (error.code === 'CHANNEL_NOT_FOUND') {
         return res.status(404).json({ error: 'Channel not found' });

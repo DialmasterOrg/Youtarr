@@ -7,6 +7,8 @@ const {
   describeHttpError,
   normalizeLibraryIds,
   MediaServerUnavailableError,
+  bestItemMatchesByPath,
+  samePath,
 } = require('../baseAdapter');
 
 describe('BaseAdapter.refreshAfterDownload (default)', () => {
@@ -161,5 +163,79 @@ describe('baseAdapter helpers', () => {
       expect(e.code).toBe('X');
       expect(e.message).toBe('m');
     });
+  });
+});
+
+describe('samePath', () => {
+  test('reads two spellings of one Windows path as the same, whatever the case and separators', () => {
+    expect(samePath('Q:\\Youtube_test\\Chan\\a.mp4', 'q:/youtube_test/chan/A.mp4')).toBe(true);
+  });
+
+  test('sees through the Windows extended-length prefix', () => {
+    expect(samePath('\\\\?\\Q:\\Youtube_test\\Chan\\a.mp4', 'Q:\\Youtube_test\\Chan\\a.mp4')).toBe(true);
+  });
+
+  test('tells apart paths that differ in a folder or in depth', () => {
+    expect(samePath('/media/yt/Chan/a.mp4', '/videos/Chan/a.mp4')).toBe(false);
+    expect(samePath('/media/Chan/a.mp4', '/Chan/a.mp4')).toBe(false);
+  });
+
+  test('is false when either path is missing', () => {
+    expect(samePath(null, '/a.mp4')).toBe(false);
+    expect(samePath('', '')).toBe(false);
+  });
+});
+
+describe('bestItemMatchesByPath', () => {
+  test('picks the item sharing the most trailing folders with each file, with that count and its path', () => {
+    const matches = bestItemMatchesByPath([
+      { id: 'stale', path: 'Q:\\Media\\Old\\Show\\Season 2024\\E [id1].mp4' },
+      { id: 'current', path: '/srv/__TV/Show/Season 2024/E [id1].mp4' },
+    ], ['/data/__TV/Show/Season 2024/E [id1].mp4']);
+    expect(matches.get('/data/__TV/Show/Season 2024/E [id1].mp4'))
+      .toEqual({ id: 'current', score: 4, path: '/srv/__TV/Show/Season 2024/E [id1].mp4', tied: false });
+  });
+
+  test('reports a tie when another item shares the top score', () => {
+    const matches = bestItemMatchesByPath([
+      { id: 'a', path: '/media/yt/Chan/V/a [id1].mp4' },
+      { id: 'b', path: '/videos/Chan/V/a [id1].mp4' },
+    ], ['/data/__Videos/Chan/V/a [id1].mp4']);
+
+    expect(matches.get('/data/__Videos/Chan/V/a [id1].mp4')).toEqual({ id: 'a', score: 3, path: '/media/yt/Chan/V/a [id1].mp4', tied: true });
+  });
+
+  test('reports no tie when only lower scores or the same item repeat', () => {
+    const matches = bestItemMatchesByPath([
+      { id: 'a', path: '/media/Chan/V/a [id1].mp4' },
+      { id: 'a', path: '/mirror/Chan/V/a [id1].mp4' },
+      { id: 'b', path: '/other/a [id1].mp4' },
+    ], ['/data/Chan/V/a [id1].mp4']);
+
+    expect(matches.get('/data/Chan/V/a [id1].mp4')).toMatchObject({ id: 'a', score: 3, tied: false });
+  });
+
+  test('maps a file no item matches to null', () => {
+    expect(bestItemMatchesByPath([{ id: 'a', path: '/x/a.mp4' }], ['/y/b.mp4']).get('/y/b.mp4')).toBeNull();
+  });
+
+  test('never takes an item at an excluded path, however well it matches', () => {
+    const items = [
+      { id: 'old', path: '/media/yt/Chan/V/a [id1].mp4' },
+      { id: 'new', path: '/videos/Chan/V/a [id1].mp4' },
+    ];
+    const target = '/data/__Videos/Chan/V/a [id1].mp4';
+
+    const matches = bestItemMatchesByPath(items, [target], { excludePaths: ['/MEDIA/yt/Chan/V/a [id1].mp4'] });
+
+    expect(matches.get(target)).toEqual({ id: 'new', score: 3, path: '/videos/Chan/V/a [id1].mp4', tied: false });
+  });
+
+  test('maps a file to null when its only item is excluded', () => {
+    const matches = bestItemMatchesByPath([{ id: 'old', path: '/media/Chan/a.mp4' }], ['/data/Chan/a.mp4'], {
+      excludePaths: ['/media/Chan/a.mp4'],
+    });
+
+    expect(matches.get('/data/Chan/a.mp4')).toBeNull();
   });
 });

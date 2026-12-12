@@ -11,7 +11,16 @@ const { MEDIA_TAB_TYPE_MAP, VALID_TAB_TYPES, parseTabCsv } = require('./tabsUtil
 const { parseAdditionalTags } = require('./additionalTags');
 const { validateSubFolderName } = require('./filesystem/subfolderValidation');
 const subfolderModule = require('./subfolderModule');
+const folderChoice = require('./tvShows/folderChoice');
+const channelLayout = require('./tvShows/channelLayout');
+const channelFolders = require('./tvShows/channelFolders');
+const titleShowStore = require('./tvShows/titleShowStore');
+const titleShowSaver = require('./tvShows/titleShowSaver');
+const ChannelVideo = require('../models/channelvideo');
+const VideoClassification = require('../models/videoclassification');
+const { isMp3Format } = require('./tvShows/constants');
 const m3uGenerator = require('./m3uGenerator');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const titleRegex = require('./titleFilterRegex');
 const { DOWNLOAD_RESOLUTIONS, AUDIO_FORMATS } = require('./constants/downloadOptions');
 const {
@@ -393,7 +402,13 @@ class ChannelSettingsModule {
       this.validateAutoDownloadEnabledTabs(settings.auto_download_enabled_tabs, allTabsCsv, []),
     ];
     const failed = validations.find((result) => result && !result.valid);
-    return failed ? { valid: false, error: failed.error } : { valid: true };
+    if (failed) return { valid: false, error: failed.error };
+    const folderProblem = folderChoice.channelFolderProblem(settings.sub_folder);
+    if (folderProblem) return { valid: false, error: folderProblem };
+    if (channelFolders.channelTvFolder({ sub_folder: settings.sub_folder }) && isMp3Format(settings.audio_format)) {
+      return { valid: false, error: channelLayout.MESSAGES.mp3 };
+    }
+    return { valid: true };
   }
 
   /**
@@ -648,9 +663,14 @@ class ChannelSettingsModule {
    * Update channel settings
    * @param {string} channelId - Channel ID
    * @param {Object} settings - Settings to update { sub_folder?, video_quality? }
+   * @param {Object} [options]
+   * @param {() => boolean} [options.isDownloadRunning] - Refuses switching between Videos and TV show while true
+   * @param {boolean} [options.reorganizing] - The move of the channel's files saves this; skips the move checks
+   * @param {boolean} [options.subscribing] - Saved while subscribing, where no move can be reviewed
    * @returns {Promise<Object>} - Updated settings and move result
    */
-  async updateChannelSettings(channelId, settings) {
+  async updateChannelSettings(channelId, settings, options = {}) {
+    if (!options.reorganizing) reorganizeLock.assertChannelFree(channelId);
     const channel = await Channel.findOne({
       where: { channel_id: channelId }
     });
@@ -663,7 +683,10 @@ class ChannelSettingsModule {
     if (settings.sub_folder !== undefined) {
       const hasActive = await this.hasActiveDownloads(channelId);
       if (hasActive) {
-        throw new Error('Cannot change subfolder while downloads are in progress for this channel');
+        throw Object.assign(
+          new Error('Cannot change subfolder while downloads are in progress for this channel'),
+          { status: 409 }
+        );
       }
     }
 
@@ -672,6 +695,10 @@ class ChannelSettingsModule {
       const validation = this.validateSubFolder(settings.sub_folder);
       if (!validation.valid) {
         throw new Error(validation.error);
+      }
+      const folderProblem = folderChoice.channelFolderProblem(settings.sub_folder);
+      if (folderProblem) {
+        throw Object.assign(new Error(folderProblem), { status: 400 });
       }
     }
 
@@ -827,6 +854,18 @@ class ChannelSettingsModule {
     // Check if subfolder changed
     const subFolderChanged = settings.sub_folder !== undefined && oldSubFolder !== newSubFolder;
 
+    // TV layout: refuse an MP3 TV channel, and a switch between Videos and TV
+    // while a download runs or, for a channel with downloads, without the move
+    // (throws with .status)
+    const layoutChange = await channelLayout.checkChannelSettingsChange({
+      channel,
+      newSubFolder: settings.sub_folder !== undefined ? newSubFolder : undefined,
+      newAudioFormat: settings.audio_format,
+      isDownloadRunning: options.isDownloadRunning,
+      reorganizing: options.reorganizing,
+      subscribing: options.subscribing,
+    });
+
     // Prepare update payload
     const updateData = {};
     if (settings.sub_folder !== undefined) {
@@ -916,8 +955,11 @@ class ChannelSettingsModule {
 
     // Move the channel folder if subfolder changed
     // If this fails, we'll roll back the database change
+    // A change involving a TV folder moves no files here: a channel with
+    // downloads is saved only by the move of its files, which moves them.
+    // The channel's show is created or pointed at the new folder instead.
     let moveResult = null;
-    if (subFolderChanged) {
+    if (subFolderChanged && !layoutChange.involvesTv) {
       try {
         moveResult = await this.moveChannelFolder(updatedChannel, oldSubFolder, newSubFolder);
       } catch (moveError) {
@@ -942,9 +984,33 @@ class ChannelSettingsModule {
       await subfolderModule.register(newSubFolder);
     }
 
+    // A show left at the old location would keep receiving episodes (its stored
+    // location wins), so a failed show update rolls the folder change back.
+    if (subFolderChanged && layoutChange.involvesTv) {
+      try {
+        await channelLayout.applyChannelFolderChange({
+          channel: updatedChannel, previousSubFolder: oldSubFolder, change: layoutChange,
+        });
+      } catch (showError) {
+        logger.error({ err: showError, channelId }, 'Could not update the channel\'s TV show; rolling back the folder change');
+        try {
+          await updatedChannel.update({ sub_folder: oldSubFolder });
+        } catch (rollbackError) {
+          logger.error({ err: rollbackError, channelId }, 'Could not roll back the folder change after a TV show update failure');
+        }
+        throw showError;
+      }
+    }
+
+    // A move classifies after its own folder save (the runner); a direct switch does it here.
+    if (subFolderChanged && layoutChange.folderChanged && layoutChange.newTvFolder !== null && !options.reorganizing) {
+      await this.classifyFoundWhileResting(updatedChannel);
+    }
+
     // Keep the channel .m3u in sync without ever failing the save. Audio format
     // changes the mp3-vs-video entry preference, so it regenerates too. Compare
     // values, not payload presence: the dialog always sends every field.
+    // A TV channel gets no .m3u: media servers ignore it in a Shows library.
     const m3uNowEnabled = Boolean(updatedChannel.m3u_enabled);
     const m3uAffected = m3uNowEnabled !== oldM3uEnabled ||
       updatedChannel.m3u_sort_order !== oldM3uSortOrder ||
@@ -952,7 +1018,11 @@ class ChannelSettingsModule {
     if (oldM3uEnabled && !m3uNowEnabled) {
       m3uGenerator.deleteChannelM3UInBackground(updatedChannel.channel_id, 'settings-update');
     } else if (m3uNowEnabled && (m3uAffected || subFolderChanged)) {
-      m3uGenerator.generateChannelM3UInBackground(updatedChannel.channel_id, 'settings-update');
+      if (layoutChange.newTvFolder !== null) {
+        m3uGenerator.deleteChannelM3UInBackground(updatedChannel.channel_id, 'settings-update');
+      } else {
+        m3uGenerator.generateChannelM3UInBackground(updatedChannel.channel_id, 'settings-update');
+      }
     }
 
     const detectedTabsAfter = parseTabCsv(updatedChannel.available_tabs);
@@ -985,6 +1055,28 @@ class ChannelSettingsModule {
       folderMoved: subFolderChanged,
       moveResult
     };
+  }
+
+  /**
+   * A channel just saved into a TV shows folder classifies the listed videos
+   * that have no classification row yet: a listing refresh classifies nothing
+   * while a channel rests as Videos. classifyNew leaves out any video whose
+   * file would have to move. Best effort: the switch is already saved.
+   * @param {Object} channel - channels row as saved
+   */
+  async classifyFoundWhileResting(channel) {
+    const channelId = channel.channel_id;
+    if (!titleShowStore.hasActiveShows(channelId)) return;
+    try {
+      const listed = await ChannelVideo.findAll({ where: { channel_id: channelId }, attributes: ['youtube_id'], raw: true });
+      const classified = new Set((await VideoClassification.findAll({
+        where: { channel_id: channelId }, attributes: ['youtube_id'], raw: true,
+      })).map((row) => row.youtube_id));
+      const youtubeIds = listed.map((row) => row.youtube_id).filter((youtubeId) => !classified.has(youtubeId));
+      await titleShowSaver.classifyNew({ channel, youtubeIds });
+    } catch (err) {
+      logger.warn({ err, channelId }, 'Could not classify the channel\'s videos for its title shows after switching it to TV show');
+    }
   }
 
   /**
