@@ -23,6 +23,7 @@ const {
 const { earliestEpisodeDate } = require('./tvShows/episodePlacement');
 const { seasonFolderName } = require('./tvShows/episodeNaming');
 const { KIND_TITLE_SHOW } = require('./tvShows/constants');
+const { ensureShowPoster } = require('./tvShows/showPoster');
 
 const SEASON_FOLDER = /^Season (\d+)$/;
 
@@ -105,9 +106,10 @@ async function writeVideoSidecars({ videoPath, info, episode = null, previousNfo
  * @param {Object} params
  * @param {string} params.channelId - YouTube channel id whose images to use
  * @param {string} params.folderPath
+ * @param {boolean} [params.poster] - False leaves poster.jpg to the caller (a title show's own poster)
  * @returns {string[]} Paths written
  */
-function writeFolderArt({ channelId, folderPath }) {
+function writeFolderArt({ channelId, folderPath, poster = true }) {
   if (!channelId || !folderPath || !fs.existsSync(folderPath)) return [];
   const options = settings();
   const imageDir = configModule.getImagePath();
@@ -121,7 +123,7 @@ function writeFolderArt({ channelId, folderPath }) {
       logger.warn({ err, channelId, folderPath, name }, 'Could not copy channel art');
     }
   };
-  if (options.posters) copy(`channelthumb-${channelId}.jpg`, POSTER_FILE);
+  if (options.posters && poster) copy(`channelthumb-${channelId}.jpg`, POSTER_FILE);
   if (options.backdrops) copy(`channelbanner-${channelId}.jpg`, BACKDROP_FILE);
   return written;
 }
@@ -168,15 +170,18 @@ async function writeShowMetadata({ show, showDir, plot = null }) {
   if (!fs.existsSync(showDir)) return;
   if (show.kind === KIND_TITLE_SHOW) {
     await writeTitleShowMetadata(show, showDir);
-  } else {
-    await writeTvShowNfoIfChanged(showDir, {
-      title: show.name,
-      plot,
-      premiered: await earliestEpisodeDate(show.id),
-      externalKey: show.external_key,
-      idType: ID_TYPE_YOUTUBE,
-    });
+    // Its own poster (never rejects), the channel's picture only as its fallback.
+    await ensureShowPoster(show, { showFolderPath: showDir });
+    writeFolderArt({ channelId: show.channel_id, folderPath: showDir, poster: false });
+    return;
   }
+  await writeTvShowNfoIfChanged(showDir, {
+    title: show.name,
+    plot,
+    premiered: await earliestEpisodeDate(show.id),
+    externalKey: show.external_key,
+    idType: ID_TYPE_YOUTUBE,
+  });
   writeFolderArt({ channelId: show.channel_id, folderPath: showDir });
 }
 

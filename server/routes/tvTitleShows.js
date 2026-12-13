@@ -2,6 +2,7 @@ const express = require('express');
 const logger = require('../logger');
 const { createClassificationLimiter } = require('../middleware/rateLimiter');
 const { VIDEO_ID_PATTERN } = require('../modules/constants/youtube');
+const { posterProblem } = require('../modules/tvShows/titleShowDrafts');
 
 /**
  * Title show routes: shows a TV channel defines by title patterns, their
@@ -44,6 +45,16 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
 
   const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+  // A show body's poster choice, when it carries one (absent keeps the stored choice).
+  const refuseBadPoster = (req, res) => {
+    const { poster } = req.body;
+    if (poster === undefined || poster === null) return false;
+    const problem = posterProblem(poster);
+    if (!problem) return false;
+    res.status(400).json({ error: problem });
+    return true;
+  };
+
   const parseShowId = (req, res) => {
     const showId = Number(req.params.showId);
     if (!Number.isInteger(showId) || showId <= 0) {
@@ -70,7 +81,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    * /api/channels/{channelId}/tv/shows:
    *   get:
    *     summary: List a channel's title shows
-   *     description: The channel's title shows (removed ones included, marked retired) with their patterns (each with its compiled Python regex), exclude terms, season names and counts (episodes, downloaded, duplicates, not supported yet); the channel's duplicate and classification-error conflicts (message is always null); whether channel downloads are limited to its shows; and whether the channel is a TV show (tvChannel) with its TV shows folder. A show lives in its channel's TV shows folder. A channel saved to a Videos folder keeps its shows, resting, and lists them here; it cannot change them.
+   *     description: The channel's title shows (removed ones included, marked retired) with their patterns (each with its compiled Python regex), exclude terms, season names, poster choice (poster { source first, episode or channel; youtubeId the chosen video for episode, else null }) and counts (episodes, downloaded, duplicates, not supported yet); the channel's duplicate and classification-error conflicts (message is always null); whether channel downloads are limited to its shows; and whether the channel is a TV show (tvChannel) with its TV shows folder. A show lives in its channel's TV shows folder. A channel saved to a Videos folder keeps its shows, resting, and lists them here; it cannot change them.
    *     tags: [TV Shows]
    *     parameters:
    *       - in: path
@@ -120,6 +131,13 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *               folderName: { type: string, description: 'Defaults to the sanitized name' }
    *               excludeTerms: { type: array, items: { type: string } }
    *               seasonNames: { type: object, additionalProperties: { type: string } }
+   *               poster:
+   *                 type: object
+   *                 nullable: true
+   *                 description: "What the show folder's poster.jpg is made from: the first downloaded episode's thumbnail (first, the default), a chosen downloaded episode's (episode, with youtubeId; first when it isn't downloaded), or the channel's picture (channel). Absent or null keeps the stored choice. A poster.jpg Youtarr did not write is never replaced."
+   *                 properties:
+   *                   source: { type: string, enum: [first, episode, channel] }
+   *                   youtubeId: { type: string, nullable: true, description: 'An 11-character video id; required for episode' }
    *               patterns:
    *                 type: array
    *                 items:
@@ -140,6 +158,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    */
   router.post('/api/channels/:channelId/tv/shows', verifyToken, saveLimiter, withChannel('Failed to add the show', async (channel, req, res) => {
     if (!isObject(req.body)) return res.status(400).json({ error: 'The body must be a show' });
+    if (refuseBadPoster(req, res)) return undefined;
     return res.json(await titleShowService.createShow(channel, req.body));
   }));
 
@@ -226,6 +245,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
     const showId = parseShowId(req, res);
     if (showId === null) return undefined;
     if (!isObject(req.body)) return res.status(400).json({ error: 'The body must be a show' });
+    if (refuseBadPoster(req, res)) return undefined;
     return res.json(await titleShowService.updateShow(channel, showId, req.body));
   }));
 
@@ -313,7 +333,7 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *             type: object
    *             required: [shows]
    *             properties:
-   *               shows: { type: array, maxItems: 50, items: { type: object }, description: 'Draft shows as for adding one; existing shows carry their id' }
+   *               shows: { type: array, maxItems: 50, items: { type: object }, description: 'Draft shows as for adding one; existing shows carry their id. A poster choice is checked but changes nothing in the preview' }
    *               overrides: { type: array, maxItems: 100, items: { type: object } }
    *     responses:
    *       200: { description: The preview }

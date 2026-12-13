@@ -7,8 +7,13 @@ import TitleShowMoreOptions from '../TitleShowMoreOptions';
 const EXCLUDE_INFO = 'One per line. A title containing any of them never joins this show (another show can still take it).';
 
 function renderOptions(props: Partial<React.ComponentProps<typeof TitleShowMoreOptions>> = {}) {
-  const handlers = { onExcludeChange: jest.fn(), onSeasonRowsChange: jest.fn() };
-  render(<TitleShowMoreOptions excludeText="" seasonRows={[]} defaultOpen={false} forceOpen={false} {...handlers} {...props} />);
+  const handlers = { onExcludeChange: jest.fn(), onSeasonRowsChange: jest.fn(), onPosterChange: jest.fn() };
+  render(
+    <TitleShowMoreOptions
+      excludeText="" seasonRows={[]} poster={{ source: 'first', youtubeId: null }} preview={null} showKey="title:3"
+      defaultOpen={false} forceOpen={false} {...handlers} {...props}
+    />
+  );
   return handlers;
 }
 
@@ -63,6 +68,13 @@ describe('TitleShowMoreOptions', () => {
     const { onSeasonRowsChange } = renderOptions({ defaultOpen: true });
     fireEvent.click(screen.getByRole('button', { name: 'Name a season' }));
     expect(onSeasonRowsChange).toHaveBeenCalledWith([{ season: '1', name: '' }]);
+  });
+
+  test('holds the poster choice', async () => {
+    const { onPosterChange } = renderOptions({ defaultOpen: true });
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Poster from' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'The channel\'s picture' }));
+    expect(onPosterChange).toHaveBeenCalledWith({ source: 'channel', youtubeId: null });
   });
 
   test('passes the Plex note on to the season names', () => {

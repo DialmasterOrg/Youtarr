@@ -1,7 +1,9 @@
 jest.mock('../../titleFilterRegex', () => ({ checkPatterns: jest.fn() }));
 
 const titleFilterRegex = require('../../titleFilterRegex');
-const { normalizeDrafts, assertDraftsCompile, MAX_PATTERNS_PER_SHOW } = require('../titleShowDrafts');
+const {
+  normalizeDrafts, assertDraftsCompile, posterProblem, MAX_PATTERNS_PER_SHOW, POSTER_MESSAGES,
+} = require('../titleShowDrafts');
 const { PatternError } = require('../patternCompiler');
 
 const context = { libraryFolder: 'TV Shows' };
@@ -133,6 +135,50 @@ describe('titleShowDrafts', () => {
 
     it('refuses an input that is not a list', () => {
       expect(() => normalizeDrafts({ name: 'x' }, context)).toThrow('list');
+    });
+
+    describe('poster', () => {
+      it('leaves the poster out when the draft has none, so an update keeps the stored choice', () => {
+        const [show] = normalizeDrafts([draft()], context);
+        expect(show.poster).toBeUndefined();
+      });
+
+      it.each(['first', 'channel'])('keeps the %s source without a video id', (source) => {
+        const [show] = normalizeDrafts([draft({ poster: { source, youtubeId: 'dQw4w9WgXcQ' } })], context);
+        expect(show.poster).toEqual({ source, youtubeId: null });
+      });
+
+      it('keeps the chosen episode\'s video id', () => {
+        const [show] = normalizeDrafts([draft({ poster: { source: 'episode', youtubeId: 'dQw4w9WgXcQ' } })], context);
+        expect(show.poster).toEqual({ source: 'episode', youtubeId: 'dQw4w9WgXcQ' });
+      });
+
+      it.each([
+        ['not an object', 'first', POSTER_MESSAGES.source],
+        ['an unknown source', { source: 'upload' }, POSTER_MESSAGES.source],
+        ['no source', { youtubeId: 'dQw4w9WgXcQ' }, POSTER_MESSAGES.source],
+        ['an episode without a video id', { source: 'episode' }, POSTER_MESSAGES.youtubeId],
+        ['an episode with a malformed video id', { source: 'episode', youtubeId: '../../etc' }, POSTER_MESSAGES.youtubeId],
+      ])('refuses %s with status 400', (label, poster, message) => {
+        let error;
+        try {
+          normalizeDrafts([draft({ poster })], context);
+        } catch (err) {
+          error = err;
+        }
+        expect(error).toBeInstanceOf(PatternError);
+        expect([error.status, error.message]).toEqual([400, message]);
+      });
+
+      it('accepts a null poster as absent', () => {
+        const [show] = normalizeDrafts([draft({ poster: null })], context);
+        expect(show.poster).toBeUndefined();
+      });
+
+      it('answers no problem for a valid poster and the sentence for a bad one', () => {
+        expect(posterProblem({ source: 'episode', youtubeId: 'dQw4w9WgXcQ' })).toBeNull();
+        expect(posterProblem({ source: 'episode', youtubeId: 'short' })).toBe(POSTER_MESSAGES.youtubeId);
+      });
     });
   });
 

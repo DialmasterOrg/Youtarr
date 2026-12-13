@@ -101,6 +101,15 @@ describe('showFolderCleanup', () => {
           .toEqual({ result: { removedSeason: true, removedShow: true }, showExists: false });
       });
 
+      it('treats a poster temp file a crash left behind as show metadata', async () => {
+        await fs.writeFile(path.join(showDir, `.poster.youtarr-part-123-${'a1'.repeat(6)}.jpg`), 'x');
+
+        const result = await cleanupEmptyShowFolders({ showDir, seasonDir });
+
+        expect({ result, showExists: await fs.pathExists(showDir) })
+          .toEqual({ result: { removedSeason: true, removedShow: true }, showExists: false });
+      });
+
       it('keeps a season folder that still holds another episode', async () => {
         await fs.writeFile(path.join(seasonDir, 'S2024E02011200 - Other [bbbbbbbbbbb].mp4'), 'x');
 

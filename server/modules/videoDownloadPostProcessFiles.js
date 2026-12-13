@@ -25,7 +25,8 @@ const routing = require('./tvShows/routing');
 const episodePlacement = require('./tvShows/episodePlacement');
 const episodeConflicts = require('./tvShows/episodeConflicts');
 const { episodeFileName } = require('./tvShows/episodeNaming');
-const { LAYOUT_TV } = require('./tvShows/constants');
+const { LAYOUT_TV, KIND_TITLE_SHOW } = require('./tvShows/constants');
+const { ensureShowPoster } = require('./tvShows/showPoster');
 const { walkedChannelIdOf, storedOwnerIds } = require('./videoOwner');
 
 // Match the server's log level, including a level chosen in Settings. Quietly:
@@ -285,6 +286,24 @@ async function copyChannelPosterIfNeeded(channelId, channelFolderPath) {
     }
   } catch (err) {
     logger.warn({ err }, 'Error copying channel poster');
+  }
+}
+
+// A title show's own poster, which counts this download (its videos row is
+// saved later). When the show folder has no poster.jpg yet, the channel's
+// avatar is fetched first if it isn't cached, since the poster falls back to
+// it. A failure never fails the download.
+async function writeTitleShowPoster(placement, download) {
+  if (!shouldWriteChannelPosters()) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(path.join(placement.showDir, 'poster.jpg'))) {
+      await downloadChannelThumbnailIfMissing(placement.show.channel_id);
+    }
+    await ensureShowPoster(placement.show, { showFolderPath: placement.showDir, download });
+  } catch (err) {
+    logger.warn({ err, id: download.youtubeId, showId: placement.show.id }, '[Post-Process] Error writing the show poster');
   }
 }
 
@@ -1221,7 +1240,11 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
     // VEVO/Topic upload routed to the owner's show.
     const artChannelId = tvPlacement ? tvPlacement.show.channel_id : jsonData.channel_id;
     if (artChannelId) {
-      await copyChannelPosterIfNeeded(artChannelId, finalChannelFolderPath);
+      if (tvPlacement && tvPlacement.show.kind === KIND_TITLE_SHOW) {
+        await writeTitleShowPoster(tvPlacement, { youtubeId: id, filePath: finalVideoPath, uploadDate: jsonData.upload_date || null });
+      } else {
+        await copyChannelPosterIfNeeded(artChannelId, finalChannelFolderPath);
+      }
       await copyChannelBackdropIfNeeded(artChannelId, finalChannelFolderPath);
     }
 

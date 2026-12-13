@@ -665,9 +665,10 @@ The **Add a show** editor has (the info icons beside its headings explain each p
 - **Show name** and **Folder name** (left empty, the folder takes the show's name). There is no folder to pick: the line under the folder name says where the episodes go, for example "Episodes are saved in __TV Shows/Hermitcraft/." Two shows can't use one folder name in a TV shows folder. When the name is taken, Youtarr offers another one (`Use "Hermitcraft (Grian)"`), or **Restore the removed show** when a removed show of this channel used it.
 - **Title patterns**: one or more patterns, tried in order (see [Title patterns](#title-patterns)), each with its **Season** and **Episode** (see [Season and episode numbers](#season-and-episode-numbers)). **Insert:** `{episode}`, `{season}` and `{title}` put that placeholder at the cursor of the pattern you were last in. Under each pattern a line says what it does with the channel's known titles, for example "7 titles become episodes. "Final Life: Episode 1 - Spawn" is S01E01, named "Spawn"." or "No title becomes an episode through this pattern yet."; it is dimmed while the preview of your latest change is on its way.
 - **Add another pattern**: for a series whose titles are written in more than one way. Each pattern has its own **Season** and **Episode**, and they are tried in order. To add another show, save this one first. A show keeps at least one pattern, so a single pattern has no remove button.
-- **More options**, folded for a new show and open when the show has exclude terms or season names:
+- **More options**, folded for a new show and open when the show has exclude terms, season names or a poster choice other than the first episode's thumbnail:
   - **Exclude titles containing**: one term per line. A title containing any of them never joins this show (another show can still take it), for example `Official Trailer`.
   - **Season names**: **Name a season** adds a **Season** (0 to 199, or an upload year from 1928 to 2500) and its **Name**, so your media server shows "V-Force" instead of "Season 2". Plex needs a setting for this, and for a show Plex already lists, **Refresh Metadata**; see [On your media server](#on-your-media-server). With Plex connected, the info icon beside **Season names** says so too.
+  - **Poster**: **Poster from** picks what the show's poster is made from: **The first episode's thumbnail** (the default), **An episode's thumbnail** (pick it under **Episode**; "No episode yet." while the preview lists none), or **The channel's picture** (see [The show's poster](#the-shows-poster)).
 - **Preview**: what the show would do, updated as you type (see [The preview](#the-preview)).
 
 **Save show** saves the show. While it can't, the reason is beside it: "Name the show.", "Write a pattern." or "Fix the season names." For a new show, **Save and add another** saves it and empties the editor for the next one, for a channel with several series.
@@ -791,6 +792,18 @@ While the channel is saved as Videos, its shows rest: **TV Show** lists them and
 When you switch the channel back to TV show, Youtarr checks the channel's titles against the shows again, so videos listed or downloaded in the meantime join their shows. When downloaded videos move, the review says, for example, "8 downloaded videos go into this channel's shows (Hermitcraft). Episodes that already had a number keep it."
 
 A TV channel moved to another TV shows folder takes its shows along: each show folder keeps its name there (unless another show already uses it), and no episode file is renamed.
+
+### The show's poster
+
+While **Channel poster.jpg** is on (Settings -> Core -> **Media server files**), each show inside a channel gets a `poster.jpg` of its own in its show folder, made from an episode's thumbnail: the thumbnail in the middle of a blurred, darker copy of itself. The channel's own show keeps the channel's picture. The editor's info icon beside **Poster** says: "The picture your media server shows for this show. Youtarr builds it from an episode's thumbnail, which it gets from YouTube when that episode is not downloaded. A poster.jpg you put in the show's folder yourself is never replaced. Your media server may keep the old poster until you refresh the show there."
+
+- **The first episode's thumbnail** is the first episode Youtarr knows of, downloaded or not: the lowest season from season 1 up (season 0 only when no other season has an episode), then the lowest episode; an episode waiting for its number comes last.
+- **An episode's thumbnail** uses the episode you pick.
+- **The channel's picture** uses the channel's picture, as the channel's own show does. A show with no known episode has it too.
+
+Youtarr takes the thumbnail from beside the episode's file, else from its own image cache, else from YouTube. When it can't get the thumbnail, the poster is made from the next downloaded episode with a thumbnail, else from the channel's picture, and Youtarr tries that episode's thumbnail again later. The poster is checked after a download into the show, when you save the channel's shows, and when a move writes the show's folder.
+
+A `poster.jpg` that Youtarr did not write, or one it wrote that you have since edited, is never replaced. Delete `poster.jpg` and Youtarr writes a new one at the next of those moments; your media server may keep showing the old one until you refresh the show there.
 
 ### On your media server
 

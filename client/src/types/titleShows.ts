@@ -16,6 +16,15 @@ export interface TitlePatternDraft {
   episodeSource: EpisodeSource;
 }
 
+/** Where a show's poster comes from: its first downloaded episode, a chosen episode, or the channel's picture. */
+export type PosterSource = 'first' | 'episode' | 'channel';
+
+export interface ShowPoster {
+  source: PosterSource;
+  /** The chosen episode's video, with source episode only */
+  youtubeId: string | null;
+}
+
 /** A show as the editor sends it (an existing show carries its id). */
 export interface TitleShowDraft {
   id?: number;
@@ -25,6 +34,8 @@ export interface TitleShowDraft {
   /** Season names by season number */
   seasonNames?: Record<string, string>;
   patterns: TitlePatternDraft[];
+  /** Left out: the server keeps the stored choice (a new show: first) */
+  poster?: { source: PosterSource; youtubeId?: string | null };
 }
 
 export interface TitleShowCounts {
@@ -47,6 +58,8 @@ export interface TitleShow {
   seasonNames: Record<string, string>;
   patterns: Array<TitlePatternDraft & { compiledRegex: string }>;
   counts: TitleShowCounts | null;
+  /** Missing from an older server's answer: read as first */
+  poster?: ShowPoster;
 }
 
 export interface TitleShowConflict {

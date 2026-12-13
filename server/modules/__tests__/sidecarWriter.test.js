@@ -2,10 +2,16 @@ jest.mock('../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest
 jest.mock('../configModule', () => ({ getConfig: jest.fn(), getImagePath: jest.fn() }));
 jest.mock('../tvShows/episodePlacement', () => ({ earliestEpisodeDate: jest.fn() }));
 jest.mock('../../models/tvshowseason', () => ({ findAll: jest.fn() }));
+jest.mock('../../models/video', () => ({ findAll: jest.fn(async () => []), findOne: jest.fn(async () => null) }));
+jest.mock('../../models/videoclassification', () => ({ findAll: jest.fn(async () => []), findOne: jest.fn(async () => null) }));
+jest.mock('child_process', () => ({ execFile: jest.fn(), execFileSync: jest.fn() }));
+jest.mock('axios', () => ({ get: jest.fn(async () => { throw new Error('no requests in tests'); }) }));
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { TINY_JPEG } = require('../tvShows/__tests__/fixtures/tinyJpeg');
+const { readMarker } = require('../tvShows/posterMarker');
 
 const ID = 'abcdefghijk';
 const INFO = { id: ID, title: 'Big Build', upload_date: '20240315', uploader: 'Builder', duration: 600, description: 'Plot' };
@@ -31,6 +37,8 @@ describe('sidecarWriter', () => {
     configModule = require('../configModule');
     configModule.getConfig.mockReturnValue({});
     configModule.getImagePath.mockReturnValue(imageDir);
+    configModule.directoryPath = root;
+    configModule.ffmpegPath = 'ffmpeg';
     episodePlacement = require('../tvShows/episodePlacement');
     episodePlacement.earliestEpisodeDate.mockResolvedValue('2024-03-15');
     sidecarWriter = require('../sidecarWriter');
@@ -175,6 +183,7 @@ describe('sidecarWriter', () => {
         TvShowSeason.findAll.mockResolvedValue([
           { season: 2, name: 'V-Force' }, { season: 3, name: null }, { season: 4, name: 'Metal' },
         ]);
+        require('../../models/videoclassification').findAll.mockResolvedValue([]);
         showDir = path.join(root, 'Beyblade');
         fs.mkdirSync(path.join(showDir, 'Season 02'), { recursive: true });
         fs.mkdirSync(path.join(showDir, 'Season 03'), { recursive: true });
@@ -211,12 +220,52 @@ describe('sidecarWriter', () => {
         expect(fs.existsSync(path.join(showDir, 'Season 03', 'season.nfo'))).toBe(false);
       });
 
-      it('copies the channel art into the show folder', async () => {
-        fs.writeFileSync(path.join(imageDir, 'channelthumb-UC1.jpg'), 'avatar');
+      it('copies the channel art into the show folder, marked as Youtarr\'s poster', async () => {
+        fs.writeFileSync(path.join(imageDir, 'channelthumb-UC1.jpg'), TINY_JPEG);
 
         await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
 
-        expect(fs.readFileSync(path.join(showDir, 'poster.jpg'), 'utf8')).toBe('avatar');
+        expect(readMarker(fs.readFileSync(path.join(showDir, 'poster.jpg')))).toMatchObject({ source: 'channel', intact: true });
+      });
+
+      it('builds the poster from the first downloaded episode\'s thumbnail', async () => {
+        const episodeFile = path.join(showDir, 'Season 02', `Beyblade - s02e01 [${ID}].mp4`);
+        const thumbnail = path.join(showDir, 'Season 02', `Beyblade - s02e01 [${ID}].jpg`);
+        fs.writeFileSync(thumbnail, 'thumb');
+        fs.writeFileSync(path.join(imageDir, 'channelthumb-UC1.jpg'), TINY_JPEG);
+        require('../../models/videoclassification').findOne.mockResolvedValueOnce({ youtube_id: ID, season: 2, episode: 1 });
+        require('../../models/video').findOne.mockResolvedValueOnce({ filePath: episodeFile, audioFilePath: null });
+        const childProcess = require('child_process');
+        const fedToFfmpeg = [];
+        childProcess.execFile.mockImplementation((file, args, options, callback) => {
+          fs.writeFileSync(args[args.length - 1], TINY_JPEG);
+          setImmediate(() => callback(null, '', ''));
+          return { stdin: { on: jest.fn(), end: (bytes) => fedToFfmpeg.push(Buffer.from(bytes).toString()) } };
+        });
+
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+
+        expect(fedToFfmpeg).toEqual(['thumb']);
+        expect(childProcess.execFile.mock.calls[0][1]).not.toContain(thumbnail);
+        expect(readMarker(fs.readFileSync(path.join(showDir, 'poster.jpg')))).toMatchObject({ source: ID, intact: true });
+      });
+
+      it('keeps a poster.jpg the user put in the show folder', async () => {
+        fs.writeFileSync(path.join(imageDir, 'channelthumb-UC1.jpg'), TINY_JPEG);
+        fs.writeFileSync(path.join(showDir, 'poster.jpg'), 'mine');
+
+        await sidecarWriter.writeShowMetadata({ show: titleShow, showDir });
+
+        expect(fs.readFileSync(path.join(showDir, 'poster.jpg'), 'utf8')).toBe('mine');
+      });
+
+      it('still copies the banner as backdrop.jpg when backdrops are on', async () => {
+        configModule.getConfig.mockReturnValue({ writeBackdropImages: true });
+        fs.writeFileSync(path.join(imageDir, 'channelbanner-UC1.jpg'), 'banner');
+
+        await sidecarWriter.writeShowMetadata({ show: { ...titleShow }, showDir });
+
+        expect(fs.readFileSync(path.join(showDir, 'backdrop.jpg'), 'utf8')).toBe('banner');
       });
 
       it('writes nothing into a show folder that does not exist', async () => {

@@ -52,6 +52,7 @@ function publicShow(show, counts) {
     retired: show.retired,
     excludeTerms: show.excludeTerms,
     seasonNames: show.seasonNames,
+    poster: show.poster,
     patterns: show.patterns.map((pattern) => ({
       text: pattern.text,
       kind: pattern.kind,

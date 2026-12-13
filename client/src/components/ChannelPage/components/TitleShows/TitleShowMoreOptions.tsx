@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Accordion, AccordionDetails, AccordionSummary, Box, TextField } from '../../../ui';
 import { InfoTooltip } from '../../../shared/InfoTooltip';
+import { ShowPoster, TitleShowPreview } from '../../../../types/titleShows';
 import SeasonNamesEditor, { SeasonNameRow } from './SeasonNamesEditor';
+import TitleShowPosterPicker from './TitleShowPosterPicker';
 
 const EXCLUDE_LABEL = 'Exclude titles containing';
 const EXCLUDE_INFO = 'One per line. A title containing any of them never joins this show (another show can still take it).';
@@ -12,16 +14,22 @@ interface TitleShowMoreOptionsProps {
   onExcludeChange: (excludeText: string) => void;
   seasonRows: SeasonNameRow[];
   onSeasonRowsChange: (seasonRows: SeasonNameRow[]) => void;
-  /** Open when the editor opens (the show has exclude terms or season names) */
+  poster: ShowPoster;
+  onPosterChange: (poster: ShowPoster) => void;
+  /** The editor's live preview, for the poster's episodes */
+  preview: TitleShowPreview | null;
+  showKey: string;
+  /** Open when the editor opens (the show has exclude terms, season names or a poster choice) */
   defaultOpen: boolean;
-  /** Kept open while a season name keeps the show from saving */
+  /** Kept open while a season name or the poster keeps the show from saving */
   forceOpen: boolean;
   plexConnected?: boolean;
 }
 
-/** A show's exclude terms and season names, folded away until wanted. */
+/** A show's exclude terms, season names and poster, folded away until wanted. */
 function TitleShowMoreOptions({
-  excludeText, onExcludeChange, seasonRows, onSeasonRowsChange, defaultOpen, forceOpen, plexConnected = false,
+  excludeText, onExcludeChange, seasonRows, onSeasonRowsChange, poster, onPosterChange, preview, showKey, defaultOpen, forceOpen,
+  plexConnected = false,
 }: TitleShowMoreOptionsProps) {
   const [open, setOpen] = useState(defaultOpen);
 
@@ -37,6 +45,7 @@ function TitleShowMoreOptions({
           <InfoTooltip text={EXCLUDE_INFO} label={`About ${EXCLUDE_LABEL}`} />
         </Box>
         <SeasonNamesEditor rows={seasonRows} onChange={onSeasonRowsChange} showPlexHint={plexConnected} />
+        <TitleShowPosterPicker poster={poster} onChange={onPosterChange} preview={preview} showKey={showKey} />
       </AccordionDetails>
     </Accordion>
   );

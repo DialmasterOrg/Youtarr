@@ -109,6 +109,7 @@ A channel saved as a TV show is a show folder inside a TV shows folder, with a s
     |       `-- S2026E09281530 - Title [id].nfo    # Episode metadata
     `-- Hermitcraft/                               # A show inside the Grian channel
         |-- tvshow.nfo                             # Show metadata and season names
+        |-- poster.jpg                             # Made from an episode's thumbnail
         |-- Season 10/
         |   |-- season.nfo                         # Only for a named season
         |   |-- S10E05 - Episode title [id].mp4    # Season and episode from the title

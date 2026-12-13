@@ -197,7 +197,15 @@ const TV_SEASON_IGNORABLE_FILE_PATTERN = /^(season\.nfo|(poster|folder|banner|fa
  * season folders are gone: tvshow.nfo, show art, season posters stored at the
  * show level, and .plexignore. Only applied inside TV library folders.
  */
-const TV_SHOW_IGNORABLE_FILE_PATTERN = /^(tvshow\.nfo|\.plexignore|(poster|folder|banner|fanart|backdrop|landscape|logo|clearlogo|clearart|thumb)\.(jpe?g|png|webp|tbn)|season(\d+|-specials|-all)(-(poster|banner|fanart|landscape))?\.(jpe?g|png|webp|tbn))$/i;
+const TV_SHOW_IGNORABLE_FILE_PATTERN = /^(tvshow\.nfo|\.plexignore|\.poster\.youtarr-part-\d+-[0-9a-f]+\.jpg|(poster|folder|banner|fanart|backdrop|landscape|logo|clearlogo|clearart|thumb)\.(jpe?g|png|webp|tbn)|season(\d+|-specials|-all)(-(poster|banner|fanart|landscape))?\.(jpe?g|png|webp|tbn))$/i;
+
+/**
+ * The temp file a show poster is written to before its rename over
+ * poster.jpg (tvShows/showPoster): `.poster.youtarr-part-<pid>-<random hex>.jpg`.
+ * One a crash left behind is junk to the cleanups above.
+ */
+const SHOW_POSTER_TEMP_PREFIX = '.poster.youtarr-part-';
+const SHOW_POSTER_TEMP_FILE_PATTERN = /^\.poster\.youtarr-part-\d+-[0-9a-f]+\.jpg$/;
 
 /**
  * Entries Youtarr itself creates at the top of the downloads folder: the
@@ -246,5 +254,7 @@ module.exports = {
   MAIN_LIBRARY_FOLDER,
   SEASON_FOLDER_PATTERN,
   TV_SEASON_IGNORABLE_FILE_PATTERN,
-  TV_SHOW_IGNORABLE_FILE_PATTERN
+  TV_SHOW_IGNORABLE_FILE_PATTERN,
+  SHOW_POSTER_TEMP_PREFIX,
+  SHOW_POSTER_TEMP_FILE_PATTERN
 };

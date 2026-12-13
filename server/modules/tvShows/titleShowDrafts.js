@@ -4,7 +4,7 @@
  * set of active title shows, in order (the first matching show wins).
  *
  * Draft (from the API):
- *   { id?, name, folderName?, excludeTerms?, seasonNames?,
+ *   { id?, name, folderName?, excludeTerms?, seasonNames?, poster?: { source, youtubeId? },
  *     patterns: [{ text, kind, seasonSource, seasonFixed?, episodeSource }] }
  * Normalized: the same with key ('title:<id>' or 'new:<index>'), position,
  * the folder name defaulted, libraryFolder set to the channel's TV shows
@@ -13,7 +13,8 @@
  */
 
 const titleFilterRegex = require('../titleFilterRegex');
-const { MAX_SEASON, MIN_YEAR_SEASON, MAX_YEAR_SEASON } = require('./constants');
+const { VIDEO_ID_PATTERN } = require('../constants/youtube');
+const { MAX_SEASON, MIN_YEAR_SEASON, MAX_YEAR_SEASON, POSTER_SOURCE } = require('./constants');
 const { showFolderNameProblem, sanitizeShowFolderName, folderNameKey } = require('./showFolderNames');
 const {
   compilePattern,
@@ -29,6 +30,11 @@ const MAX_PATTERNS_PER_SHOW = 20;
 const MAX_EXCLUDE_TERMS = 20;
 const MAX_EXCLUDE_TERM_LENGTH = 100;
 const MAX_NAME_LENGTH = 255;
+const POSTER_SOURCES = Object.values(POSTER_SOURCE);
+const POSTER_MESSAGES = Object.freeze({
+  source: 'poster.source must be first, episode or channel.',
+  youtubeId: 'Choose an episode for the poster.',
+});
 // C0 (tab and line breaks included), DEL, C1, and the line and paragraph
 // separators: names go into NFO files, and XML 1.0 forbids most of them.
 // eslint-disable-next-line no-control-regex
@@ -98,6 +104,28 @@ function normalizeSeasonNames(raw) {
   return names;
 }
 
+/**
+ * What is wrong with a draft's poster choice, or null.
+ * @param {*} poster - { source: 'first'|'episode'|'channel', youtubeId?: string|null }
+ * @returns {string|null}
+ */
+function posterProblem(poster) {
+  if (!poster || typeof poster !== 'object' || Array.isArray(poster) || !POSTER_SOURCES.includes(poster.source)) {
+    return POSTER_MESSAGES.source;
+  }
+  if (poster.source !== POSTER_SOURCE.EPISODE) return null;
+  return typeof poster.youtubeId === 'string' && VIDEO_ID_PATTERN.test(poster.youtubeId) ? null : POSTER_MESSAGES.youtubeId;
+}
+
+// Absent (undefined or null): the stored choice stays (a new show: first).
+function normalizePoster(raw) {
+  if (raw.poster === undefined || raw.poster === null) return undefined;
+  const problem = posterProblem(raw.poster);
+  if (problem) throw invalid(problem);
+  const { source, youtubeId } = raw.poster;
+  return { source, youtubeId: source === POSTER_SOURCE.EPISODE ? youtubeId : null };
+}
+
 function normalizePattern(raw, showName, showKey, index) {
   if (!raw || typeof raw !== 'object') throw invalid(`${showName}, pattern ${index + 1}: invalid pattern.`);
   const seasonFixed = raw.seasonFixed === undefined || raw.seasonFixed === null ? null : Number(raw.seasonFixed);
@@ -159,6 +187,7 @@ function normalizeDrafts(rawDrafts, { libraryFolder }) {
       libraryFolder,
       excludeTerms: normalizeExcludeTerms(raw),
       seasonNames: normalizeSeasonNames(raw),
+      poster: normalizePoster(raw),
       patterns: raw.patterns.map((pattern, patternIndex) => normalizePattern(pattern, name, key, patternIndex)),
     };
   });
@@ -189,6 +218,8 @@ async function assertDraftsCompile(drafts) {
 module.exports = {
   MAX_SHOWS_PER_CHANNEL,
   MAX_PATTERNS_PER_SHOW,
+  POSTER_MESSAGES,
+  posterProblem,
   normalizeDrafts,
   assertDraftsCompile
 };

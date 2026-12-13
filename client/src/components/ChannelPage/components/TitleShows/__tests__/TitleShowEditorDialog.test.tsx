@@ -129,6 +129,7 @@ describe('TitleShowEditorDialog', () => {
       excludeTerms: ['Official Clip'],
       seasonNames: { 2: 'V-Force' },
       patterns: [{ text: 'BEYBLADE EN Episode {episode}: {title}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title' }],
+      poster: { source: 'first', youtubeId: null },
     }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -224,6 +225,7 @@ describe('TitleShowEditorDialog', () => {
       patterns: [{ text: 'Metal {episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 3, episodeSource: 'title' }],
       excludeText: 'Clip',
       seasonRows: [{ season: '3', name: 'Fury' }],
+      poster: { source: 'channel', youtubeId: null },
     };
 
     test('fills the editor with the draft as typed, not the stored show', () => {
@@ -267,6 +269,7 @@ describe('TitleShowEditorDialog', () => {
         excludeTerms: ['Clip'],
         seasonNames: { 3: 'Fury' },
         patterns: [{ text: 'Metal {episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 3, episodeSource: 'title' }],
+        poster: { source: 'channel', youtubeId: null },
       }));
     });
   });
@@ -500,6 +503,18 @@ describe('TitleShowEditorDialog', () => {
       mockPreviews(previewOf([...FINAL_LIFE, ...BUILD_BATTLE]), previewOf(BUILD_BATTLE));
       renderEditor();
       fireEvent.click(screen.getByRole('button', { name: 'Use Final Life, 2 videos' }));
+      expect(screen.queryByRole('button', { name: 'Use Final Life, 2 videos' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Use Build Battle, 2 videos' })).toBeInTheDocument();
+    });
+
+    test('still come from the show\'s own preview while the poster waits for an episode', async () => {
+      mockPreviews(previewOf([...FINAL_LIFE, ...BUILD_BATTLE]), previewOf(BUILD_BATTLE));
+      renderEditor();
+      fireEvent.click(screen.getByRole('button', { name: 'Use Final Life, 2 videos' }));
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      fireEvent.mouseDown(screen.getByRole('button', { name: 'Poster from' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'An episode\'s thumbnail' }));
+      expect(screen.getByRole('button', { name: 'Save show' })).toHaveAccessibleDescription('Choose an episode for the poster.');
       expect(screen.queryByRole('button', { name: 'Use Final Life, 2 videos' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Use Build Battle, 2 videos' })).toBeInTheDocument();
     });
@@ -775,8 +790,139 @@ describe('TitleShowEditorDialog', () => {
 
     test('is open for a form kept from a cancelled review with exclude terms', () => {
       renderEditor({
-        initialForm: { name: 'Beyblade', folderName: '', patterns: [{ ...SHOW.patterns[0] }], excludeText: 'Clip', seasonRows: [] },
+        initialForm: {
+          name: 'Beyblade', folderName: '', patterns: [{ ...SHOW.patterns[0] }], excludeText: 'Clip', seasonRows: [],
+          poster: { source: 'first', youtubeId: null },
+        },
       });
+      expect(moreOptions()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    test('is open for a show whose poster is not the first episode\'s thumbnail', () => {
+      renderEditor({ show: { ...SHOW, excludeTerms: [], seasonNames: {}, poster: { source: 'channel', youtubeId: null } } });
+      expect(moreOptions()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    test('is open for a form kept from a cancelled review with a poster choice', () => {
+      renderEditor({
+        initialForm: {
+          name: 'Beyblade', folderName: '', patterns: [{ ...SHOW.patterns[0] }], excludeText: '', seasonRows: [],
+          poster: { source: 'channel', youtubeId: null },
+        },
+      });
+      expect(moreOptions()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    test('is folded for a show at the first episode\'s thumbnail', () => {
+      renderEditor({ show: { ...SHOW, excludeTerms: [], seasonNames: {}, poster: { source: 'first', youtubeId: null } } });
+      expect(moreOptions()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    test('is open while the poster waits for an episode', async () => {
+      renderEditor({ show: { ...SHOW, excludeTerms: [], seasonNames: {} } });
+      fireEvent.click(moreOptions());
+      fireEvent.mouseDown(screen.getByRole('button', { name: 'Poster from' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'An episode\'s thumbnail' }));
+      fireEvent.click(moreOptions());
+      expect(moreOptions()).toHaveAttribute('aria-expanded', 'true');
+    });
+  });
+
+  describe('the poster', () => {
+    const chooseSource = async (name: string) => {
+      fireEvent.mouseDown(screen.getByRole('button', { name: 'Poster from' }));
+      await userEvent.click(await screen.findByRole('option', { name }));
+    };
+
+    test('saves the choice made', async () => {
+      const { onSave } = renderEditor({ show: SHOW });
+      await chooseSource('The channel\'s picture');
+      fireEvent.click(screen.getByRole('button', { name: 'Save show' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ poster: { source: 'channel', youtubeId: null } })));
+    });
+
+    test('sends a stored choice back when Poster was not touched', async () => {
+      const { onSave } = renderEditor({ show: { ...SHOW, poster: { source: 'episode', youtubeId: 'abc123DEF45' } } });
+      fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Beyblade Burst' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save show' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'Beyblade Burst', poster: { source: 'episode', youtubeId: 'abc123DEF45' },
+      })));
+    });
+
+    test('cannot be saved as An episode\'s thumbnail without an episode, and says so', async () => {
+      renderEditor({ show: SHOW });
+      await chooseSource('An episode\'s thumbnail');
+      expect(screen.getByRole('button', { name: 'Save show' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save show' })).toHaveAccessibleDescription('Choose an episode for the poster.');
+    });
+
+    test('keeps the preview going while it waits for an episode', async () => {
+      renderEditor({ show: SHOW });
+      await chooseSource('An episode\'s thumbnail');
+      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true });
+      expect(screen.getByTestId('preview-tabs')).toBeInTheDocument();
+    });
+
+    test('is left out of the edited show the preview classifies, so a new choice asks no new preview', async () => {
+      renderEditor({ show: SHOW, drafts: [{ id: 3, name: 'Beyblade', patterns: [] }, OTHER] });
+      const lastShows = () => mockPreviewHook.mock.calls[mockPreviewHook.mock.calls.length - 1][2];
+      const before = lastShows();
+      await chooseSource('The channel\'s picture');
+      expect(lastShows()[0]).not.toHaveProperty('poster');
+      // The hook sends a request only when the drafts it is given change in value.
+      expect(JSON.stringify(lastShows())).toBe(JSON.stringify(before));
+    });
+
+    test('waiting for an episode, still previews, lists the show\'s episodes, keeps Save off and More options open', async () => {
+      const episodes: PreviewEpisode[] = [{
+        youtubeId: 'e1', title: 'BEYBLADE EN Episode 1: The Blade Raider', season: 1, episode: 1, code: 'S01E01', status: 'assigned',
+        episodeTitle: 'The Blade Raider', patternIndex: 0, downloadState: 'downloaded',
+      }];
+      const preview = previewOf([], [{
+        key: 'title:3', id: 3, name: 'Beyblade', folderName: 'Beyblade',
+        counts: { episodes: 1, downloaded: 1, pending: 0, duplicates: 0, unsupported: 0 }, episodes, truncated: false,
+      }]);
+      mockPreviewHook.mockReturnValue({ preview, loading: false, error: null, current: true });
+      renderEditor({ show: SHOW });
+      await chooseSource('An episode\'s thumbnail');
+      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true });
+      expect(screen.getByRole('button', { name: 'Save show' })).toHaveAccessibleDescription('Choose an episode for the poster.');
+      expect(screen.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true');
+      // The pattern row has its own Episode select; the poster's comes after it.
+      const episodeSelects = screen.getAllByRole('button', { name: 'Episode' });
+      fireEvent.mouseDown(episodeSelects[episodeSelects.length - 1]);
+      expect(await screen.findByRole('option', { name: 'S01E01 - BEYBLADE EN Episode 1: The Blade Raider' })).toBeInTheDocument();
+    });
+
+    test('of the channel\'s other shows reaches the preview as stored', () => {
+      const other: TitleShowDraft = { ...OTHER, poster: { source: 'episode', youtubeId: 'xyz987UVW65' } };
+      renderEditor({ show: SHOW, drafts: [{ id: 3, name: 'Beyblade', patterns: [] }, other] });
+      const [, , shows] = mockPreviewHook.mock.calls[mockPreviewHook.mock.calls.length - 1];
+      expect(shows[1]).toEqual(other);
+    });
+
+    test('starts at the first episode\'s thumbnail again after Save and add another', async () => {
+      const { onSave } = renderEditor();
+      fillNewShow();
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      await chooseSource('The channel\'s picture');
+      fireEvent.click(screen.getByRole('button', { name: 'Save and add another' }));
+      await waitFor(() => expect(screen.getByLabelText('Show name')).toHaveValue(''));
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ poster: { source: 'channel', youtubeId: null } }));
+      expect(screen.getByRole('button', { name: 'Poster from' })).toHaveTextContent('The first episode\'s thumbnail');
+    });
+  });
+
+  describe('More options, kept', () => {
+    const moreOptions = () => screen.getByRole('button', { name: 'More options' });
+
+    test('stays as it was after Save and add another', async () => {
+      renderEditor();
+      fillNewShow();
+      fireEvent.click(moreOptions());
+      fireEvent.click(screen.getByRole('button', { name: 'Save and add another' }));
+      await waitFor(() => expect(screen.getByLabelText('Show name')).toHaveValue(''));
       expect(moreOptions()).toHaveAttribute('aria-expanded', 'true');
     });
 

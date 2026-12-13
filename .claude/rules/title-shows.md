@@ -15,6 +15,11 @@ paths:
   - "server/modules/tvShows/titleEpisodeAssigner.js"
   - "server/modules/tvShows/titleShowService.js"
   - "server/modules/tvShows/titleShowQueries.js"
+  - "server/modules/tvShows/showPoster.js"
+  - "server/modules/tvShows/posterChoice.js"
+  - "server/modules/tvShows/posterEpisodes.js"
+  - "server/modules/tvShows/posterMarker.js"
+  - "server/modules/tvShows/thumbnailFetch.js"
   - "server/modules/reorganize/titlePending.js"
   - "server/modules/reorganize/titleRun.js"
   - "server/modules/titleFilterRegex.js"
@@ -86,6 +91,18 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - A downloaded duplicate is never ignored, archived or deleted: it becomes, or stays, an episode of the channel's own show, so two files never carry one episode's name.
 - A duplicate not downloaded is ignored (unless the user already did) and its `complete.list` line added. Youtarr records ownership before appending, never claims a line already there, and on release undoes only its own ignore and line.
 - `complete.list` is written only while no download job is In Progress (`archiveSuppressor`: after each commit, before each job, at startup), because a channel job counts archive lines from where it started.
+
+## Show posters
+
+- Poster ownership lives in the file, never the database: a JPEG comment marker with a digest of the rest. A database reset or two racing writers cannot orphan a poster, and an edited one becomes the user's.
+- Besides a marked poster with a matching digest, only an absent `poster.jpg` or an unmarked copy of the cached channel avatar (what older versions wrote) is Youtarr's; anything else is never replaced.
+- Only a regular file can be Youtarr's poster (`lstat` first): a symlink, dangling or pointing at a marked poster, would otherwise be followed or replaced.
+- The thumbnail reaches ffmpeg on stdin (`image2pipe`): ffmpeg 5.1 reads a file name containing `%d` as an image sequence, and newer builds refuse `-pattern_type` for small inputs.
+- The thumbnail fetch asks only `i.ytimg.com`, for an id checked against `VIDEO_ID_PATTERN`, and follows no redirect, so no stored or typed value can point it elsewhere. Its DNS and pause rules are in `.claude/rules/server-runtime.md`.
+- A fetched thumbnail goes straight to ffmpeg, never into the image cache: listings, the trash purge and the RSS feed read a `videothumb-<id>.jpg` there as a downloaded video's.
+- The wanted episode is read as one row; the full episode list only for the fallback after a missed thumbnail, a pending tie only upload times decide, or an id no marker can carry. An unchanged poster then costs one small query per save.
+- `ensureShowPoster` never rejects, and the post-processor wraps its call as well: a poster is never worth a failed download, save or move.
+- The post-processor passes its download to `ensureShowPoster`, because the video's row is written only later: a query alone would miss a new first episode.
 
 ## Caches and processes
 

@@ -15,7 +15,9 @@ TvShow.init(
     library_folder: { type: DataTypes.STRING(100), allowNull: false, defaultValue: '' },
     position: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     exclude_terms: { type: DataTypes.TEXT, allowNull: true },
+    // A title show's poster choice: NULL (= first), 'episode' or 'channel'.
     poster_source: { type: DataTypes.STRING(255), allowNull: true },
+    poster_youtube_id: { type: DataTypes.STRING(32), allowNull: true },
     external_key: { type: DataTypes.STRING(64), allowNull: false },
     previous_videos_folder: { type: DataTypes.STRING(255), allowNull: true },
     retired_at: { type: DataTypes.DATE, allowNull: true },

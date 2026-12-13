@@ -23,7 +23,7 @@ const RESTING_LINE = 'This channel\'s shows rest while it is saved as Videos. Th
 const CHANGE_FAILED_MESSAGE = 'The change could not be saved';
 const DELETE_FAILED_MESSAGE = 'Failed to delete the copy';
 
-/** A stored show as the draft that saves it unchanged. */
+/** A stored show as the draft that saves it unchanged (an answer without a poster sends none: the server keeps it). */
 export function titleShowToDraft(show: TitleShow): TitleShowDraft {
   return {
     id: show.id,
@@ -34,6 +34,7 @@ export function titleShowToDraft(show: TitleShow): TitleShowDraft {
     patterns: show.patterns.map(({ text, kind, seasonSource, seasonFixed, episodeSource }) => ({
       text, kind, seasonSource, seasonFixed, episodeSource,
     })),
+    ...(show.poster ? { poster: { source: show.poster.source, youtubeId: show.poster.youtubeId } } : {}),
   };
 }
 

@@ -8,6 +8,7 @@ paths:
   - "server/modules/logLevelSync.js"
   - "server/modules/databaseSocket.js"
   - "server/modules/youtubeExistenceCheck.js"
+  - "server/modules/tvShows/thumbnailFetch.js"
   - "server/modules/webSocketServer.js"
   - "server/modules/webSocketAuth.js"
   - "server/modules/messageEmitter.js"
@@ -47,6 +48,7 @@ Process lifecycle, logging, DNS and database connections, the WebSocket, session
 - `databaseSocket` is mysql2's `stream` factory (`db.js` `dialectOptions.stream`): it reuses the last address a connection reached and looks the host up again only after a connection fails before connecting.
 - `youtubeExistenceCheck` (the oEmbed HEAD "does this video still exist" check behind the channel and Videos listings) resolves through c-ares (`dns.Resolver`, off the threadpool; A and AAAA in parallel, IPv4 first, so an IPv6-only host still connects).
 - It answers `exists`/`removed`/`unknown`; callers leave `youtube_removed_checked_at` alone on `unknown`, so the check runs again later. After a request gets no answer it pauses checks for 5 minutes, then lets one request at a time test whether YouTube answers.
+- The show poster thumbnail fetch (`tvShows/thumbnailFetch`, `i.ytimg.com`, server and post-processor) resolves through that c-ares lookup, and a request with no answer stops it and pauses its fetches 5 minutes, but with no one-request probe afterwards.
 
 ## Logging
 

@@ -89,6 +89,7 @@ describe('useTitleShowForm', () => {
       ],
       excludeText: 'Clip\n\nDub',
       seasonRows: [{ season: '2', name: 'Fury' }, { season: '3', name: '' }],
+      poster: { source: 'channel', youtubeId: null },
     };
 
     test('starts from every field as typed instead of the stored show', () => {
@@ -108,6 +109,7 @@ describe('useTitleShowForm', () => {
           { text: '(?i)Metal (?P<episode>\\d+)', kind: 'regex', seasonSource: 'year', seasonFixed: null, episodeSource: 'title' },
           { text: 'Recap', kind: 'simple', seasonSource: 'fixed', seasonFixed: 0, episodeSource: 'order' },
         ],
+        poster: { source: 'channel', youtubeId: null },
       });
     });
 
@@ -295,7 +297,7 @@ describe('useTitleShowForm', () => {
 
     test('a draft restored after a cancelled review is as typed', () => {
       const kept: TitleShowForm = {
-        name: 'Beyblade', folderName: '', excludeText: '', seasonRows: [],
+        name: 'Beyblade', folderName: '', excludeText: '', seasonRows: [], poster: { source: 'first', youtubeId: null },
         patterns: [{ text: 'S{season}E{episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title' }],
       };
       const { result } = renderHook(() => useTitleShowForm(true, null, kept));
@@ -325,7 +327,68 @@ describe('useTitleShowForm', () => {
     const { result } = renderHook(() => useTitleShowForm(true, null));
     act(() => result.current.update({ name: 'Beyblade', excludeText: 'Clip' }));
     act(() => result.current.reset());
-    expect(result.current.form).toEqual({ name: '', folderName: '', patterns: [EMPTY_PATTERN], excludeText: '', seasonRows: [] });
+    expect(result.current.form).toEqual({
+      name: '', folderName: '', patterns: [EMPTY_PATTERN], excludeText: '', seasonRows: [], poster: { source: 'first', youtubeId: null },
+    });
+  });
+
+  describe('the poster', () => {
+    const CHOSEN: TitleShow = { ...SHOW, poster: { source: 'episode', youtubeId: 'abc123DEF45' } };
+
+    test('starts a new show at the first episode\'s thumbnail', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, null));
+      expect(result.current.form.poster).toEqual({ source: 'first', youtubeId: null });
+    });
+
+    test('starts a stored show without a poster in the answer at the first episode\'s thumbnail', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, SHOW));
+      expect(result.current.draft.poster).toEqual({ source: 'first', youtubeId: null });
+    });
+
+    test('starts from the stored choice', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, CHOSEN));
+      expect(result.current.form.poster).toEqual({ source: 'episode', youtubeId: 'abc123DEF45' });
+      expect(result.current.draft.poster).toEqual({ source: 'episode', youtubeId: 'abc123DEF45' });
+    });
+
+    test('sends the episode only with An episode\'s thumbnail', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, CHOSEN));
+      act(() => result.current.update({ poster: { source: 'channel', youtubeId: 'abc123DEF45' } }));
+      expect(result.current.draft.poster).toEqual({ source: 'channel', youtubeId: null });
+      act(() => result.current.update({ poster: { source: 'first', youtubeId: 'abc123DEF45' } }));
+      expect(result.current.draft.poster).toEqual({ source: 'first', youtubeId: null });
+    });
+
+    test('cannot save An episode\'s thumbnail without an episode, and says so', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, SHOW));
+      act(() => result.current.update({ poster: { source: 'episode', youtubeId: null } }));
+      expect([result.current.valid, result.current.problem]).toEqual([false, 'Choose an episode for the poster.']);
+    });
+
+    test('can still be classified while only the poster\'s episode is missing', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, SHOW));
+      act(() => result.current.update({ poster: { source: 'episode', youtubeId: null } }));
+      expect(result.current.classifiable).toBe(true);
+    });
+
+    test('cannot be classified while a season name is wrong', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, SHOW));
+      act(() => result.current.update({ seasonRows: [{ season: '250', name: 'Too far' }] }));
+      expect(result.current.classifiable).toBe(false);
+    });
+
+    test('leaves the poster out of the draft the preview classifies', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, CHOSEN));
+      expect('poster' in result.current.previewDraft).toBe(false);
+      expect(result.current.previewDraft).toEqual(expect.objectContaining({ id: 3, name: 'Beyblade' }));
+    });
+
+    test('goes back to the first episode\'s thumbnail on reset', () => {
+      const { result } = renderHook(() => useTitleShowForm(true, null));
+      act(() => result.current.update({ poster: { source: 'episode', youtubeId: 'abc123DEF45' } }));
+      act(() => result.current.reset());
+      expect(result.current.form.poster).toEqual({ source: 'first', youtubeId: null });
+    });
   });
 
   test('starts again from the show each time the editor opens', () => {

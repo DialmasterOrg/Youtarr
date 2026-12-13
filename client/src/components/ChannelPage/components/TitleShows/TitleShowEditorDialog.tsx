@@ -27,7 +27,7 @@ import TitleShowMoreOptions from './TitleShowMoreOptions';
 import TitleShowPreviewTabs from './TitleShowPreviewTabs';
 import { usePatternInsert } from './usePatternInsert';
 import { useSeriesSuggestions } from './useSeriesSuggestions';
-import { EMPTY_PATTERN, TitleShowForm, useTitleShowForm } from './useTitleShowForm';
+import { EMPTY_PATTERN, posterNeedsEpisode, TitleShowForm, useTitleShowForm } from './useTitleShowForm';
 
 const PATTERNS_HEADING = 'Title patterns';
 const PATTERNS_INFO = 'A pattern matches anywhere in a title, ignoring case. Start it with ^ to match only from the start of the title. '
@@ -62,10 +62,11 @@ export interface TitleShowEditorDialogProps {
   onRestore?: (showId: number) => Promise<void>;
 }
 
-/** Open More options at the start: the form starts with exclude terms or season names. */
+/** Open More options at the start: the form starts with exclude terms, season names or a poster choice. */
 function hasMoreOptions(show: TitleShow | null, kept: TitleShowForm | null): boolean {
-  if (kept) return Boolean(kept.excludeText.trim()) || kept.seasonRows.length > 0;
-  return show !== null && (show.excludeTerms.length > 0 || Object.keys(show.seasonNames).length > 0);
+  if (kept) return Boolean(kept.excludeText.trim()) || kept.seasonRows.length > 0 || kept.poster.source !== 'first';
+  return show !== null && (show.excludeTerms.length > 0 || Object.keys(show.seasonNames).length > 0
+    || (show.poster?.source ?? 'first') !== 'first');
 }
 
 /** Add or edit a title show: name, folder name, patterns, exclude terms, season names, with a live preview. */
@@ -73,7 +74,9 @@ function TitleShowEditorDialog({
   open, token, channelId, channelName, tvFolder, show, drafts, initialForm = null, plexConnected = false, onClose, onSave, onReviewMove,
   onRestore,
 }: TitleShowEditorDialogProps) {
-  const { form, update, setPattern, reset, draft, valid, problem, patternProblems, previewable } = useTitleShowForm(open, show, initialForm);
+  const {
+    form, update, setPattern, reset, draft, previewDraft, valid, classifiable, problem, patternProblems, previewable,
+  } = useTitleShowForm(open, show, initialForm);
   const problemId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
   // Which button's save is running: its spinner shows there, and both wait.
@@ -96,13 +99,13 @@ function TitleShowEditorDialog({
   const index = show ? drafts.findIndex((entry) => entry.id === show.id) : drafts.length;
   const showKey = show ? `title:${show.id}` : `new:${index}`;
   const previewShows = useMemo(() => (show
-    ? drafts.map((entry) => (entry.id === show.id ? draft : entry))
-    : [...drafts, draft]), [drafts, draft, show]);
+    ? drafts.map((entry) => (entry.id === show.id ? previewDraft : entry))
+    : [...drafts, previewDraft]), [drafts, previewDraft, show]);
   // A new show's series suggestions read the titles the other shows leave, until its own preview can say it;
   // the other shows' preview only while it is for them as they are (a show just saved took its titles).
   const others = useTitleShowPreview(channelId, token, drafts, { enabled: open && !show });
-  const { preview, loading, error, current } = useTitleShowPreview(channelId, token, previewShows, { enabled: open && valid });
-  const titlesFrom = show ? null : (valid && preview) || (others.current ? others.preview : null);
+  const { preview, loading, error, current } = useTitleShowPreview(channelId, token, previewShows, { enabled: open && classifiable });
+  const titlesFrom = show ? null : (classifiable && preview) || (others.current ? others.preview : null);
   // The server lists at most 500 of the titles no show takes: past that, counts are lower bounds.
   const titles = useMemo(() => (titlesFrom ? {
     titles: titlesFrom.unmatched.videos.map((video) => video.title),
@@ -222,8 +225,12 @@ function TitleShowEditorDialog({
             onExcludeChange={(excludeText) => update({ excludeText })}
             seasonRows={form.seasonRows}
             onSeasonRowsChange={(seasonRows) => update({ seasonRows })}
+            poster={form.poster}
+            onPosterChange={(poster) => update({ poster })}
+            preview={preview}
+            showKey={showKey}
             defaultOpen={hasMoreOptions(show, initialForm)}
-            forceOpen={form.seasonRows.some((row) => seasonRowProblem(row, form.seasonRows))}
+            forceOpen={form.seasonRows.some((row) => seasonRowProblem(row, form.seasonRows)) || posterNeedsEpisode(form.poster)}
             plexConnected={plexConnected}
           />
 
@@ -248,7 +255,7 @@ function TitleShowEditorDialog({
 
           <Box className="flex flex-col gap-2">
             <Typography variant="body2" className="font-semibold">Preview</Typography>
-            {valid && <TitleShowPreviewTabs preview={preview} showKey={showKey} loading={loading} error={error} channelName={channelName} />}
+            {classifiable && <TitleShowPreviewTabs preview={preview} showKey={showKey} loading={loading} error={error} channelName={channelName} />}
             {!previewable && <Typography variant="body2" color="text.secondary">Name the show and write a pattern to preview it.</Typography>}
           </Box>
         </Box>

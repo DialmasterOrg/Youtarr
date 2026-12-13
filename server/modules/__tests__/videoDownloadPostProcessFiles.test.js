@@ -133,6 +133,13 @@ const mockEpisodeConflicts = {
 
 jest.mock('../tvShows/episodeConflicts', () => mockEpisodeConflicts);
 
+// A title show's own poster is tested on its own.
+const mockShowPoster = {
+  ensureShowPoster: jest.fn(() => Promise.resolve()),
+};
+
+jest.mock('../tvShows/showPoster', () => mockShowPoster);
+
 // Loaded by the real routing (through channelFolders), never queried by it;
 // the owner lookup reads a re-downloaded video's stored owner from them.
 const mockVideoModel = { findAll: jest.fn(() => Promise.resolve([])) };
@@ -3090,6 +3097,63 @@ describe('videoDownloadPostProcessFiles', () => {
 
         expect(fs.copySync).toHaveBeenCalledWith(ownerThumb, `${showDir}/poster.jpg`, { overwrite: true });
         expect(fs.copySync).not.toHaveBeenCalledWith(uploaderThumb, expect.anything(), expect.anything());
+        expect(mockShowPoster.ensureShowPoster).not.toHaveBeenCalled();
+      });
+
+      describe('in a title show', () => {
+        const titlePlacement = { ...placement, show: { ...placement.show, kind: 'title' } };
+        const ownerThumb = '/mock/images/channelthumb-UCowner.jpg';
+
+        beforeEach(() => {
+          configModule.__setConfig({ writeChannelPosters: true, writeVideoNfoFiles: true });
+          mockEpisodePlacement.planEpisode.mockResolvedValue(titlePlacement);
+          fs.existsSync.mockImplementation((p) => [tempJsonPath, episodePath, ownerThumb].includes(p));
+        });
+
+        it('gives the show its own poster, counting this download, instead of the channel\'s picture', async () => {
+          await loadModule();
+          await settleAsync();
+
+          expect(mockShowPoster.ensureShowPoster).toHaveBeenCalledWith(titlePlacement.show, {
+            showFolderPath: showDir,
+            download: { youtubeId: 'abc123', filePath: episodePath, uploadDate: '20240131' },
+          });
+          expect(fs.copySync).not.toHaveBeenCalledWith(ownerThumb, `${showDir}/poster.jpg`, expect.anything());
+        });
+
+        it('finishes the download when the show poster rejects', async () => {
+          mockShowPoster.ensureShowPoster.mockRejectedValueOnce(new Error('unexpected'));
+
+          await loadModule();
+          await settleAsync();
+
+          expect(process.exit).not.toHaveBeenCalled();
+          expect(JobVideoDownload.update).toHaveBeenCalledWith(
+            { status: 'completed', file_path: episodePath },
+            expect.any(Object)
+          );
+          expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ id: 'abc123' }), expect.any(String));
+        });
+
+        it('asks for no poster while channel posters are turned off', async () => {
+          configModule.__setConfig({ writeChannelPosters: false, writeVideoNfoFiles: true });
+
+          await loadModule();
+          await settleAsync();
+
+          expect(mockShowPoster.ensureShowPoster).not.toHaveBeenCalled();
+        });
+
+        it('still copies the channel banner as the show backdrop', async () => {
+          configModule.__setConfig({ writeChannelPosters: true, writeBackdropImages: true });
+          const ownerBanner = '/mock/images/channelbanner-UCowner.jpg';
+          fs.existsSync.mockImplementation((p) => [tempJsonPath, episodePath, ownerThumb, ownerBanner].includes(p));
+
+          await loadModule();
+          await settleAsync();
+
+          expect(fs.copySync).toHaveBeenCalledWith(ownerBanner, `${showDir}/backdrop.jpg`, expect.anything());
+        });
       });
 
       it('refuses the move and reports it when the show folder looks unmounted', async () => {

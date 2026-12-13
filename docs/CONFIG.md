@@ -410,7 +410,7 @@ Sync reads from the servers (server -> Youtarr); Youtarr writes watch state back
 - **Type**: `boolean`
 - **Default**: `true`
 - **Description**: Generate channel poster images for media servers
-- **Note**: Creates poster.jpg in each channel directory
+- **Note**: Creates poster.jpg in each channel directory. It also gates the posters of shows inside a channel, which are made from an episode's thumbnail (see [The show's poster](USAGE_GUIDE.md#the-shows-poster)).
 
 ### Write Video NFO Files
 - **Config Key**: `writeVideoNfoFiles`

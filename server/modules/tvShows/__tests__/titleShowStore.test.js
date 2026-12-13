@@ -67,6 +67,32 @@ describe('titleShowStore', () => {
       expect(show.patterns.map((pattern) => [pattern.id, pattern.key])).toEqual([[30, 'title:3#0'], [31, 'title:3#1']]);
     });
 
+    it('describes the poster choice, first for a NULL source', async () => {
+      models.TvShow.findAll.mockResolvedValue([
+        showRow(3),
+        showRow(4, { poster_source: 'episode', poster_youtube_id: 'dQw4w9WgXcQ' }),
+        showRow(5, { poster_source: 'channel' }),
+      ]);
+      const shows = await store.listTitleShows(CHANNEL_ID);
+      expect(shows.map((show) => show.poster)).toEqual([
+        { source: 'first', youtubeId: null },
+        { source: 'episode', youtubeId: 'dQw4w9WgXcQ' },
+        { source: 'channel', youtubeId: null },
+      ]);
+    });
+
+    it.each([[null], ['short'], ['../../etc/x']])('answers a stored episode choice with the id %j as first', async (youtubeId) => {
+      models.TvShow.findAll.mockResolvedValue([showRow(3, { poster_source: 'episode', poster_youtube_id: youtubeId })]);
+      const [show] = await store.listTitleShows(CHANNEL_ID);
+      expect(show.poster).toEqual({ source: 'first', youtubeId: null });
+    });
+
+    it('reads a stored poster source it does not know as first', async () => {
+      models.TvShow.findAll.mockResolvedValue([showRow(3, { poster_source: 'avatar', poster_youtube_id: 'dQw4w9WgXcQ' })]);
+      const [show] = await store.listTitleShows(CHANNEL_ID);
+      expect(show.poster).toEqual({ source: 'first', youtubeId: null });
+    });
+
     it('asks only for active title shows of the channel by default', async () => {
       models.TvShow.findAll.mockResolvedValue([]);
       await store.listTitleShows(CHANNEL_ID);
@@ -126,6 +152,33 @@ describe('titleShowStore', () => {
         expect.objectContaining({ name: 'Beyblade', position: 2, retired_at: null }),
         expect.anything()
       );
+    });
+
+    it('stores a new show\'s poster choice as NULL when the draft has none', async () => {
+      await store.saveDefinitions({ channelId: CHANNEL_ID, drafts: [draft('new:0')] });
+      const values = models.TvShow.create.mock.calls[0][0];
+      expect(values).not.toHaveProperty('poster_source');
+      expect(values).not.toHaveProperty('poster_youtube_id');
+    });
+
+    it('keeps an existing show\'s poster choice when the draft has none', async () => {
+      const existing = { ...showRow(3, { poster_source: 'channel' }), update: jest.fn() };
+      models.TvShow.findAll.mockResolvedValue([existing]);
+      await store.saveDefinitions({ channelId: CHANNEL_ID, drafts: [draft('title:3')] });
+      const values = existing.update.mock.calls[0][0];
+      expect(values).not.toHaveProperty('poster_source');
+      expect(values).not.toHaveProperty('poster_youtube_id');
+    });
+
+    it.each([
+      [{ source: 'episode', youtubeId: 'dQw4w9WgXcQ' }, { poster_source: 'episode', poster_youtube_id: 'dQw4w9WgXcQ' }],
+      [{ source: 'channel', youtubeId: null }, { poster_source: 'channel', poster_youtube_id: null }],
+      [{ source: 'first', youtubeId: null }, { poster_source: null, poster_youtube_id: null }],
+    ])('stores the poster choice %j', async (poster, stored) => {
+      const existing = { ...showRow(3), update: jest.fn() };
+      models.TvShow.findAll.mockResolvedValue([existing]);
+      await store.saveDefinitions({ channelId: CHANNEL_ID, drafts: [draft('title:3', { poster })] });
+      expect(existing.update).toHaveBeenCalledWith(expect.objectContaining(stored), expect.anything());
     });
 
     it('refuses a show id the channel does not own', async () => {

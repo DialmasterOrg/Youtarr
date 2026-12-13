@@ -1,6 +1,7 @@
 /* eslint-env jest */
 const express = require('express');
 const request = require('supertest');
+const { POSTER_MESSAGES } = require('../../modules/tvShows/titleShowDrafts');
 
 jest.mock('../../logger', () => ({ error: jest.fn(), info: jest.fn(), warn: jest.fn(), debug: jest.fn() }));
 // For the list size checks, which run the real service, saver and drafts:
@@ -227,6 +228,24 @@ describe('title show routes', () => {
       expect([res.status, res.body]).toEqual([400, { error: 'Beyblade, pattern 1: The pattern is empty.' }]);
     });
 
+    test('passes a valid poster choice on', async () => {
+      const draft = { name: 'Beyblade', poster: { source: 'episode', youtubeId: VIDEO_ID } };
+      const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/shows`).send(draft);
+      expect(res.status).toBe(200);
+      expect(titleShowService.createShow).toHaveBeenCalledWith(channel, draft);
+    });
+
+    test.each([
+      [{ source: 'upload' }, POSTER_MESSAGES.source],
+      ['first', POSTER_MESSAGES.source],
+      [{ source: 'episode' }, POSTER_MESSAGES.youtubeId],
+      [{ source: 'episode', youtubeId: '../../etc/x' }, POSTER_MESSAGES.youtubeId],
+    ])('refuses the poster %j before the service', async (poster, message) => {
+      const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/shows`).send({ name: 'x', poster });
+      expect([res.status, res.body]).toEqual([400, { error: message }]);
+      expect(titleShowService.createShow).not.toHaveBeenCalled();
+    });
+
     test('refuses a body that is not a show', async () => {
       const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/shows`).send([1, 2]);
       expect([res.status, res.body]).toEqual([400, { error: 'The body must be a show' }]);
@@ -266,6 +285,17 @@ describe('title show routes', () => {
     test('edits a show', async () => {
       await api('put', `/api/channels/${CHANNEL_ID}/tv/shows/4`).send({ name: 'Renamed' });
       expect(titleShowService.updateShow).toHaveBeenCalledWith(channel, 4, { name: 'Renamed' });
+    });
+
+    test('refuses a bad poster choice before the service', async () => {
+      const res = await api('put', `/api/channels/${CHANNEL_ID}/tv/shows/4`).send({ name: 'x', poster: { source: 'episode', youtubeId: 'nope' } });
+      expect([res.status, res.body]).toEqual([400, { error: POSTER_MESSAGES.youtubeId }]);
+      expect(titleShowService.updateShow).not.toHaveBeenCalled();
+    });
+
+    test('passes a show without a poster on unchanged, so the stored choice stays', async () => {
+      await api('put', `/api/channels/${CHANNEL_ID}/tv/shows/4`).send({ name: 'Renamed' });
+      expect(titleShowService.updateShow.mock.calls[0][2]).not.toHaveProperty('poster');
     });
 
     test.each(['abc', '0', '-3', '1.5'])('refuses the show id %s', async (showId) => {
@@ -472,6 +502,15 @@ describe('title show routes', () => {
       const res = await request(realApp).post(`/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: Array.from({ length: 51 }, () => SHOW) });
       expect([res.status, res.body]).toEqual([400, { error: 'A channel can have at most 50 shows.' }]);
       expectNothingRan();
+    });
+
+    test('a preview accepts a draft carrying a poster choice and plans it', async () => {
+      titleFilterRegex.checkPatterns.mockResolvedValue([null, null]);
+      titlePlanner.planChannel.mockRejectedValue(refusal('planned', 409));
+      const poster = { source: 'episode', youtubeId: VIDEO_ID };
+      const res = await request(realApp).post(`/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: [{ ...SHOW, poster }] });
+      expect([res.status, res.body]).toEqual([409, { error: 'planned' }]);
+      expect(titlePlanner.planChannel).toHaveBeenCalledTimes(1);
     });
 
     test('a preview with 101 overrides answers 400 with the assignments\' sentence', async () => {

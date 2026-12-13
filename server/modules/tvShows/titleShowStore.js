@@ -17,7 +17,8 @@ const logger = require('../../logger');
 const TvShow = require('../../models/tvshow');
 const TvShowPattern = require('../../models/tvshowpattern');
 const TvShowSeason = require('../../models/tvshowseason');
-const { KIND_TITLE_SHOW, folderKey } = require('./constants');
+const { VIDEO_ID_PATTERN } = require('../constants/youtube');
+const { KIND_TITLE_SHOW, POSTER_SOURCE, posterSourceOf, folderKey } = require('./constants');
 const { folderNameKey } = require('./showFolderNames');
 const { folderNameCandidates, firstFreeFolderName } = require('./showStore');
 const { buildShowFilter, excludeTermRegex } = require('./patternCompiler');
@@ -66,6 +67,17 @@ function serializePattern(row, showKey) {
   };
 }
 
+// An episode choice without a valid id answers as first, so the client never
+// sends back a draft the server refuses.
+function posterOf(row) {
+  const source = posterSourceOf(row.poster_source);
+  if (source !== POSTER_SOURCE.EPISODE) return { source, youtubeId: null };
+  const youtubeId = row.poster_youtube_id;
+  return typeof youtubeId === 'string' && VIDEO_ID_PATTERN.test(youtubeId)
+    ? { source, youtubeId }
+    : { source: POSTER_SOURCE.FIRST, youtubeId: null };
+}
+
 function serializeShow(row) {
   const key = `title:${row.id}`;
   const seasonNames = {};
@@ -83,6 +95,7 @@ function serializeShow(row) {
     externalKey: row.external_key,
     excludeTerms: parseTerms(row.exclude_terms),
     seasonNames,
+    poster: posterOf(row),
     retired: Boolean(row.retired_at),
     retiredAt: row.retired_at || null,
     patterns: [...(row.patterns || [])].sort((a, b) => a.position - b.position).map((pattern) => serializePattern(pattern, key)),
@@ -191,6 +204,11 @@ async function saveDefinitions({ channelId, drafts, transaction = null }) {
       exclude_terms: JSON.stringify(draft.excludeTerms),
       retired_at: null,
     };
+    // A draft without a poster keeps the stored choice (a new show: NULL, first).
+    if (draft.poster) {
+      values.poster_source = draft.poster.source === POSTER_SOURCE.FIRST ? null : draft.poster.source;
+      values.poster_youtube_id = draft.poster.youtubeId || null;
+    }
     let showId;
     if (draft.id) {
       const row = byId.get(draft.id);

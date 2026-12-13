@@ -146,6 +146,23 @@ describe('TitleShowsSection', () => {
       expect(drafts[0]).not.toHaveProperty('libraryFolder');
     });
 
+    test('gives the editor each show\'s stored poster choice in its draft, unchanged', () => {
+      mockHook.data = { ...STATE, shows: [show(3, { poster: { source: 'episode', youtubeId: 'abc123DEF45' } }), show(4, { poster: { source: 'channel', youtubeId: null } })] };
+      renderSection();
+      fireEvent.click(screen.getByRole('button', { name: 'Add show' }));
+      const drafts = JSON.parse(screen.getByTestId('editor').textContent || '[]');
+      expect(drafts.map((draft: { poster: unknown }) => draft.poster)).toEqual([
+        { source: 'episode', youtubeId: 'abc123DEF45' }, { source: 'channel', youtubeId: null },
+      ]);
+    });
+
+    test('sends no poster for a show whose answer has none, so the stored choice stays', () => {
+      renderSection();
+      fireEvent.click(screen.getByRole('button', { name: 'Add show' }));
+      const drafts = JSON.parse(screen.getByTestId('editor').textContent || '[]');
+      expect(drafts[0]).not.toHaveProperty('poster');
+    });
+
     test('gives the editor the channel\'s TV shows folder and whether Plex is connected', () => {
       renderSection({ plexConnected: true });
       fireEvent.click(screen.getByRole('button', { name: 'Edit Show 3' }));

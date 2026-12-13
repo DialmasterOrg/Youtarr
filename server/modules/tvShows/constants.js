@@ -38,6 +38,22 @@ const SOURCE = Object.freeze({
   ADOPTED: 'adopted',
 });
 
+// A title show's poster choice (tv_shows.poster_source; NULL = first).
+const POSTER_SOURCE = Object.freeze({
+  FIRST: 'first',
+  EPISODE: 'episode',
+  CHANNEL: 'channel',
+});
+
+/**
+ * A stored poster_source as a choice: NULL, or any value Youtarr did not write, is first.
+ * @param {string|null} value
+ * @returns {'first'|'episode'|'channel'}
+ */
+function posterSourceOf(value) {
+  return value === POSTER_SOURCE.EPISODE || value === POSTER_SOURCE.CHANNEL ? value : POSTER_SOURCE.FIRST;
+}
+
 const MAX_SEASON = 199;
 const MIN_YEAR_SEASON = 1928;
 const MAX_YEAR_SEASON = 2500;
@@ -74,6 +90,8 @@ module.exports = {
   CONFLICT_KIND_RELEASED,
   STATUS,
   SOURCE,
+  POSTER_SOURCE,
+  posterSourceOf,
   MAX_SEASON,
   MIN_YEAR_SEASON,
   MAX_YEAR_SEASON,

@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { TitlePatternDraft, TitleShow, TitleShowDraft } from '../../../../types/titleShows';
+import { ShowPoster, TitlePatternDraft, TitleShow, TitleShowDraft } from '../../../../types/titleShows';
 import { rowsToSeasonNames, SeasonNameRow, seasonNamesToRows, seasonRowProblem } from './SeasonNamesEditor';
 
 // Why Save is disabled, in the order they are checked; only the first that applies is shown.
 const NEEDS_NAME = 'Name the show.';
 const NEEDS_PATTERN = 'Write a pattern.';
 const SEASON_NAMES_PROBLEM = 'Fix the season names.';
+const NEEDS_POSTER_EPISODE = 'Choose an episode for the poster.';
+
+export const DEFAULT_POSTER: ShowPoster = { source: 'first', youtubeId: null };
+
+/** An episode's thumbnail chosen without an episode: the show can't be saved. */
+export const posterNeedsEpisode = (poster: ShowPoster): boolean => poster.source === 'episode' && !poster.youtubeId;
 
 export const EMPTY_PATTERN: TitlePatternDraft = {
   text: '', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title',
@@ -31,6 +37,8 @@ export interface TitleShowForm {
   patterns: EditablePattern[];
   excludeText: string;
   seasonRows: SeasonNameRow[];
+  /** The episode stays while another source is chosen, for the way back; the draft sends it only with source episode */
+  poster: ShowPoster;
 }
 
 // A season captured from the title, as the server reads it: {season} in the simple syntax, a group
@@ -66,6 +74,7 @@ function saveProblem(form: TitleShowForm): string | null {
   if (!form.name.trim()) return NEEDS_NAME;
   if (!hasPatterns(form)) return NEEDS_PATTERN;
   if (form.seasonRows.some((row) => seasonRowProblem(row, form.seasonRows))) return SEASON_NAMES_PROBLEM;
+  if (posterNeedsEpisode(form.poster)) return NEEDS_POSTER_EPISODE;
   return null;
 }
 
@@ -81,7 +90,8 @@ export function useTitleShowForm(open: boolean, show: TitleShow | null, kept: Ti
     if (open) setForm(kept ?? initialForm(show));
   }, [open, show, kept]);
 
-  const draft = useMemo<TitleShowDraft>(() => {
+  // What the preview classifies: the poster takes no part, so a new choice asks no new classification.
+  const previewDraft = useMemo<TitleShowDraft>(() => {
     const value: TitleShowDraft = {
       name: form.name.trim(),
       excludeTerms: form.excludeText.split('\n').map((term) => term.trim()).filter(Boolean),
@@ -91,7 +101,12 @@ export function useTitleShowForm(open: boolean, show: TitleShow | null, kept: Ti
     if (show) value.id = show.id;
     if (form.folderName.trim()) value.folderName = form.folderName.trim();
     return value;
-  }, [form, show]);
+  }, [form.name, form.excludeText, form.seasonRows, form.patterns, form.folderName, show]);
+
+  const draft = useMemo<TitleShowDraft>(() => {
+    const { source, youtubeId } = form.poster;
+    return { ...previewDraft, poster: { source, youtubeId: source === 'episode' ? youtubeId : null } };
+  }, [previewDraft, form.poster]);
 
   const problem = saveProblem(form);
   const update = (patch: Partial<TitleShowForm>) => setForm((current) => ({ ...current, ...patch }));
@@ -108,12 +123,17 @@ export function useTitleShowForm(open: boolean, show: TitleShow | null, kept: Ti
 
   const previewable = Boolean(form.name.trim()) && hasPatterns(form);
 
-  return { form, update, setPattern, reset, draft, valid: problem === null, problem, patternProblems, previewable };
+  // The poster's missing episode keeps Save off but not the preview: the episodes to choose from come from it.
+  const classifiable = problem === null || problem === NEEDS_POSTER_EPISODE;
+
+  return {
+    form, update, setPattern, reset, draft, previewDraft, valid: problem === null, classifiable, problem, patternProblems, previewable,
+  };
 }
 
 function initialForm(show: TitleShow | null): TitleShowForm {
   if (!show) {
-    return { name: '', folderName: '', patterns: [{ ...EMPTY_PATTERN }], excludeText: '', seasonRows: [] };
+    return { name: '', folderName: '', patterns: [{ ...EMPTY_PATTERN }], excludeText: '', seasonRows: [], poster: { ...DEFAULT_POSTER } };
   }
   return {
     name: show.name,
@@ -121,6 +141,7 @@ function initialForm(show: TitleShow | null): TitleShowForm {
     patterns: show.patterns.map(toPatternDraft),
     excludeText: show.excludeTerms.join('\n'),
     seasonRows: seasonNamesToRows(show.seasonNames),
+    poster: show.poster ? { source: show.poster.source, youtubeId: show.poster.youtubeId ?? null } : { ...DEFAULT_POSTER },
   };
 }
 

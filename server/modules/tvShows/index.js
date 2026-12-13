@@ -28,6 +28,11 @@
  * - titleShowSaver: save a channel's title shows, or ask for the move review
  * - titleShowQueries: read-only title show counts, missing episodes and listing data
  * - titleShowService: title shows as the API sees them
+ * - showPoster: a title show's own poster.jpg, built from an episode's thumbnail
+ * - posterMarker: the JPEG comment that marks a poster.jpg as Youtarr's
+ * - posterChoice: which known episode a show's poster is made from
+ * - posterEpisodes: the episode rows a show poster is chosen from
+ * - thumbnailFetch: a not-downloaded episode's thumbnail from YouTube
  *
  * Usage:
  *   const { libraryLayouts } = require('./tvShows');
@@ -60,6 +65,11 @@ const titleRowWriter = require('./titleRowWriter');
 const titleShowSaver = require('./titleShowSaver');
 const titleShowQueries = require('./titleShowQueries');
 const titleShowService = require('./titleShowService');
+const showPoster = require('./showPoster');
+const posterMarker = require('./posterMarker');
+const posterChoice = require('./posterChoice');
+const posterEpisodes = require('./posterEpisodes');
+const thumbnailFetch = require('./thumbnailFetch');
 
 module.exports = {
   constants,
@@ -89,4 +99,9 @@ module.exports = {
   titleShowSaver,
   titleShowQueries,
   titleShowService,
+  showPoster,
+  posterMarker,
+  posterChoice,
+  posterEpisodes,
+  thumbnailFetch,
 };

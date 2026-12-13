@@ -55,6 +55,7 @@ function storedShow(id, extra = {}) {
   return {
     id, key: `title:${id}`, channelId: CHANNEL_ID, name: `Show ${id}`, folderName: `Show ${id}`, libraryFolder: 'TV Shows',
     position: 0, externalKey: 'u', excludeTerms: [], seasonNames: {}, retired: false, retiredAt: null,
+    poster: { source: 'first', youtubeId: null },
     patterns: [{ id: id * 10, key: `title:${id}#0`, position: 0, text: 'Ep {episode}', kind: 'simple', compiledRegex: 'c', filterRegex: 'f', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title' }],
     ...extra,
   };
@@ -126,6 +127,18 @@ describe('titleShowService', () => {
       expect(result.shows[0].patterns[0]).toEqual({
         text: 'Ep {episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title', compiledRegex: 'c',
       });
+    });
+
+    it('answers each show\'s poster choice', async () => {
+      store.listTitleShows.mockResolvedValue([
+        storedShow(3),
+        storedShow(4, { poster: { source: 'episode', youtubeId: VIDEO_ID } }),
+      ]);
+      const result = await service.getChannelShows(channel);
+      expect(result.shows.map((show) => show.poster)).toEqual([
+        { source: 'first', youtubeId: null },
+        { source: 'episode', youtubeId: VIDEO_ID },
+      ]);
     });
 
     it('describes the channel\'s conflicts', async () => {

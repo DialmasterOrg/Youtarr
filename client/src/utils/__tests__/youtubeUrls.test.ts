@@ -1,4 +1,14 @@
-import { youtubeChannelUrl, youtubePlaylistUrl, youtubeVideoUrl } from '../youtubeUrls';
+import { youtubeChannelUrl, youtubePlaylistUrl, youtubeThumbnailUrl, youtubeVideoUrl } from '../youtubeUrls';
+
+describe('youtubeThumbnailUrl', () => {
+  test('builds the URL of the 16:9 thumbnail YouTube hosts for a video', () => {
+    expect(youtubeThumbnailUrl('dQw4w9WgXcQ')).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg');
+  });
+
+  test('encodes characters that are unsafe in a path segment', () => {
+    expect(youtubeThumbnailUrl('a/b?c')).toBe('https://i.ytimg.com/vi/a%2Fb%3Fc/mqdefault.jpg');
+  });
+});
 
 describe('youtubeVideoUrl', () => {
   test('builds a watch URL from the video ID', () => {
