@@ -3,8 +3,7 @@ import { Info } from '../../../../lib/icons';
 import { Button, Dialog, DialogActions, DialogTitle, TextField } from '../../../ui';
 import { cn } from '../../../../lib/cn';
 import { COPY_FAILED_MESSAGE } from '../../../../utils/copyText';
-import { SERVER_NAMES } from '../../../../utils/libraryAttention';
-import { SETUP_SERVER_NAMES, SetupServer } from '../../../shared/LibraryCheck/libraryTypes';
+import { SetupServer, guideLink } from '../../../shared/LibraryCheck/libraryTypes';
 import { SetupRows } from '../../../shared/LibraryCheck/SetupRows';
 import { useLibraryPage } from '../../LibraryFoldersContext';
 import { detectSetup, isMainFolderInUse, setupLines, tvFolderSteps } from '../../tvSetupPaths';
@@ -15,7 +14,6 @@ import { folderNameError } from './AddFolderNameStep';
 const INTRO = 'TV shows folders save each channel as a show: Season folders by upload year, episodes numbered by upload time, '
   + 'an .nfo for every episode. Your Videos folders keep working as they are.';
 const REBUILD_NOTE = 'A library you remove and create again starts over: played state and resume positions in it are not restored.';
-const GUIDE_BASE_URL = 'https://dialmasterorg.github.io/Youtarr/docs/media-servers';
 const GUIDE_SERVERS: SetupServer[] = ['plex', 'jellyfin', 'emby', 'kodi'];
 
 /** Start using TV shows: the detected setup and the steps to add a TV shows folder. */
@@ -121,9 +119,9 @@ export function StartTvShowsDialog({ open, onClose }: { open: boolean; onClose: 
       <DialogActions className={cn('border-t border-border px-5 py-3', page.phone && 'flex-col-reverse gap-2')}>
         <div className={page.phone ? 'flex w-full flex-col' : 'contents'}>
           {guideServers.map((server) => (
-            <a key={server} href={`${GUIDE_BASE_URL}/${server}/#tv-shows`} target="_blank" rel="noopener noreferrer"
+            <a key={server} href={guideLink(server).href} target="_blank" rel="noopener noreferrer"
               className={cn('text-[13px] text-primary underline', page.phone && 'flex min-h-[44px] items-center')}>
-              Full {server === 'kodi' ? SETUP_SERVER_NAMES.kodi : SERVER_NAMES[server]} guide
+              {guideLink(server).text}
             </a>
           ))}
         </div>
@@ -131,7 +129,7 @@ export function StartTvShowsDialog({ open, onClose }: { open: boolean; onClose: 
         <Button variant="text" onClick={onClose} className={full}>Close</Button>
         {moveFirst && (
           <Button variant="contained" disabled={!trimmed || nameError !== null} className={full}
-            onClick={() => page.reviewMainFolderMove(trimmed, { onClosedWhileRunning: onClose })}>
+            onClick={() => page.reviewMainFolderMove(trimmed, { onStarted: onClose })}>
             Review the move
           </Button>
         )}

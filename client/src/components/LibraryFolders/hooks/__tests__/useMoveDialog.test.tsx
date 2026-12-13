@@ -15,17 +15,17 @@ const NOT_CREATED = mainRun({ target: 'Videos', tvFolder: null, tvFolderCreated:
 function renderMoveDialog() {
   const socket = createMockWebSocketContext();
   const select = jest.fn();
-  const onServersStep = jest.fn();
+  const focusPage = jest.fn();
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <WebSocketContext.Provider value={socket}>{children}</WebSocketContext.Provider>
   );
-  const view = renderHook(() => useMoveDialog({ select, onServersStep }), { wrapper });
+  const view = renderHook(() => useMoveDialog({ select, focusPage }), { wrapper });
   const dialog = () => {
     const current = view.result.current.dialog;
     if (!current) throw new Error('no move dialog');
     return current;
   };
-  return { ...view, socket, select, onServersStep, dialog };
+  return { ...view, socket, select, focusPage, dialog };
 }
 
 describe('useMoveDialog', () => {
@@ -37,55 +37,28 @@ describe('useMoveDialog', () => {
     expect(result.current.dialog?.change).toEqual({ kind: 'mainFolder', tvFolder: 'Shows' });
   });
 
-  test('a move that created the TV shows folder selects it and hands its media server step over when the dialog closes', () => {
-    const { result, dialog, select, onServersStep } = renderMoveDialog();
+  test('a move that created the TV shows folder selects it, and closing the move dialog opens nothing after it', () => {
+    const { result, dialog, select } = renderMoveDialog();
     act(() => result.current.reviewMainFolderMove('Shows'));
     act(() => dialog().onFinished(CREATED));
 
     expect(select).toHaveBeenCalledWith('Shows');
-    expect(onServersStep).not.toHaveBeenCalled();
 
     act(() => dialog().onClose());
 
-    expect(onServersStep).toHaveBeenCalledWith('Shows');
     expect(result.current.dialog).toBeNull();
   });
 
-  test('a partial move that still created the TV shows folder selects it and hands its step over too', () => {
-    const { result, dialog, select, onServersStep } = renderMoveDialog();
+  test('a partial move that still created the TV shows folder selects it too', () => {
+    const { result, dialog, select } = renderMoveDialog();
     act(() => result.current.reviewMainFolderMove('Shows'));
     act(() => dialog().onFinished({ ...CREATED, status: 'partial', moved: 1, failed: 1, total: 2 }));
-    act(() => dialog().onClose());
 
     expect(select).toHaveBeenCalledWith('Shows');
-    expect(onServersStep).toHaveBeenCalledWith('Shows');
   });
 
-  test('the created folder is forgotten after the hand-over: a later move dialog closes without one', () => {
-    const { result, dialog, onServersStep } = renderMoveDialog();
-    act(() => result.current.reviewMainFolderMove('Shows'));
-    act(() => dialog().onFinished(CREATED));
-    act(() => dialog().onClose());
-    act(() => result.current.openRun(5));
-    act(() => dialog().onClose());
-
-    expect(onServersStep).toHaveBeenCalledTimes(1);
-  });
-
-  test('a caller that shows the step itself gets the folder, and nothing is handed over', () => {
-    const { result, dialog, select, onServersStep } = renderMoveDialog();
-    const onTvFolderCreated = jest.fn();
-    act(() => result.current.reviewMainFolderMove('Shows', { onTvFolderCreated }));
-    act(() => dialog().onFinished(CREATED));
-    act(() => dialog().onClose());
-
-    expect(select).toHaveBeenCalledWith('Shows');
-    expect(onTvFolderCreated).toHaveBeenCalledWith('Shows');
-    expect(onServersStep).not.toHaveBeenCalled();
-  });
-
-  test('a move that created no TV shows folder selects and hands over nothing, and still tells the caller', () => {
-    const { result, dialog, select, onServersStep } = renderMoveDialog();
+  test('a move that created no TV shows folder selects nothing, and still tells the caller', () => {
+    const { result, dialog, select } = renderMoveDialog();
     const onFinished = jest.fn();
     act(() => result.current.reviewMainFolderMove(null, { onFinished }));
     act(() => dialog().onFinished(NOT_CREATED));
@@ -93,34 +66,66 @@ describe('useMoveDialog', () => {
 
     expect(onFinished).toHaveBeenCalledWith(NOT_CREATED);
     expect(select).not.toHaveBeenCalled();
-    expect(onServersStep).not.toHaveBeenCalled();
   });
 
-  test('closing while the move it started runs tells the caller; closing before it started does not', () => {
+  test('the caller hears when the move starts, so the dialog it came from can close; a cancelled review tells it nothing', () => {
     const { result, dialog } = renderMoveDialog();
-    const onClosedWhileRunning = jest.fn();
-    act(() => result.current.reviewMainFolderMove('Shows', { onClosedWhileRunning }));
+    const onStarted = jest.fn();
+    act(() => result.current.reviewMainFolderMove('Shows', { onStarted }));
     act(() => dialog().onClose());
-    expect(onClosedWhileRunning).not.toHaveBeenCalled();
+    expect(onStarted).not.toHaveBeenCalled();
 
-    act(() => result.current.reviewMainFolderMove('Shows', { onClosedWhileRunning }));
+    act(() => result.current.reviewMainFolderMove('Shows', { onStarted }));
     act(() => dialog().onStarted());
-    act(() => dialog().onClose());
-    expect(onClosedWhileRunning).toHaveBeenCalledTimes(1);
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(result.current.dialog).not.toBeNull();
   });
 
-  test('a Retry of the finished move running when the dialog closes tells the caller', () => {
-    const { result, dialog, socket } = renderMoveDialog();
-    const onClosedWhileRunning = jest.fn();
-    act(() => result.current.reviewMainFolderMove('Shows', { onClosedWhileRunning }));
-    act(() => dialog().onStarted());
-    act(() => dialog().onFinished(CREATED));
-    act(() => deliverSocketMessage(socket, {
-      type: 'reorganizeProgress',
-      payload: { runId: 4, kind: 'mainFolder', scope: '', label: 'x', status: 'running', total: 2, moved: 0, failed: 0 },
-    }));
-    act(() => dialog().onClose());
-    expect(onClosedWhileRunning).toHaveBeenCalledTimes(1);
+  describe('focus once the move dialog closes', () => {
+    const closeEvent = () => new Event('close', { cancelable: true });
+
+    test('after a move started from a dialog that has closed since, focus goes to the page', () => {
+      const { result, dialog, focusPage } = renderMoveDialog();
+      act(() => result.current.reviewMainFolderMove('Shows', { onStarted: jest.fn() }));
+      act(() => dialog().onStarted());
+      const event = closeEvent();
+
+      dialog().onCloseAutoFocus?.(event);
+
+      expect(focusPage).toHaveBeenCalledTimes(1);
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    test('a cancelled review leaves focus to the dialog it came from', () => {
+      const { result, dialog, focusPage } = renderMoveDialog();
+      const own = jest.fn();
+      act(() => result.current.reviewMainFolderMove('Shows', { onStarted: jest.fn(), onCloseAutoFocus: own }));
+
+      dialog().onCloseAutoFocus?.(closeEvent());
+
+      expect(own).toHaveBeenCalledTimes(1);
+      expect(focusPage).not.toHaveBeenCalled();
+    });
+
+    test("a caller's own focus wins over the page", () => {
+      const { result, dialog, focusPage } = renderMoveDialog();
+      act(() => result.current.reviewMainFolderMove('Shows', {
+        onStarted: jest.fn(), onCloseAutoFocus: (event: Event) => event.preventDefault(),
+      }));
+      act(() => dialog().onStarted());
+
+      dialog().onCloseAutoFocus?.(closeEvent());
+
+      expect(focusPage).not.toHaveBeenCalled();
+    });
+
+    test('a move only viewed, or reviewed without a dialog under it, leaves focus as it was', () => {
+      const { result } = renderMoveDialog();
+      act(() => result.current.openRun(5));
+      expect(result.current.dialog?.onCloseAutoFocus).toBeUndefined();
+      act(() => result.current.reviewMainFolderMove(null));
+      expect(result.current.dialog?.onCloseAutoFocus).toBeUndefined();
+    });
   });
 
   test('a reviewed move that finishes reloads the folders; one only viewed does not', () => {

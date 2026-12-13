@@ -29,7 +29,7 @@ import { FolderInspector } from './components/FolderInspector';
 import { FolderShelf } from './components/FolderShelf';
 import { LibraryGuide } from './components/LibraryGuide';
 import { NoTvFoldersRow } from './components/NoTvFoldersRow';
-import { PageHeader } from './components/PageHeader';
+import { PAGE_TITLE_ID, PageHeader } from './components/PageHeader';
 import { AddFolderDialog } from './components/dialogs/AddFolderDialog';
 import { DeleteFolderDialog } from './components/dialogs/DeleteFolderDialog';
 import { StartTvShowsDialog } from './components/dialogs/StartTvShowsDialog';
@@ -38,12 +38,6 @@ const TWO_COLUMN_MIN_WIDTH = 1012;
 const PHONE_QUERY = '(max-width: 767px)';
 const INCLUDE: Array<'usage' | 'files'> = ['usage', 'files'];
 const INSPECTOR_GAP = 16;
-
-/** Add folder, opened on step 1 with a type, or on the media servers step of a TV shows folder a main folder move created. */
-interface AddView {
-  layout: LibraryLayout;
-  createdFolder: string | null;
-}
 
 export interface LibraryFoldersProps {
   token: string | null;
@@ -83,7 +77,8 @@ export default function LibraryFolders({
   if (guideDefaultOpen === null && library.loaded) {
     setGuideDefaultOpen(!phone && !library.folders.some((folder) => folder.layout === 'tv'));
   }
-  const [addView, setAddView] = useState<AddView | null>(null);
+  // Add folder, open on step 1 with this type.
+  const [addLayout, setAddLayout] = useState<LibraryLayout | null>(null);
   const [deleteFolder, setDeleteFolder] = useState<LibraryFolder | null>(null);
   const [focusTarget, setFocusTarget] = useState<LibraryPageValue['focusTarget']>(null);
   const [focusRow, setFocusRow] = useState<string | null>(null);
@@ -107,16 +102,10 @@ export default function LibraryFolders({
   }, [select]);
   const clearFocusTarget = useCallback(() => setFocusTarget(null), []);
   const openStartTv = useCallback(() => setStartTvOpen(true), []);
-  const openAddFolder = useCallback((layout: LibraryLayout) => setAddView({ layout, createdFolder: null }), []);
+  const openAddFolder = useCallback((layout: LibraryLayout) => setAddLayout(layout), []);
   const clearFocusRow = useCallback(() => setFocusRow(null), []);
-  const { reviewMainFolderMove, openRun, dialog: moveDialog } = useMoveDialog({
-    select,
-    onServersStep: (createdFolder) => {
-      // Start using TV shows, if the move was reviewed from it, has done its part.
-      setStartTvOpen(false);
-      setAddView({ layout: 'tv', createdFolder });
-    },
-  });
+  const focusPage = useCallback(() => document.getElementById(PAGE_TITLE_ID)?.focus(), []);
+  const { reviewMainFolderMove, openRun, dialog: moveDialog } = useMoveDialog({ select, focusPage });
 
   const value: LibraryPageValue = {
     token, config, isPlatformManaged, timeZone: deploymentEnvironment.timezone ?? null, phone, twoColumn: twoColumn === true,
@@ -236,10 +225,8 @@ export default function LibraryFolders({
           )}
         </div>
       </div>
-      {addView && (
-        // Keyed by the created folder: one handed over while Add folder is open starts it again on that folder's step.
-        <AddFolderDialog key={addView.createdFolder ?? '~new'} open initialLayout={addView.layout} createdFolder={addView.createdFolder}
-          onClose={() => setAddView(null)} onCreated={(name) => select(name)} />
+      {addLayout && (
+        <AddFolderDialog open initialLayout={addLayout} onClose={() => setAddLayout(null)} onCreated={(name) => select(name)} />
       )}
       {/* It waits for the first good folder list: a ?start=tv opening can come first. */}
       {startTvOpen && listReady && <StartTvShowsDialog open onClose={() => setStartTvOpen(false)} />}

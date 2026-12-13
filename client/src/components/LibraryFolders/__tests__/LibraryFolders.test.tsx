@@ -20,9 +20,8 @@ jest.mock('axios', () => ({ get: jest.fn() }));
 const axios = require('axios');
 const SUMMARY_URL = '/api/tv/reorganize/summary';
 const mockMoveFinished = jest.fn();
-const mockClosedWhileRunning = jest.fn();
+const mockMoveStarted = jest.fn();
 const mockCloseAutoFocus = jest.fn();
-const mockTvFolderCreated = jest.fn();
 const mockFinishedRun = {
   id: 3, kind: 'mainFolder', scope: '', label: 'the main folder', status: 'completed', total: 1, moved: 1, failed: 0, error: null,
   startedAt: null, finishedAt: null, failures: [], failuresOmitted: 0, detail: { target: 'Videos', tvFolder: 'Shows', tvFolderCreated: true },
@@ -64,16 +63,12 @@ jest.mock('../components/FolderInspector', () => ({ FolderInspector: ({ folder: 
     React.createElement('button', {
       type: 'button',
       onClick: () => page.reviewMainFolderMove('Shows', {
-        onFinished: mockMoveFinished, onClosedWhileRunning: mockClosedWhileRunning, onCloseAutoFocus: mockCloseAutoFocus,
-        onTvFolderCreated: jest.fn(),
+        onFinished: mockMoveFinished, onStarted: mockMoveStarted, onCloseAutoFocus: mockCloseAutoFocus,
       }),
     }, 'Review a move'),
     React.createElement('button', { type: 'button', onClick: () => page.openAddFolder('videos') }, 'Open add folder'),
     React.createElement('button', { type: 'button', onClick: () => page.reviewMainFolderMove('Shows') }, 'Review main folder move'),
-    React.createElement('button', { type: 'button', onClick: () => page.reviewMainFolderMove(null) }, 'Review move without TV'),
-    React.createElement('button', {
-      type: 'button', onClick: () => page.reviewMainFolderMove('Shows', { onTvFolderCreated: mockTvFolderCreated }),
-    }, 'Review main folder move with its own step'));
+    React.createElement('button', { type: 'button', onClick: () => page.reviewMainFolderMove(null) }, 'Review move without TV'));
 } }));
 jest.mock('../components/dialogs/DeleteFolderDialog', () => ({
   DeleteFolderDialog: ({ folder: target, onDeleted }: { folder: LibraryFolder; onDeleted: (deleted: LibraryFolder, stepServers?: string[]) => void }) => {
@@ -144,9 +139,8 @@ describe('LibraryFolders page', () => {
     // The summary never answers here: the request is what these tests check, and an answer after a test ends is an act warning.
     axios.get.mockReturnValue(new Promise(() => undefined));
     mockMoveFinished.mockReset();
-    mockClosedWhileRunning.mockReset();
+    mockMoveStarted.mockReset();
     mockCloseAutoFocus.mockReset();
-    mockTvFolderCreated.mockReset();
     socket = createMockWebSocketContext();
   });
 
@@ -271,49 +265,24 @@ describe('LibraryFolders page', () => {
     });
   });
 
-  describe('closing the move dialog', () => {
+  describe('starting the move', () => {
     const openReview = async () => {
       renderAt('/settings/library', 1100);
       await userEvent.click(await screen.findByRole('button', { name: 'Review a move' }));
     };
     const click = (name: string) => userEvent.click(screen.getByRole('button', { name }));
 
-    test('while the move it started runs tells the caller', async () => {
+    test('tells the caller, whose dialog closes, and the move dialog stays', async () => {
       await openReview();
       await click('Start move');
-      await click('Close move');
-      expect(mockClosedWhileRunning).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText('move review Shows')).not.toBeInTheDocument();
+      expect(mockMoveStarted).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('move review Shows')).toBeInTheDocument();
     });
 
-    test('before the move starts (Cancel on the review) does not', async () => {
+    test('a cancelled review tells the caller nothing', async () => {
       await openReview();
       await click('Close move');
-      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
-    });
-
-    test('after the move finished does not', async () => {
-      await openReview();
-      await click('Start move');
-      await click('Finish move');
-      await click('Close move');
-      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
-    });
-
-    test('while a Retry of the finished move runs tells the caller', async () => {
-      await openReview();
-      await click('Start move');
-      await click('Finish move');
-      act(() => deliverSocketMessage(socket, progress('mainFolder', 'running')));
-      await click('Close move');
-      expect(mockClosedWhileRunning).toHaveBeenCalledTimes(1);
-    });
-
-    test('a main folder move running elsewhere while the review is open is not this one', async () => {
-      await openReview();
-      act(() => deliverSocketMessage(socket, progress('mainFolder', 'running')));
-      await click('Close move');
-      expect(mockClosedWhileRunning).not.toHaveBeenCalled();
+      expect(mockMoveStarted).not.toHaveBeenCalled();
     });
   });
 
@@ -332,28 +301,18 @@ describe('LibraryFolders page', () => {
       expect(screen.getByText('change {"kind":"mainFolder","tvFolder":"Shows"}')).toBeInTheDocument();
     });
 
-    test('a move that created the TV shows folder selects it and, once the move dialog closes, opens its media server step', async () => {
+    test('a move that created the TV shows folder selects it, and no Add folder opens once the move dialog closes', async () => {
       renderAt('/settings/library', 1100);
       await userEvent.click(await screen.findByRole('button', { name: 'Review main folder move' }));
       withShows();
       await userEvent.click(screen.getByRole('button', { name: 'Finish move' }));
-      expect(screen.queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
       expect(await screen.findByText('inspector Shows')).toBeInTheDocument();
 
       await userEvent.click(screen.getByRole('button', { name: 'Close move' }));
 
-      expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
-      expect(screen.getByRole('dialog', { name: 'Add folder' })).toBeInTheDocument();
-    });
-
-    test('a caller that shows the media server step itself gets the folder, and no Add folder opens', async () => {
-      renderAt('/settings/library', 1100);
-      await userEvent.click(await screen.findByRole('button', { name: 'Review main folder move with its own step' }));
-      withShows();
-      await userEvent.click(screen.getByRole('button', { name: 'Finish move' }));
-      await userEvent.click(screen.getByRole('button', { name: 'Close move' }));
-      expect(mockTvFolderCreated).toHaveBeenCalledWith('Shows');
       expect(screen.queryByRole('dialog', { name: 'Add folder' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
+      expect(screen.getByText('inspector Shows')).toBeInTheDocument();
     });
 
     test('a move that created no TV shows folder opens nothing after it', async () => {
@@ -415,20 +374,38 @@ describe('LibraryFolders page', () => {
       expect(screen.queryByRole('dialog', { name: 'Start using TV shows' })).not.toBeInTheDocument();
     });
 
-    test('a move started from Start using TV shows closes it and opens the new folder\'s media server step once the move dialog closes', async () => {
+    test('Start using TV shows stays open under the review, closes when the move starts, and no Add folder follows the move', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });
       renderStart('/settings/library?start=tv');
       const dialog = await screen.findByRole('dialog', { name: 'Start using TV shows' });
       await user.click(within(dialog).getByRole('button', { name: 'Review the move' }));
       expect(screen.getByText('change {"kind":"mainFolder","tvFolder":"TV Shows"}')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Start using TV shows' })).toBeInTheDocument();
       withShowsNamed('TV Shows');
       // The stand-in move dialog is no modal of its own, so the modal Start dialog hides it from the accessibility tree,
       // and a pointer click on it would count as a click outside the Start dialog, which closes it: click without one.
-      fireEvent(screen.getByRole('button', { name: 'Finish move', hidden: true }), new MouseEvent('click', { bubbles: true }));
-      fireEvent(screen.getByRole('button', { name: 'Close move', hidden: true }), new MouseEvent('click', { bubbles: true }));
-      expect(await screen.findByRole('dialog', { name: 'Add folder' })).toBeInTheDocument();
-      // By its text: a modal Add folder hides a Start dialog left open behind it from the accessibility tree.
+      fireEvent(screen.getByRole('button', { name: 'Start move', hidden: true }), new MouseEvent('click', { bubbles: true }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Start using TV shows' })).not.toBeInTheDocument());
       expect(screen.queryByText('What happens')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Finish move' }));
+      expect(screen.getByText('close focus given')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Run close focus' }));
+      expect(screen.getByRole('heading', { level: 1, name: 'Library folders' })).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: 'Close move' }));
+
+      expect(screen.queryByRole('dialog', { name: 'Add folder' })).not.toBeInTheDocument();
+    });
+
+    test('a cancelled review leaves Start using TV shows open', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      renderStart('/settings/library?start=tv');
+      const dialog = await screen.findByRole('dialog', { name: 'Start using TV shows' });
+      await user.click(within(dialog).getByRole('button', { name: 'Review the move' }));
+      fireEvent(screen.getByRole('button', { name: 'Close move', hidden: true }), new MouseEvent('click', { bubbles: true }));
+
+      expect(screen.queryByText('change {"kind":"mainFolder","tvFolder":"TV Shows"}')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Start using TV shows' })).toBeInTheDocument();
     });
 
     test('waits for the folder list before opening, so it never shows the steps for the wrong setup', async () => {
@@ -469,10 +446,8 @@ describe('LibraryFolders page', () => {
   });
 
   describe('Add folder after a main folder move', () => {
-    const pointer = () => userEvent.setup({ pointerEventsCheck: 0 });
-
-    test('an Add folder already open moves to the created folder\'s media server step', async () => {
-      const user = pointer();
+    test('an Add folder already open is not moved to the created folder\'s media server step', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
       renderAt('/settings/library', 1100);
       await user.click(await screen.findByRole('button', { name: 'Open add folder' }));
       expect(await screen.findByRole('dialog', { name: 'Add folder' })).toBeInTheDocument();
@@ -481,25 +456,8 @@ describe('LibraryFolders page', () => {
       await user.click(screen.getByRole('button', { name: 'Finish move', hidden: true }));
       await user.click(screen.getByRole('button', { name: 'Close move', hidden: true }));
 
-      expect(await screen.findByRole('heading', { name: 'Set up your media servers' })).toBeInTheDocument();
-    });
-
-    test('a later Add folder starts on step 1 again', async () => {
-      const user = pointer();
-      renderAt('/settings/library', 1100);
-      await user.click(await screen.findByRole('button', { name: 'Review main folder move' }));
-      withShowsNamed('Shows');
-      await user.click(screen.getByRole('button', { name: 'Finish move' }));
-      await user.click(screen.getByRole('button', { name: 'Close move' }));
-      const handed = await screen.findByRole('dialog', { name: 'Add folder' });
-      await user.click(within(handed).getByRole('button', { name: 'Done' }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add folder' })).not.toBeInTheDocument());
-
-      await user.click(screen.getByRole('button', { name: 'Open add folder' }));
-
-      const again = await screen.findByRole('dialog', { name: 'Add folder' });
-      expect(within(again).getByLabelText('Folder name')).toBeInTheDocument();
-      expect(within(again).queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
+      expect(within(screen.getByRole('dialog', { name: 'Add folder' })).getByLabelText('Folder name')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Set up your media servers' })).not.toBeInTheDocument();
     });
   });
 

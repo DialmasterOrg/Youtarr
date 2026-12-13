@@ -1,34 +1,21 @@
 import React from 'react';
-import { Alert, Button, Chip, LinearProgress, Typography } from '../../ui';
-import type { ReorganizeLibraryEdit, ReorganizeRun } from '../../../types/reorganize';
-import type { LibraryFolder } from '../../../types/tvShows';
-import { useConfig } from '../../../hooks/useConfig';
-import { useLibraryFolders } from '../../../hooks/useLibraryFolders';
-import { folderKey } from '../../../utils/libraryLayouts';
-import { SetupRows } from '../LibraryCheck/SetupRows';
-import { SetupServer, folderServerPath, ownFolderPath } from '../LibraryCheck/libraryTypes';
-import { scanAnswerLine, scanHintLine } from '../LibraryCheck/scanText';
+import { Alert, Button, LinearProgress, Typography } from '../../ui';
+import type { ReorganizeRun } from '../../../types/reorganize';
 import type { LibraryScanAnswer } from '../../../types/libraryCheck';
-import { FolderPathsStep, OwnPathsEditStep } from './CopyPathButton';
+import { MainFolderResultSteps, ScanForEdit } from './MainFolderResultSteps';
 import WatchRestoreLines from './WatchRestoreLines';
-import {
-  CLOSE_NOTE, EDIT_STATE_LABELS, GENERIC_SCAN_STEP, OWN_PATH_CAVEAT, RUN_STEPS_HEADING, failureLine, libraryEditLine,
-  moreLine, progressLine, resultLines, scanLine, staysLine, tvFolderAsked,
-} from './reorganizeText';
+import { scanLines } from './mainFolderText';
+import { CLOSE_NOTE, failureLine, moreLine, progressLine, resultLines, staysLine, tvFolderAsked } from './reorganizeText';
 
-const GENERIC_SERVERS: SetupServer[] = ['plex', 'jellyfin', 'emby', 'kodi'];
-const STEP_BOX = 'flex flex-col gap-2 rounded-[var(--radius-ui)] bg-muted p-3';
 const noScan = (): LibraryScanAnswer | null => null;
-
-type ScanForEdit = (edit: ReorganizeLibraryEdit) => LibraryScanAnswer | null;
 
 export interface ReorganizeRunBodyProps {
   run: ReorganizeRun;
   token: string | null;
   onRetry: () => void;
   retrying: boolean;
-  /** Reads the run again, for the state of its library edits */
-  onCheckAgain: () => void;
+  /** Reads the run again, for the state of its library edits; resolves whether it could */
+  onCheckAgain: () => Promise<boolean> | void;
   /** Youtarr's scan request for an edit that Check again found done */
   scanForEdit?: ScanForEdit;
 }
@@ -44,79 +31,6 @@ function Running({ run }: { run: ReorganizeRun }) {
       />
       <Typography variant="caption" color="text.secondary">{CLOSE_NOTE}</Typography>
     </div>
-  );
-}
-
-function EditLine({ edit, target, scan }: { edit: ReorganizeLibraryEdit; target: string; scan: LibraryScanAnswer | null }) {
-  const folders = edit.videosFolders.length > 0 ? edit.videosFolders : [target];
-  const paths = folders.map((name) => folderServerPath(name, edit.downloadsPath, edit.serverName));
-  const { lead, tail } = libraryEditLine(edit, paths.length);
-  return (
-    <li className="text-sm leading-relaxed">
-      <FolderPathsStep lead={lead} tail={tail} paths={paths} />{' '}
-      <Chip size="small" variant="outlined" color={edit.state === 'done' ? 'success' : 'default'} label={EDIT_STATE_LABELS[edit.state]}
-        className="align-middle" />
-      <Typography variant="caption" color="text.secondary" className="mt-0.5 block">
-        {scan ? scanAnswerLine(scan) : scanHintLine(edit.serverType)}
-      </Typography>
-    </li>
-  );
-}
-
-// The Videos folders the server would name (videosFolders): the target first, then the other Videos folders.
-function videosFoldersOf(target: string, folders: LibraryFolder[]): string[] {
-  const others = folders
-    .filter((folder) => folder.name && folder.layout === 'videos' && folderKey(folder.name) !== folderKey(target))
-    .map((folder) => folder.name)
-    .sort();
-  return [target, ...others];
-}
-
-/** With no media server recorded: the same steps on Youtarr's own paths. */
-function GenericMainFolderSteps({ token, target, tvFolder }: { token: string | null; target: string; tvFolder: string }) {
-  const { config } = useConfig(token);
-  const { folders } = useLibraryFolders(token);
-  const ownBase = config.youtubeOutputDirectory || '';
-  return (
-    <section className={STEP_BOX}>
-      <Typography variant="body2" className="font-semibold">{RUN_STEPS_HEADING}</Typography>
-      <OwnPathsEditStep ownBase={ownBase} folders={videosFoldersOf(target, folders)} />
-      <Typography variant="body2">{GENERIC_SCAN_STEP}</Typography>
-      {GENERIC_SERVERS.map((server) => (
-        <SetupRows key={server} server={server} layout="tv" path={ownFolderPath(tvFolder, ownBase, server)} />
-      ))}
-      {ownBase && <Typography variant="caption" color="text.secondary">{OWN_PATH_CAVEAT}</Typography>}
-    </section>
-  );
-}
-
-/** After a main folder move: the library edits it asks for, then the new TV shows folder's library on each server. */
-function MainFolderSteps({ run, token, onCheckAgain, scanForEdit }: Pick<ReorganizeRunBodyProps, 'run' | 'token' | 'onCheckAgain'>
-  & { scanForEdit: ScanForEdit }) {
-  const edits = run.libraryEdits ?? [];
-  const servers = run.detail.servers ?? [];
-  const target = run.detail.target ?? '';
-  const tvFolder = run.detail.tvFolder ?? '';
-  if (edits.length === 0 && servers.length === 0) return <GenericMainFolderSteps token={token} target={target} tvFolder={tvFolder} />;
-  return (
-    <section className={STEP_BOX}>
-      <Typography variant="body2" className="font-semibold">{RUN_STEPS_HEADING}</Typography>
-      {edits.length > 0 && (
-        <>
-          <ul aria-label="Library edits" className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {edits.map((edit) => (
-              <EditLine key={`${edit.serverType}-${edit.libraryId}`} edit={edit} target={target} scan={scanForEdit(edit)} />
-            ))}
-          </ul>
-          <div>
-            <Button size="small" variant="outlined" onClick={onCheckAgain}>Check again</Button>
-          </div>
-        </>
-      )}
-      {servers.map((server) => (
-        <SetupRows key={server.serverType} server={server.serverType} layout="tv" path={folderServerPath(tvFolder, server.downloadsPath, server.name)} />
-      ))}
-    </section>
   );
 }
 
@@ -156,11 +70,12 @@ function ReorganizeRunBody({ run, token, onRetry, retrying, onCheckAgain, scanFo
       {mainFolder && (detail.stays ?? []).length > 0 && (
         <Typography variant="body2" color="text.secondary">{staysLine(detail.stays ?? [], 0)}</Typography>
       )}
-      {(detail.scans ?? []).map((scan) => (
-        <Typography key={scan.serverType} variant="body2" color="text.secondary">{scanLine(scan)}</Typography>
+      {scanLines(detail.scans ?? []).map((line) => (
+        <Typography key={line} variant="body2" color="text.secondary">{line}</Typography>
       ))}
       <WatchRestoreLines watchState={run.watchState ?? []} />
-      {showSteps && <MainFolderSteps run={run} token={token} onCheckAgain={onCheckAgain} scanForEdit={scanForEdit} />}
+      {/* Keyed by run: a finished Retry asks its servers once more. */}
+      {showSteps && <MainFolderResultSteps key={run.id} run={run} token={token} onCheckAgain={onCheckAgain} scanForEdit={scanForEdit} />}
     </div>
   );
 }

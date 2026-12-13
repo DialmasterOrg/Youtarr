@@ -1,7 +1,7 @@
 import {
   applyLabel, cannotMoveHeading, channelLines, countOf, dialogTitle, duplicatesLine, failureLine, folderLabel, genericEditLine, libraryEditLine, mainFolderLines,
   MAIN_FOLDER_FIRST_STEP, NO_UNDO, nothingMovedLine, notMovedLine, problemLine, problemReason, progressLine, resultLines, scanLine,
-  staysLine, staysNote, titleShowLines, watchRestoreLine, watchStateLines, bannerMovingLine,
+  runTitle, staysLine, staysNote, titleShowLines, watchRestoreLine, watchStateLines, bannerMovingLine,
 } from '../reorganizeText';
 import type {
   ChannelReorganizePreview, MainFolderReorganizePreview, ReorganizeRun, TitleShowsReorganizePreview,
@@ -565,6 +565,29 @@ describe('reorganizeText', () => {
       expect(scanLine({ serverType: 'jellyfin', ok: true, error: null })).toBe('Youtarr asked Jellyfin to scan.');
       expect(scanLine({ serverType: 'emby', ok: false, error: 'HTTP 401' })).toBe('Youtarr could not ask Emby to scan (HTTP 401). '
         + 'Your step: right-click the library card and choose Scan Library Files.');
+    });
+
+    describe('the title', () => {
+      const finished = (kind: ReorganizeRun['kind'], status: ReorganizeRun['status']) => (kind === 'mainFolder'
+        ? run({ kind, scope: '', label: 'the main folder', status })
+        : run({ kind, status }));
+
+      test('a completed main folder move says the videos moved out of it', () => {
+        expect(runTitle(finished('mainFolder', 'completed'))).toBe('Videos moved out of the main folder');
+      });
+
+      test('a completed main folder move that moved nothing keeps its title', () => {
+        expect(runTitle({ ...finished('mainFolder', 'completed'), moved: 0, total: 0 })).toBe('Move of the main folder');
+      });
+
+      test.each(['running', 'partial', 'failed'] as const)('a %s main folder move keeps its title', (status) => {
+        expect(runTitle(finished('mainFolder', status))).toBe('Move of the main folder');
+      });
+
+      test("a channel move's title is unchanged", () => {
+        expect(runTitle(finished('channel', 'completed'))).toBe('Move of Rick Astley');
+        expect(runTitle(null)).toBe('Move');
+      });
     });
   });
 

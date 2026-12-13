@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Info, Warning } from '../../../../lib/icons';
 import { CircularProgress } from '../../../ui';
@@ -6,20 +6,26 @@ import { cn } from '../../../../lib/cn';
 import type { LibraryFolder, LibraryLayout } from '../../../../types/tvShows';
 import { useLibraryCheck } from '../../../../hooks/useLibraryCheck';
 import type { UseScanAfterCheckResult } from '../../../../hooks/useScanAfterCheck';
+import type { LibraryCheckIssue, LibraryCheckServerReport } from '../../../../types/libraryCheck';
 import {
-  SERVER_NAMES, SERVER_ORDER, ServerRef, ServerStatus, isOverlapIssue, joinNames, plexMappingChoice, reportFor, serverStatuses,
+  SERVER_NAMES, SERVER_ORDER, ServerRef, ServerStatus, isOverlapIssue, joinNames, reportFor, serverStatuses,
 } from '../../../../utils/libraryAttention';
 import { folderKey } from '../../../../utils/libraryLayouts';
-import { describeRequestError } from '../../../../utils/requestError';
+import { COPY_FAILED_MESSAGE } from '../../../../utils/copyText';
 import { LibraryPageProvider, useLibraryPage } from '../../LibraryFoldersContext';
 import { folderLabel } from '../../folderText';
 import { ownFolderPath } from '../../../shared/LibraryCheck/libraryTypes';
+import { ServerTabs } from '../../../shared/LibraryCheck/ServerTabs';
+import { StepStateChip } from '../../../shared/LibraryCheck/StepStateChip';
+import { serverTabLabel, tvLibraryState } from '../../../shared/LibraryCheck/stepState';
+import { TvLibraryPanel } from '../../../shared/LibraryCheck/TvLibraryPanel';
+import { usePlexMappingSuggestion } from '../../../shared/LibraryCheck/usePlexMappingSuggestion';
+import { OverlapFixBlock } from '../OverlapFixBlock';
 import { ServerCard } from '../ServerCard';
 import { SetupBox, YOUR_STEP, NOT_ON_DISK, OWN_PATH_CAVEAT } from '../SetupBox';
 import { notOnDiskYet } from '../serverCardRules';
 
-const MAPPING_FAILED_PREFIX = 'Youtarr could not set which Plex library refreshes after downloads here:';
-const MAPPING_FAILED_FALLBACK = 'the request failed';
+const TABS_LABEL = 'Media servers';
 
 export interface AddFolderServersStepProps {
   name: string;
@@ -28,31 +34,26 @@ export interface AddFolderServersStepProps {
   check: ReturnType<typeof useLibraryCheck>;
   /** The step's own check again from a library step, and its scan requests */
   stepCheck: UseScanAfterCheckResult;
-  /** Set to what focuses the step's entry (as when the step opens) while it is shown */
-  entryFocusRef?: React.MutableRefObject<(() => void) | null>;
   /** Close the dialog (Open Subscriptions navigates away) */
   onClose: () => void;
 }
 
 /** Step 2: what each server needs for the new folder. */
-export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocusRef, onClose }: AddFolderServersStepProps) {
+export function AddFolderServersStep({ name, layout, check, stepCheck, onClose }: AddFolderServersStepProps) {
   const page = useLibraryPage();
   const label = folderLabel(name, true);
-  const [mappedTo, setMappedTo] = useState<string | null>(null);
-  const [mappingError, setMappingError] = useState<string | null>(null);
-  const attempted = useRef<string | null>(null);
   const folder: LibraryFolder = page.folders.find((entry) => folderKey(entry.name) === folderKey(name))
     ?? { name, layout, isDefault: false, hasFiles: false, channels: 0 };
   const statuses = serverStatuses(folder, check, page.configuredServers);
   const report = reportFor(check.data, name);
-  const plex = report?.servers.find((entry) => entry.serverType === 'plex');
-  const suggestion = plex?.plexMapping?.suggestedLibraryId ?? null;
+  const mapping = usePlexMappingSuggestion(check.data, check.applyPlexMapping, name, layout === 'tv');
   const overlap = layout === 'tv'
     ? report?.servers.find((entry) => entry.issues.some((issue) => isOverlapIssue(issue.code))) : undefined;
-  const { applyPlexMapping } = check;
   const sections: Array<{ server: ServerRef; status: ServerStatus | null }> = check.data
     ? statuses.map((status) => ({ server: status, status }))
     : page.servers.map((server) => ({ server, status: null }));
+  // useLibraryCheck asks in an effect: before that, the check reads as running, not as failed.
+  const checking = check.loading || (!check.data && !check.error);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstServerRef = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
@@ -66,25 +67,6 @@ export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocu
     focused.current = true;
     focusEntry();
   }, [focusEntry]);
-  useEffect(() => {
-    if (!entryFocusRef) return undefined;
-    entryFocusRef.current = focusEntry;
-    return () => {
-      entryFocusRef.current = null;
-    };
-  }, [entryFocusRef, focusEntry]);
-
-  useEffect(() => {
-    if (layout !== 'tv' || !suggestion || plexMappingChoice(plex?.plexMapping) !== 'none') return;
-    const key = `${name}:${suggestion}`;
-    if (attempted.current === key) return;
-    attempted.current = key;
-    const libraryName = plex?.libraries.find((library) => library.id === suggestion)?.name ?? null;
-    applyPlexMapping(name, suggestion).then(() => setMappedTo(libraryName)).catch((err: unknown) => {
-      console.error('Failed to apply the Plex library suggestion:', describeRequestError(err));
-      setMappingError(err instanceof Error && err.message ? err.message : MAPPING_FAILED_FALLBACK);
-    });
-  }, [layout, suggestion, plex, name, applyPlexMapping]);
 
   const missing = SERVER_ORDER.filter((type) => !page.servers.some((server) => server.serverType === type)).map((type) => SERVER_NAMES[type]);
   const notChecked = missing.length === 0 ? ''
@@ -96,6 +78,19 @@ export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocu
   const boxStatesOnDisk = notOnDiskYet(folder) && sections.some(({ status }) => status?.display === 'noLibrary');
   const subfolderField = layout === 'tv' ? 'Channel Settings > TV Show' : 'Channel Settings > Subfolder';
   const switchVerb = layout === 'tv' ? 'switch it in' : 'pick it in';
+
+  const onCopied = (ok: boolean) => {
+    if (ok) page.notify('Copied');
+    else page.notify(COPY_FAILED_MESSAGE, 'error');
+  };
+  // An overlap note on a TV shows folder carries the library edit that frees it, as on the Library folders page.
+  function overlapFix(server: ServerRef, serverReport: LibraryCheckServerReport | null, issue: LibraryCheckIssue) {
+    if (!isOverlapIssue(issue.code) || !serverReport) return null;
+    return (
+      <OverlapFixBlock issue={issue} server={server} report={serverReport}
+        downloadsPath={check.data?.servers.find((entry) => entry.serverType === server.serverType)?.downloadsPath ?? null} />
+    );
+  }
 
   // The cards' own check buttons and lines read this step's check, not the page's.
   return (
@@ -127,8 +122,35 @@ export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocu
                 </span>
               </p>
             )}
-            {/* One section per server, kept across the check so focus stays on the first one. */}
-            {sections.map(({ server, status }, index) => (
+            {layout === 'tv' ? (
+              <ServerTabs label={TABS_LABEL} tabs={sections.map(({ server }, index) => {
+                const serverReport = report?.servers.find((entry) => entry.serverType === server.serverType) ?? null;
+                const state = tvLibraryState(serverReport, checking);
+                return {
+                  key: server.serverType,
+                  label: serverTabLabel(server.name, state),
+                  content: (
+                    <div role="region" aria-label={server.name} data-testid={`add-folder-server-${server.serverType}`}
+                      ref={index === 0 ? firstServerRef : undefined} tabIndex={index === 0 ? -1 : undefined} className="focus:outline-none">
+                      {sections.length === 1 && (
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold">{server.name}</span>
+                          {state && <StepStateChip status={state} />}
+                        </div>
+                      )}
+                      <TvLibraryPanel folder={name} server={server} report={serverReport} checking={checking}
+                        downloadsPath={check.data?.servers.find((entry) => entry.serverType === server.serverType)?.downloadsPath ?? null}
+                        serverError={check.data?.servers.find((entry) => entry.serverType === server.serverType)?.error ?? null}
+                        checkError={check.data ? null : check.error} scan={stepCheck.scanFor(name, server.serverType)}
+                        mapping={server.serverType === 'plex' ? mapping : undefined} onApplyPlexMapping={check.applyPlexMapping}
+                        yourStep scanHint onCheckAgain={() => { void stepCheck.checkFromStep(); }} issueFix={(issue) => overlapFix(server, serverReport, issue)}
+                        onCopied={onCopied} phone={page.phone} />
+                    </div>
+                  ),
+                };
+              })} />
+            ) : sections.map(({ server, status }, index) => (
+              // One section per server, kept across the check so focus stays on the first one.
               <div key={server.serverType} data-testid={`add-folder-server-${server.serverType}`}
                 ref={index === 0 ? firstServerRef : undefined} tabIndex={index === 0 ? -1 : undefined} className="focus:outline-none">
                 {status ? (
@@ -137,12 +159,8 @@ export function AddFolderServersStep({ name, layout, check, stepCheck, entryFocu
                 ) : !check.error && (
                   <p className="flex items-center gap-1.5 text-[13px]"><CircularProgress size={14} />Checking {server.name}...</p>
                 )}
-                {server.serverType === 'plex' && mappingError && (
-                  <p role="alert" className="mt-2 text-[13px] text-destructive">{`${MAPPING_FAILED_PREFIX} ${mappingError}`}</p>
-                )}
               </div>
             ))}
-            {mappedTo && <p className="text-[13px] text-success">Youtarr set new episodes in __{name} to refresh the Plex library {mappedTo}.</p>}
           </>
         )}
         {page.servers.length > 0 && (

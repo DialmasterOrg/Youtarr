@@ -141,6 +141,16 @@ describe('useLibraryCheck', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
   });
 
+  test('with refetchOnFolderChange off, a folder list announcement asks nothing', async () => {
+    const { result } = renderHook(() => useLibraryCheck('token', { folders: ['TV'], refetchOnFolderChange: false }));
+    await waitFor(() => expect(result.current.data).toEqual(RESPONSE));
+
+    act(() => { window.dispatchEvent(new Event(LIBRARY_FOLDERS_UPDATED_EVENT)); });
+
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(result.current.loading).toBe(false);
+  });
+
   test('saves a Plex mapping, hands the saved mappings to the config and checks again', async () => {
     const mappings = [{ subfolder: 'Kids', libraryId: '12' }, { subfolder: 'TV', libraryId: '41' }];
     axios.put.mockResolvedValue({ data: { mappedLibraryId: '41', plexSubfolderLibraryMappings: mappings } });

@@ -10,6 +10,9 @@ import { useLibraryPage } from '../LibraryFoldersContext';
 import { folderLabel, SEP } from '../folderText';
 import { checkStatusText } from '../mediaServerText';
 
+/** The page title's id: focus lands on it when a dialog over the page closes with nothing of its own left to focus. */
+export const PAGE_TITLE_ID = 'library-folders-title';
+
 /** Heading, downloads path, check status and the page actions (UI 5.1, 5.2, 6.2). */
 export function PageHeader() {
   const page = useLibraryPage();
@@ -44,7 +47,7 @@ export function PageHeader() {
         <div className={cn('flex items-baseline gap-1.5 font-display font-semibold', page.phone ? 'text-[22px]' : 'text-xl')}>
           <Link to="/settings" className={cn('font-normal text-muted-foreground', page.phone && 'text-[13px]', phoneLink)}>Settings</Link>
           <span aria-hidden="true" className="text-muted-foreground/70">/</span>
-          <h1 className="font-semibold">Library folders</h1>
+          <h1 id={PAGE_TITLE_ID} tabIndex={-1} className="font-semibold focus:outline-none">Library folders</h1>
         </div>
         {!page.phone && <span className="flex-1" />}
         {!page.phone && <span className="flex gap-2">{checkButton}{addButton}</span>}

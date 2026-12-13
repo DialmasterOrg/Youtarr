@@ -13,6 +13,10 @@ const mockUseLibraryFolders = jest.fn();
 jest.mock('../../../../hooks/useLibraryFolders', () => ({
   useLibraryFolders: (token: string | null) => mockUseLibraryFolders(token),
 }));
+const mockUseLibraryCheck = jest.fn();
+jest.mock('../../../../hooks/useLibraryCheck', () => ({
+  useLibraryCheck: (token: string | null, options: unknown) => mockUseLibraryCheck(token, options),
+}));
 
 const run = (over: Partial<ReorganizeRun> = {}): ReorganizeRun => ({
   id: 4,
@@ -57,6 +61,11 @@ describe('ReorganizeRunBody', () => {
     jest.clearAllMocks();
     mockUseConfig.mockReturnValue({ config: { youtubeOutputDirectory: '/data/youtube' } });
     mockUseLibraryFolders.mockReturnValue({ folders: [], loading: false, error: null });
+    // The TV shows folder's check has answered, with no server: before it answers the steps read as checking.
+    mockUseLibraryCheck.mockReturnValue({
+      data: { servers: [], folders: [] }, loading: false, error: null, lastCheckedAt: 1, refetch: jest.fn().mockResolvedValue(null),
+      applyPlexMapping: jest.fn(),
+    });
   });
 
   test('shows the progress of a running move and that it can be closed', () => {
@@ -163,6 +172,29 @@ describe('ReorganizeRunBody', () => {
     expect(screen.getByText("The move stopped before it finished. See Youtarr's log for the cause, then use Retry.")).toBeInTheDocument();
   });
 
+  test('one line names every server asked to scan, in the run\'s order', () => {
+    renderBody({ run: mainRun({ detail: { target: 'Videos', tvFolder: 'TV Shows', servers: [JELLYFIN], scans: [
+      { serverType: 'plex', ok: true, error: null },
+      { serverType: 'jellyfin', ok: true, error: null },
+      { serverType: 'emby', ok: true, error: null },
+    ] } }) });
+
+    expect(screen.getByText('Youtarr asked Plex, Jellyfin and Emby to scan.')).toBeInTheDocument();
+    expect(screen.queryByText('Youtarr asked Plex to scan.')).not.toBeInTheDocument();
+  });
+
+  test('two servers asked share the line; a failed request keeps its own', () => {
+    renderBody({ run: run({ detail: { scans: [
+      { serverType: 'plex', ok: true, error: null },
+      { serverType: 'emby', ok: false, error: 'HTTP 401' },
+      { serverType: 'jellyfin', ok: true, error: null },
+    ] } }) });
+
+    expect(screen.getByText('Youtarr asked Plex and Jellyfin to scan.')).toBeInTheDocument();
+    expect(screen.getByText('Youtarr could not ask Emby to scan (HTTP 401). Your step: right-click the library card and choose Scan Library Files.'))
+      .toBeInTheDocument();
+  });
+
   test('says which servers were asked to scan, and the step for one that could not be', () => {
     renderBody({ run: run({ detail: { scans: [
       { serverType: 'jellyfin', ok: true, error: null },
@@ -224,7 +256,7 @@ describe('ReorganizeRunBody', () => {
         + 'then remove Q:\\Youtube_test.');
       expect(within(edit).getByText('Q:\\Youtube_test\\__Videos')).toBeInTheDocument();
       expect(within(edit).getByRole('button', { name: 'Copy path' })).toBeInTheDocument();
-      expect(within(edit).getByText('To do')).toBeInTheDocument();
+      expect(screen.getByText('To do')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Check again' }));
       expect(onCheckAgain).toHaveBeenCalled();
     });
@@ -241,12 +273,14 @@ describe('ReorganizeRunBody', () => {
       expect(within(paths).getAllByRole('button', { name: 'Copy path' })).toHaveLength(2);
     });
 
-    test('ends each library edit with its server\'s scan menu', () => {
+    test('keeps the server\'s scan menu behind Videos not showing up?, out of the edit', () => {
       renderBody({ run: mainRun() });
 
       const edit = within(screen.getByRole('list', { name: 'Library edits' })).getByRole('listitem');
-      expect(within(edit).getByText('If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.'))
-        .toBeInTheDocument();
+      const hint = 'If videos do not show up in Jellyfin afterwards: go to Dashboard > Libraries, open the library\'s menu (the three dots) and choose Scan library.';
+      expect(within(edit).queryByText(hint)).not.toBeInTheDocument();
+      expect(screen.getByText(hint)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Videos not showing up?' })).toHaveAttribute('aria-expanded', 'false');
     });
 
     test('says under an edit that Check again found done whether Youtarr could ask its server to scan', () => {
@@ -275,6 +309,9 @@ describe('ReorganizeRunBody', () => {
     });
 
     test("with no server recorded, gives the generic steps on Youtarr's own paths", () => {
+      mockUseLibraryCheck.mockReturnValue({
+        data: { servers: [], folders: [] }, loading: false, error: null, lastCheckedAt: 1, refetch: jest.fn(), applyPlexMapping: jest.fn(),
+      });
       renderBody({ run: mainRun({ libraryEdits: [], detail: { target: 'Videos', tvFolder: 'TV Shows', servers: [] } }) });
 
       expect(mockUseConfig).toHaveBeenCalledWith('token');
@@ -289,6 +326,9 @@ describe('ReorganizeRunBody', () => {
     });
 
     test('the generic steps list every Videos folder, the target first', () => {
+      mockUseLibraryCheck.mockReturnValue({
+        data: { servers: [], folders: [] }, loading: false, error: null, lastCheckedAt: 1, refetch: jest.fn(), applyPlexMapping: jest.fn(),
+      });
       mockUseLibraryFolders.mockReturnValue({
         folders: [
           { name: '', layout: 'videos', isDefault: false, hasFiles: false, channels: 0 },
@@ -311,6 +351,22 @@ describe('ReorganizeRunBody', () => {
       expect(second).toHaveTextContent('/data/youtube/__Kids');
       expect(within(paths).getAllByRole('button', { name: 'Copy path' })).toHaveLength(2);
       expect(screen.getByText('This is the path Youtarr was set up with. The path on your media server may be different.')).toBeInTheDocument();
+    });
+
+    test('with no server recorded but one in the check of the TV shows folder: that server\'s steps, not the generic ones', () => {
+      mockUseLibraryCheck.mockReturnValue({
+        data: {
+          servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/px' }],
+          folders: [{ name: 'TV Shows', layout: 'tv', hasFiles: false, channels: 0, servers: [{ serverType: 'plex', status: 'missing', issues: [], libraries: [] }] }],
+        },
+        loading: false, error: null, lastCheckedAt: 1, refetch: jest.fn(), applyPlexMapping: jest.fn(),
+      });
+      renderBody({ run: mainRun({ libraryEdits: [], detail: { target: 'Videos', tvFolder: 'TV Shows', servers: [] } }) });
+
+      expect(screen.getByText('Two things to do on Plex. Youtarr cannot change your libraries for you.')).toBeInTheDocument();
+      expect(screen.getByText('/px/__TV Shows')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+      expect(screen.queryByText(/^Then scan that library/)).not.toBeInTheDocument();
     });
 
     test('repeats what stays in the main folder', () => {

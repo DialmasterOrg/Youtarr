@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import ReorganizePreviewBody from '../ReorganizePreviewBody';
 import type {
@@ -327,7 +328,8 @@ describe('ReorganizePreviewBody', () => {
       render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
 
       expect(screen.getByText('Do these after the move finishes.')).toBeInTheDocument();
-      expect(screen.getByText('On Jellyfin')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '1. Re-point your existing library' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '2. Add a TV shows library' })).toBeInTheDocument();
       expect(screen.getByText('In Jellyfin: Dashboard > Libraries, YouTube > Manage library. Add these folders, then remove /yt:'))
         .toBeInTheDocument();
       const paths = screen.getByRole('list', { name: 'Folders to add' });
@@ -339,6 +341,74 @@ describe('ReorganizePreviewBody', () => {
       expect(screen.queryByText(/add your Videos folders/)).not.toBeInTheDocument();
       expect(screen.getByText('Add a Shows library for the new TV shows folder only:')).toBeInTheDocument();
       expect(screen.getByText('/yt/__TV Shows')).toBeInTheDocument();
+    });
+
+    describe('grouped by server', () => {
+      const THREE_SERVERS: LibraryCheckResponse = {
+        servers: [
+          { serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/px' },
+          { serverType: 'jellyfin', name: 'Jellyfin', reachable: true, error: null, downloadsPath: '/yt' },
+          { serverType: 'emby', name: 'Emby', reachable: true, error: null, downloadsPath: '/em' },
+        ],
+        folders: [{
+          name: '', layout: 'videos', hasFiles: true, channels: 2,
+          servers: [
+            { serverType: 'plex', status: 'ok', issues: [], libraries: [{ id: '3', name: 'Tube', type: 'videos', location: '/px', relation: 'exact' }] },
+            { serverType: 'jellyfin', status: 'ok', issues: [], libraries: [{ id: '1', name: 'YouTube', type: 'videos', location: '/yt', relation: 'exact' }] },
+            { serverType: 'emby', status: 'missing', issues: [], libraries: [] },
+          ],
+        }],
+      };
+
+      test('three servers: a tab per server named by the server alone, the line to do them afterwards above the tabs', async () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(THREE_SERVERS));
+        render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+
+        const tabs = screen.getAllByRole('tab');
+        expect(tabs.map((tab) => tab.textContent)).toEqual(['Plex', 'Jellyfin', 'Emby']);
+        expect(screen.getByText('Do these after the move finishes.')).toBeInTheDocument();
+        expect(within(screen.getByRole('tabpanel')).getByText(/^In Plex: Settings > Manage > Libraries, Tube > Edit Library > Add folders\./))
+          .toBeInTheDocument();
+        expect(within(screen.getByRole('tabpanel')).getByText('/px/__TV Shows')).toBeInTheDocument();
+      });
+
+      test('a server without a library on the whole downloads folder has nothing to change in step 1', async () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(THREE_SERVERS));
+        render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+
+        await userEvent.click(screen.getByRole('tab', { name: 'Emby' }));
+
+        const panel = within(screen.getByRole('tabpanel'));
+        expect(panel.getByText('Nothing to change: no library on Emby shows your whole downloads folder.')).toBeInTheDocument();
+        const need = panel.getByText(/^Your Videos folders need a Movies library too\.$/);
+        const addTv = panel.getByText('Add a TV shows library for the new TV shows folder only:');
+        expect(addTv.compareDocumentPosition(need) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      });
+
+      test('"Your steps afterwards" is the heading of the step titles', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(THREE_SERVERS));
+        render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+
+        expect(screen.getByRole('heading', { level: 3, name: 'Your steps afterwards' })).toBeInTheDocument();
+      });
+
+      test('no states, no Check again and no disclosure before the move', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(THREE_SERVERS));
+        render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+
+        expect(screen.queryByText('To do')).not.toBeInTheDocument();
+        expect(screen.queryByText('Done')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Videos not showing up?' })).not.toBeInTheDocument();
+      });
+
+      test('one server: no tabs', () => {
+        mockUseLibraryCheck.mockReturnValue(checkResult(WHOLE_LIBRARY_CHECK));
+        render(<ReorganizePreviewBody preview={mainPreview()} token="token" />);
+
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+        expect(screen.queryByText('On Jellyfin')).not.toBeInTheDocument();
+      });
     });
 
     test('names the one Videos folder in a sentence when it is the only one', () => {

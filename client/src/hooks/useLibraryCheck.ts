@@ -15,6 +15,8 @@ export interface UseLibraryCheckOptions {
   folders?: string[] | null;
   /** Skip the check (e.g. until the folders are known) */
   enabled?: boolean;
+  /** Check again when the folder list announces a change (default); off for a check only its own button repeats */
+  refetchOnFolderChange?: boolean;
 }
 
 export interface UseLibraryCheckResult {
@@ -39,7 +41,7 @@ interface PlexMappingResponse {
 /** Which media server libraries hold each library folder, and what works against Youtarr there. */
 export function useLibraryCheck(
   token: string | null,
-  { folders = null, enabled = true }: UseLibraryCheckOptions = {}
+  { folders = null, enabled = true, refetchOnFolderChange = true }: UseLibraryCheckOptions = {}
 ): UseLibraryCheckResult {
   const [data, setData] = useState<LibraryCheckResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -116,13 +118,14 @@ export function useLibraryCheck(
   }, [fetchCheck]);
 
   useEffect(() => {
+    if (!refetchOnFolderChange) return undefined;
     const handler = () => {
       if (skipOwnEvent.current) return;
       fetchCheck();
     };
     window.addEventListener(LIBRARY_FOLDERS_UPDATED_EVENT, handler);
     return () => window.removeEventListener(LIBRARY_FOLDERS_UPDATED_EVENT, handler);
-  }, [fetchCheck]);
+  }, [fetchCheck, refetchOnFolderChange]);
 
   return { data, loading, error, lastCheckedAt, refetch: fetchCheck, applyPlexMapping };
 }

@@ -13,8 +13,9 @@ import type {
 } from '../../../../types/reorganize';
 
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
+const mockCheckRefetch = jest.fn();
 jest.mock('../../../../hooks/useLibraryCheck', () => ({
-  useLibraryCheck: () => ({ data: null, loading: false, error: null, lastCheckedAt: null, refetch: jest.fn(), applyPlexMapping: jest.fn() }),
+  useLibraryCheck: () => ({ data: null, loading: false, error: null, lastCheckedAt: null, refetch: mockCheckRefetch, applyPlexMapping: jest.fn() }),
 }));
 
 const axios = require('axios');
@@ -701,6 +702,59 @@ describe('ReorganizeDialog', () => {
 
       expect(axios.post).not.toHaveBeenCalled();
       expect(screen.getByText(HINT)).toBeInTheDocument();
+    });
+  });
+
+  describe('a main folder move opened on its run (View the last move)', () => {
+    const EDIT = {
+      serverType: 'jellyfin' as const, serverName: 'Jellyfin', downloadsPath: 'Q:\\Y', libraryId: '1', libraryName: 'Youtarr',
+      location: 'Q:\\Y', state: 'todo' as const, videosFolders: ['Videos'],
+    };
+    const mainRunOf = (status: ReorganizeRun['status'], detail: Record<string, unknown> = {}) => ({
+      ...RUN, id: 9, kind: 'mainFolder', scope: '', label: 'the main folder', status, total: 2, moved: status === 'failed' ? 0 : 2,
+      failed: status === 'completed' ? 0 : 1,
+      detail: {
+        target: 'Videos', tvFolder: 'TV Shows', tvFolderCreated: true, videos: 3,
+        servers: [{ serverType: 'jellyfin', name: 'Jellyfin', downloadsPath: 'Q:\\Y', rootLibraries: [] }], ...detail,
+      },
+      libraryEdits: [EDIT],
+    });
+
+    test.each([
+      ['completed', 'Videos moved out of the main folder'],
+      ['partial', 'Move of the main folder'],
+      ['failed', 'Move of the main folder'],
+    ] as const)('a %s run shows its title and its steps by server, with live states', async (status, title) => {
+      axios.get.mockResolvedValue({ data: mainRunOf(status) });
+      renderDialog({ change: null, initialRunId: 9 });
+
+      expect(await screen.findByRole('heading', { name: '1. Re-point your existing library' })).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+      expect(screen.getByText('Two things to do on Jellyfin. Youtarr cannot change your libraries for you.')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '2. Add a TV shows library' })).toBeInTheDocument();
+      expect(screen.getByText('To do')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Full Jellyfin guide' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Close' }).length).toBeGreaterThan(0);
+    });
+
+    test('a run without a TV shows folder shows no steps', async () => {
+      axios.get.mockResolvedValue({ data: { ...mainRunOf('completed', { tvFolder: null, tvFolderCreated: false }), libraryEdits: [] } });
+      renderDialog({ change: null, initialRunId: 9 });
+
+      expect(await screen.findByRole('dialog', { name: 'Videos moved out of the main folder' })).toBeInTheDocument();
+      expect(screen.queryByText('Your steps')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+    });
+
+    test('Check again reads the run and the TV shows folder\'s libraries again', async () => {
+      axios.get.mockResolvedValue({ data: mainRunOf('completed') });
+      renderDialog({ change: null, initialRunId: 9 });
+      await screen.findByText('To do');
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Check again' }));
+
+      await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+      expect(mockCheckRefetch).toHaveBeenCalledTimes(1);
     });
   });
 

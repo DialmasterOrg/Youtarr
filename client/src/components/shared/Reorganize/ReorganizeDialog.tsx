@@ -167,7 +167,7 @@ function ReorganizeDialog({
                 token={token}
                 onRetry={() => { void retry(); }}
                 retrying={runState.retrying}
-                onCheckAgain={() => { void checkAgain(); }}
+                onCheckAgain={checkAgain}
                 scanForEdit={scanForEdit}
               />
             )}

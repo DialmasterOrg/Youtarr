@@ -22,6 +22,7 @@ paths:
   - "server/modules/subfolderDeletion.js"
   - "client/src/components/LibraryFolders/**/*"
   - "client/src/components/shared/LibraryCheck/**/*"
+  - "client/src/components/shared/Reorganize/MainFolderResultSteps.tsx"
   - "client/src/components/Settings/LibraryAttentionBadge.tsx"
   - "client/src/hooks/useLibraryFolders.ts"
   - "client/src/hooks/useLibraryCheck.ts"
@@ -100,5 +101,13 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - The Settings index fetches the attention count once, above its layout switch, and only when `/getconfig` reports a TV shows folder, so installs without one send no new request.
 - A TV shows folder always needs its library, used or not, so a server's missing library never reads as fine for it; an unused Videos folder does, since its directory appears only with the first download.
 - The folder list's main entry carries `inUse`, the server's rule, which also counts unsubscribed channels and unfollowed playlists. `isMainFolderInUse` reads it, else the list's own fields; a `MAIN_FOLDER_IN_USE` refusal still switches Add folder and Channel Settings to the move.
-- Every main folder move on the page goes through `useMoveDialog`, which selects a TV shows folder the move created (any status) and hands it to Add folder's media server step: the caller's own dialog, else one opened when the move dialog closes.
+- Every main folder move on the page goes through `useMoveDialog`, which selects a TV shows folder the move created. The dialog a review came from closes when the run starts; the move's result holds the media server steps, so nothing opens after it.
+- When the move dialog closes and the dialog its review came from is gone, `useMoveDialog` focuses the page title: Radix would otherwise drop focus on the body.
+- `TvLibraryPanel` is the one TV library panel of Add folder's media server step and the main folder move's result, so a fix in one reaches both.
+- Only Add folder passes the panel its own Check again and scan hint, and it hides the settings rows once the library is found; the result keeps them (`keepSetupRows`) and has one Check again under its tabs.
+- Step 2 is Done only for an exact TV-type library with no listed issue; a found library with issues reads their count, one of another type reads To do (`stepState.ts`): a wrong-type or troubled library once read Done and "All done".
+- The move's result runs its own library check of the TV shows folder and its own `useScanAfterCheck`, so a scan goes once per server and transition there too; its Check again re-reads that check and the run.
+- That check passes `refetchOnFolderChange: false`: an automatic re-check as the move's folder list reloads would turn a step done unseen, and Check again would then send no scan.
+- The result shows the generic steps only once its check finds no server either; a server the run never recorded gets the generic edit on its tab, naming every Videos folder from the folder list when no edit lists them.
+- The move's result also opens from the banner on any page, outside the Library folders page's context, so `TvLibraryPanel` and the result's steps take everything by props, never from `useLibraryPage`.
 - The Library folders page's folder list and detail hooks refetch on `LIBRARY_FOLDERS_UPDATED_EVENT` only; the pickers listen to `SUBFOLDERS_UPDATED_EVENT`, a separate event, so a create or a delete refetches the list once.

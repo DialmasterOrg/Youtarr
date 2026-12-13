@@ -140,8 +140,8 @@ export interface StepCheck {
 }
 
 export interface UseScanAfterCheckResult {
-  /** Check again from a library step; a folder that turns OK there has its server asked to scan */
-  checkFromStep: () => Promise<void>;
+  /** Check again from a library step; a folder that turns OK there has its server asked to scan. Resolves whether the check answered */
+  checkFromStep: () => Promise<boolean>;
   /** The answer for a folder on a server, while the check still shows the folder held there */
   scanFor: (folder: string, serverType: MediaServerType) => LibraryScanAnswer | null;
 }
@@ -157,13 +157,14 @@ export function useScanAfterCheck(token: string | null, check: StepCheck): UseSc
   }, [check.data]);
   const { refetch } = check;
 
-  const checkFromStep = useCallback(async () => {
+  const checkFromStep = useCallback(async (): Promise<boolean> => {
     const before = shown.current;
     const after = await refetch();
-    if (!after) return;
+    if (!after) return false;
     shown.current = after;
     const targets = foldersTurnedOk(before, after);
     if (targets.length > 0) await requestScans(targets);
+    return true;
   }, [refetch, requestScans]);
 
   const scanFor = useCallback((folder: string, serverType: MediaServerType): LibraryScanAnswer | null => {
@@ -177,8 +178,8 @@ export function useScanAfterCheck(token: string | null, check: StepCheck): UseSc
 }
 
 export interface UseScanAfterRunCheckResult {
-  /** Read the move again; an edit that turns Done has its server asked to scan */
-  checkAgain: () => Promise<void>;
+  /** Read the move again; an edit that turns Done has its server asked to scan. Resolves whether the run could be read */
+  checkAgain: () => Promise<boolean>;
   scanForEdit: (edit: Pick<ReorganizeLibraryEdit, 'serverType' | 'libraryId'>) => LibraryScanAnswer | null;
 }
 
@@ -194,13 +195,15 @@ export function useScanAfterRunCheck(
     shown.current = run;
   }, [run]);
 
-  const checkAgain = useCallback(async () => {
+  const checkAgain = useCallback(async (): Promise<boolean> => {
     const before = shown.current;
     const after = await refetch();
-    if (!after || !before) return;
+    if (!after) return false;
+    if (!before) return true;
     shown.current = after;
     const targets = editsTurnedDone(before.libraryEdits ?? [], after.libraryEdits ?? [], after.detail.target ?? '');
     if (targets.length > 0) await requestScans(targets);
+    return true;
   }, [refetch, requestScans]);
 
   const scanForEdit = useCallback(

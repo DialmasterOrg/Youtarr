@@ -1,5 +1,5 @@
 import type { LibraryLayout } from '../../../types/tvShows';
-import type { MediaServerType } from '../../../types/libraryCheck';
+import type { LibraryCheckLibrary, MediaServerType } from '../../../types/libraryCheck';
 
 /** Library type names and the setup guide per server and folder type, shared by the Library folders page, Add folder and Channel Settings. */
 
@@ -22,6 +22,24 @@ export const GENERIC_LIBRARY_TYPES: Record<LibraryLayout, string> = {
 
 export function libraryTypeName(server: SetupServer, layout: LibraryLayout): string {
   return LIBRARY_TYPE_NAMES[server][layout];
+}
+
+/** A library's type as the check reports it, in the server's words. */
+export function libraryTypeLabel(serverType: MediaServerType, type: LibraryCheckLibrary['type']): string {
+  switch (type) {
+    case 'tv': return LIBRARY_TYPE_NAMES[serverType].tv;
+    case 'videos': return serverType === 'plex' ? 'Movies or Other Videos' : 'Movies';
+    case 'mixed': return 'Mixed';
+    case 'music': return 'Music';
+    default: return 'Other';
+  }
+}
+
+const GUIDE_BASE_URL = 'https://dialmasterorg.github.io/Youtarr/docs/media-servers';
+
+/** The docs site's TV shows section for a server. */
+export function guideLink(server: SetupServer): { href: string; text: string } {
+  return { href: `${GUIDE_BASE_URL}/${server}/#tv-shows`, text: `Full ${SETUP_SERVER_NAMES[server]} guide` };
 }
 
 /** "Plex Other Videos" */

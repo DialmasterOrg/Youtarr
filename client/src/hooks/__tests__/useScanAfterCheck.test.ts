@@ -198,12 +198,23 @@ describe('useScanAfterCheck', () => {
     expect(result.current.scanFor('TV', 'jellyfin')).toBeNull();
   });
 
-  test('a check that failed or was overtaken asks nothing', async () => {
+  test('a check that failed or was overtaken asks nothing, and resolves false', async () => {
     const { result } = setup(null);
 
-    await act(async () => { await result.current.checkFromStep(); });
+    let answered: boolean | undefined;
+    await act(async () => { answered = await result.current.checkFromStep(); });
 
     expect(axios.post).not.toHaveBeenCalled();
+    expect(answered).toBe(false);
+  });
+
+  test('a check that answered resolves true', async () => {
+    const { result } = setup(missing);
+
+    let answered: boolean | undefined;
+    await act(async () => { answered = await result.current.checkFromStep(); });
+
+    expect(answered).toBe(true);
   });
 
   test('a failed scan request is answered as request failed', async () => {
@@ -267,6 +278,17 @@ describe('useScanAfterRunCheck', () => {
       { headers: { 'x-access-token': 'token' } });
     expect(result.current.scanForEdit(edit())).toEqual(OK);
     expect(result.current.scanForEdit(edit({ libraryId: '2' }))).toBeNull();
+  });
+
+  test('Check again resolves whether the run could be read', async () => {
+    const before = run([edit()]);
+    const { result: readable } = renderHook(() => useScanAfterRunCheck('token', before, jest.fn().mockResolvedValue(run([edit()]))));
+    const { result: unreadable } = renderHook(() => useScanAfterRunCheck('token', before, jest.fn().mockResolvedValue(null)));
+
+    let answers: boolean[] = [];
+    await act(async () => { answers = [await readable.current.checkAgain(), await unreadable.current.checkAgain()]; });
+
+    expect(answers).toEqual([true, false]);
   });
 
   test('Check again that finds no edit turned Done asks nothing', async () => {

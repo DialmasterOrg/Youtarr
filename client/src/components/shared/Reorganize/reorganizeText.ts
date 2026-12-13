@@ -331,7 +331,11 @@ export function progressLine(kind: ReorganizeKind, done: number, total: number):
 export const CLOSE_NOTE = 'You can close this. The move continues, and downloads wait until it finishes.';
 export const RUN_STEPS_HEADING = 'Your steps';
 
+export const MAIN_FOLDER_MOVED_TITLE = 'Videos moved out of the main folder';
+
 export function runTitle(run: ReorganizeRun | null): string {
+  // A completed run that moved nothing (only switched settings) keeps the plain title.
+  if (run?.kind === 'mainFolder' && run.status === 'completed' && run.moved > 0) return MAIN_FOLDER_MOVED_TITLE;
   return run ? `Move of ${run.label}` : 'Move';
 }
 
@@ -446,12 +450,6 @@ export function watchRestoreLine(progress: WatchRestoreProgress): string {
     ? `${head}${server} still lists the other 1 at its old place, with its watch state.`
     : `${head}${server} still lists the other ${progress.pending} at their old place, with their watch state.`;
 }
-
-export const EDIT_STATE_LABELS: Record<ReorganizeLibraryEdit['state'], string> = {
-  todo: 'To do',
-  done: 'Done',
-  unknown: 'Could not check',
-};
 
 // After the edit's first sentence: one folder sits inside the sentence; several are listed after it.
 function addFolders(folderCount: number, location: string): { lead: string; tail: string } {

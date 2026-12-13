@@ -126,6 +126,11 @@ function okWord(report: LibraryCheckServerReport): string {
   return holders.length === 1 ? holders[0].name : `${holders[0].name} +${holders.length - 1}`;
 }
 
+/** "1 issue", "2 issues": a server's chip word for a folder with issues. */
+export function issueCountWord(count: number): string {
+  return `${count} ${count === 1 ? 'issue' : 'issues'}`;
+}
+
 export function serverStatuses(folder: LibraryFolder, check: LibraryCheckState, configured: MediaServerType[]): ServerStatus[] {
   const folderReport = reportFor(check.data, folder.name);
   const state = folderState(folder);
@@ -138,8 +143,7 @@ export function serverStatuses(folder: LibraryFolder, check: LibraryCheckState, 
     if (report.status === 'unreachable') return { ...server, report, display: 'unchecked', word: 'Not checked' };
     if (report.status === 'ok') return { ...server, report, display: 'ok', word: okWord(report) };
     if (report.status === 'warning' || ownLibraryHidden(report)) {
-      const count = listedIssues(report).length;
-      return { ...server, report, display: 'issues', word: `${count} ${count === 1 ? 'issue' : 'issues'}` };
+      return { ...server, report, display: 'issues', word: issueCountWord(listedIssues(report).length) };
     }
     return { ...server, report, display: missingLibraryMatters(folder, state) ? 'noLibrary' : 'fine', word: 'No library' };
   });

@@ -3,7 +3,7 @@ import type { LibraryCheckLibrary, LibraryCheckResponse, LibraryCheckServerRepor
 import {
   CheckStatus, SERVER_NAMES, SERVER_ORDER, ServerRef, ServerStatus, folderState, holdingLibraries, isOverlapIssue, joinNames, reportFor, timeAgo,
 } from '../../utils/libraryAttention';
-import { LIBRARY_TYPE_NAMES, libraryTypeName } from '../shared/LibraryCheck/libraryTypes';
+import { libraryTypeLabel, libraryTypeName } from '../shared/LibraryCheck/libraryTypes';
 import { countOf, folderLabel, SEP, units } from './folderText';
 
 /** Inspector Media servers copy (UI 5.7.2). */
@@ -121,15 +121,8 @@ export function inspectorIntro({ folder, folders, check, servers }: {
   return null;
 }
 
-export function libraryTypeLabel(serverType: MediaServerType, type: LibraryCheckLibrary['type']): string {
-  switch (type) {
-    case 'tv': return LIBRARY_TYPE_NAMES[serverType].tv;
-    case 'videos': return serverType === 'plex' ? 'Movies or Other Videos' : 'Movies';
-    case 'mixed': return 'Mixed';
-    case 'music': return 'Music';
-    default: return 'Other';
-  }
-}
+// The type names moved to shared/LibraryCheck/libraryTypes, which the move's result shares.
+export { libraryTypeLabel };
 
 /** The card header's library list: the library name, its type and "whole downloads folder", joined with the separator. */
 export function holdersText(serverType: MediaServerType, report: LibraryCheckServerReport): string {

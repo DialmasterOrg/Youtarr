@@ -1,4 +1,6 @@
-import { folderServerPath, joinServerPath, ownFolderPath, serverLibraryType, setupGuide } from '../libraryTypes';
+import {
+  folderServerPath, guideLink, joinServerPath, libraryTypeLabel, ownFolderPath, serverLibraryType, setupGuide,
+} from '../libraryTypes';
 
 const PATH = { text: '/yt/__TV', copyable: true };
 const pairs = (rows: Array<{ key: string; value: string }>) => rows.map((row) => [row.key, row.value]);
@@ -155,5 +157,20 @@ describe('libraryTypes', () => {
 
       expect(setupGuide('plex', 'videos', path).rows[1].value).toBe('__Kids in your downloads folder, as Plex sees it');
     });
+  });
+
+  test("each server's guide link points at its TV shows section", () => {
+    expect(guideLink('jellyfin')).toEqual({
+      href: 'https://dialmasterorg.github.io/Youtarr/docs/media-servers/jellyfin/#tv-shows', text: 'Full Jellyfin guide',
+    });
+    expect(guideLink('kodi').text).toBe('Full Kodi guide');
+  });
+
+  test('names a library type as the card does', () => {
+    expect(libraryTypeLabel('plex', 'tv')).toBe('TV Shows');
+    expect(libraryTypeLabel('emby', 'tv')).toBe('TV shows');
+    expect(libraryTypeLabel('plex', 'videos')).toBe('Movies or Other Videos');
+    expect(libraryTypeLabel('jellyfin', 'videos')).toBe('Movies');
+    expect(libraryTypeLabel('jellyfin', 'mixed')).toBe('Mixed');
   });
 });

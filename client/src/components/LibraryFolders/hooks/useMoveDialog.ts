@@ -4,7 +4,7 @@ import { LIBRARY_FOLDERS_UPDATED_EVENT } from '../../../hooks/useLibraryFolders'
 import { SUBFOLDERS_UPDATED_EVENT } from '../../../hooks/useSubfolders';
 import { useSocketEvents } from '../../../hooks/useSocketEvents';
 import { REORGANIZE_PROGRESS_MESSAGE } from '../../shared/Reorganize';
-import type { MainFolderMoveOptions, ReviewMoveOptions } from '../LibraryFoldersContext';
+import type { ReviewMoveOptions } from '../LibraryFoldersContext';
 
 const PROGRESS_TYPES = [REORGANIZE_PROGRESS_MESSAGE] as const;
 
@@ -27,8 +27,8 @@ export interface MoveDialogProps {
 export interface UseMoveDialogOptions {
   /** Select a TV shows folder a main folder move created */
   select: (name: string) => void;
-  /** The move dialog closed after a main folder move created a TV shows folder whose media server step no caller showed */
-  onServersStep: (createdFolder: string) => void;
+  /** Focus the page, for when the move dialog closes after the dialog its review came from closed */
+  focusPage: () => void;
 }
 
 /** The TV shows folder a finished main folder move created, whatever its status; null when it created none. */
@@ -47,71 +47,61 @@ function reloadFolders() {
 const ignoreReconnect = (): void => undefined;
 
 /**
- * The Library folders page's move dialog: which review or move it shows, whether the move it started still runs when
- * it closes, and the hand-over of a TV shows folder a main folder move created to its media server step.
+ * The Library folders page's move dialog: which review or move it shows, telling the dialog a review came from that
+ * the move started (it closes then), and selecting a TV shows folder a main folder move created. The move's result
+ * holds the media server steps, so nothing opens after it.
  */
-export function useMoveDialog({ select, onServersStep }: UseMoveDialogOptions) {
+export function useMoveDialog({ select, focusPage }: UseMoveDialogOptions) {
   const [moveView, setMoveView] = useState<MoveView | null>(null);
-  // Whether the dialog's review started a move, and whether it (or its Retry) still runs, for closing the dialog.
-  const moveState = useRef({ started: false, running: false });
-  // The TV shows folder a main folder move created, whose media server step opens once the move dialog closes.
-  const serversStepAfterMove = useRef<string | null>(null);
+  // The review started its move, so the dialog it came from (it passed onStarted) has closed.
+  const started = useRef(false);
 
   const reviewMove = useCallback((change: ReorganizeChange, options: ReviewMoveOptions = {}) => {
-    moveState.current = { started: false, running: false };
+    started.current = false;
     setMoveView({ change, runId: null, ...options });
   }, []);
   const openRun = useCallback((runId: number) => {
-    moveState.current = { started: false, running: false };
+    started.current = false;
     setMoveView({ change: null, runId });
   }, []);
-  // Every main folder move goes through here, so whoever opened it, a created TV shows folder is selected and its
-  // media server step follows: in the caller's own Add folder, else in one opened after the move dialog.
-  const reviewMainFolderMove = useCallback((tvFolder: string | null, options: MainFolderMoveOptions = {}) => {
-    const { onTvFolderCreated, ...reviewOptions } = options;
-    serversStepAfterMove.current = null;
+  // Every main folder move goes through here, so whoever opened it, a created TV shows folder is selected.
+  const reviewMainFolderMove = useCallback((tvFolder: string | null, options: ReviewMoveOptions = {}) => {
     reviewMove(tvFolder === null ? { kind: 'mainFolder' } : { kind: 'mainFolder', tvFolder }, {
-      ...reviewOptions,
+      ...options,
       onFinished: (run: ReorganizeRun) => {
-        reviewOptions.onFinished?.(run);
+        options.onFinished?.(run);
         const created = createdTvFolder(run, tvFolder);
-        if (created === null) return;
-        select(created);
-        if (onTvFolderCreated) onTvFolderCreated(created);
-        else serversStepAfterMove.current = created;
+        if (created !== null) select(created);
       },
     });
   }, [reviewMove, select]);
 
+  // Whoever started it: a main folder move that ended in the background, or a Retry from View the last move.
   const onProgress = (message: ReorganizeProgressMessage) => {
-    if (message.status !== 'running') {
-      // Whoever started it: a main folder move that ended in the background, or a Retry from View the last move.
-      if (message.kind === 'mainFolder') reloadFolders();
-      return;
-    }
-    // A Retry runs under a new id. One move runs at a time, so a running move of the kind the dialog started is that move.
-    if (moveState.current.started && moveView?.change?.kind === message.kind) moveState.current.running = true;
+    if (message.status !== 'running' && message.kind === 'mainFolder') reloadFolders();
   };
   useSocketEvents<ReorganizeProgressMessage>(PROGRESS_TYPES, onProgress, ignoreReconnect);
 
   const dialog: MoveDialogProps | null = moveView && {
     change: moveView.change,
     runId: moveView.runId,
-    onCloseAutoFocus: moveView.onCloseAutoFocus,
-    onStarted: () => { moveState.current = { started: true, running: true }; },
+    // With the dialog the review came from gone, Radix would drop focus on the body: it goes to the page instead,
+    // unless that dialog's own focus target still took it.
+    onCloseAutoFocus: moveView.onStarted ? (event: Event) => {
+      moveView.onCloseAutoFocus?.(event);
+      if (event.defaultPrevented || !started.current) return;
+      event.preventDefault();
+      focusPage();
+    } : moveView.onCloseAutoFocus,
+    onStarted: () => {
+      started.current = true;
+      moveView.onStarted?.();
+    },
     onFinished: (run: ReorganizeRun) => {
-      moveState.current.running = false;
       if (moveView.change) reloadFolders();
       moveView.onFinished?.(run);
     },
-    onClose: () => {
-      const closedWhileRunning = moveState.current.running;
-      const createdFolder = serversStepAfterMove.current;
-      serversStepAfterMove.current = null;
-      setMoveView(null);
-      if (closedWhileRunning) moveView.onClosedWhileRunning?.();
-      if (createdFolder !== null) onServersStep(createdFolder);
-    },
+    onClose: () => setMoveView(null),
   };
 
   return { reviewMainFolderMove, openRun, dialog };

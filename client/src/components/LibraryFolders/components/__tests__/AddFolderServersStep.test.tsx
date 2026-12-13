@@ -110,6 +110,99 @@ describe('AddFolderServersStep', () => {
     expect(within(card).getByRole('button', { name: 'I added it, check again' })).toBeInTheDocument();
   });
 
+  test('a TV shows folder with two servers: a tab per server with its state, the same panel as the move\'s result in each', async () => {
+    const check = makeCheck({
+      servers: [...missingCheck.servers, { serverType: 'emby', name: 'Emby', reachable: true, error: null, downloadsPath: 'E:\\yt' }],
+      folders: [{
+        ...missingCheck.folders[0],
+        servers: [...missingCheck.folders[0].servers, {
+          serverType: 'emby', status: 'ok', issues: [],
+          libraries: [{ id: '3', name: 'Science TV', type: 'tv', location: 'E:\\yt\\__Science', relation: 'exact' }],
+        }],
+      }],
+    });
+    const value = makePageValue({
+      folders: [folder('', { isDefault: true })],
+      servers: [{ serverType: 'plex', name: 'Plex' }, { serverType: 'emby', name: 'Emby' }], configuredServers: ['plex', 'emby'],
+    });
+    renderInPage(<AddFolderServersStep name="Science" layout="tv" check={check} stepCheck={noStepCheck()} onClose={jest.fn()} />, { value });
+
+    expect(screen.getByRole('tab', { name: 'Plex - To do' })).toBeInTheDocument();
+    expect(within(screen.getByRole('tabpanel')).getByText('In Plex: Settings > Manage > Libraries > Add Library')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Emby - Done' }));
+    expect(within(screen.getByRole('tabpanel')).getByText('Already shown by Science TV (TV shows)')).toBeInTheDocument();
+  });
+
+  describe('the TV step follows the move result\'s rules', () => {
+    const plexOnly = () => makePageValue({
+      folders: [folder('', { isDefault: true })], servers: [{ serverType: 'plex', name: 'Plex' }], configuredServers: ['plex'],
+    });
+    const renderTv = (check: ReturnType<typeof useLibraryCheck>, value = plexOnly()) => renderInPage(
+      <AddFolderServersStep name="Science" layout="tv" check={check} stepCheck={noStepCheck()} onClose={jest.fn()} />, { value },
+    );
+
+    test('a TV library a root library hides reads its issue count again, with no Already shown by', () => {
+      renderTv(makeCheck({
+        servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/yt' }],
+        folders: [{
+          name: 'Science', layout: 'tv', hasFiles: false, channels: 0,
+          servers: [{
+            serverType: 'plex', status: 'missing', issues: [{ code: 'nestedLibrary', message: 'YouTube hides this library.', libraryId: '1' }],
+            libraries: [
+              { id: '1', name: 'YouTube', type: 'videos', location: '/yt', relation: 'covers' },
+              { id: '7', name: 'Science Shows', type: 'tv', location: '/yt/__Science', relation: 'exact' },
+            ],
+          }],
+        }],
+      }));
+
+      expect(within(screen.getByRole('region', { name: 'Plex' })).getByText('1 issue')).toBeInTheDocument();
+      expect(screen.queryByText(/^Already shown by/)).not.toBeInTheDocument();
+    });
+
+    test('the first frame, before its check is asked, says it is checking the server', () => {
+      renderTv(makeCheck(null));
+
+      expect(screen.getByText('Checking Plex...')).toBeInTheDocument();
+      expect(screen.queryByText(/couldn't be checked/)).not.toBeInTheDocument();
+    });
+
+    test('a found library hides the settings rows, as before', () => {
+      renderTv(makeCheck(plexCheck({ mappedLibraryId: '7', suggestedLibraryId: '7', choice: 'library' })));
+
+      expect(screen.getByText('Already shown by Science Shows (TV Shows)')).toBeInTheDocument();
+      expect(screen.queryByText('In Plex: Settings > Manage > Libraries > Add Library')).not.toBeInTheDocument();
+    });
+
+    test('an overlap note carries its fix block', () => {
+      renderTv(makeCheck({
+        servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/yt' }],
+        folders: [{
+          name: 'Science', layout: 'tv', hasFiles: false, channels: 0,
+          servers: [{
+            serverType: 'plex', status: 'warning', issues: [{ code: 'overlap', message: 'YouTube also shows __Science.', libraryId: '1' }],
+            libraries: [{ id: '1', name: 'YouTube', type: 'videos', location: '/yt', relation: 'covers' }],
+          }],
+        }],
+      }));
+
+      expect(within(screen.getByRole('region', { name: 'Plex' })).getByText('Your step: fix it in Plex')).toBeInTheDocument();
+    });
+  });
+
+  test('a Videos folder keeps its server cards with a server connected', () => {
+    const value = makePageValue({
+      folders: [folder('', { isDefault: true })], servers: [{ serverType: 'plex', name: 'Plex' }], configuredServers: ['plex'],
+    });
+    renderInPage(<AddFolderServersStep name="Science" layout="videos" stepCheck={noStepCheck()} onClose={jest.fn()} check={makeCheck({
+      servers: [{ serverType: 'plex', name: 'Plex', reachable: true, error: null, downloadsPath: '/yt' }],
+      folders: [{ name: 'Science', layout: 'videos', hasFiles: false, channels: 0, servers: [{ serverType: 'plex', status: 'missing', issues: [], libraries: [] }] }],
+    })} />, { value });
+
+    expect(screen.getByText('not in a library. Fine while nothing downloads here.')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  });
+
   test('a card with no library ends its step with the server\'s scan menu', () => {
     renderStep('tv', makeCheck(missingCheck));
     const card = screen.getByRole('region', { name: 'Plex' });

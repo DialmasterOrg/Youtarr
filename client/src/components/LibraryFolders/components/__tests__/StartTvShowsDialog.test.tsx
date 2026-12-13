@@ -1,5 +1,5 @@
 import React from 'react';
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StartTvShowsDialog } from '../dialogs/StartTvShowsDialog';
 import { folder, makePageValue, renderInPage } from '../../__tests__/renderPage';
@@ -83,12 +83,20 @@ describe('StartTvShowsDialog', () => {
       expect(screen.getByRole('link', { name: 'Full Plex guide' })).toBeInTheDocument();
     });
 
-    test('Review the move opens the main folder move review for the default name, without Add folder', async () => {
+    test('Review the move opens the main folder move review for the default name, without Add folder, and stays open under it', async () => {
       const { onClose, value } = inUse();
       await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
-      expect(value.reviewMainFolderMove).toHaveBeenCalledWith('TV Shows', { onClosedWhileRunning: onClose });
+      expect(value.reviewMainFolderMove).toHaveBeenCalledWith('TV Shows', { onStarted: expect.any(Function) });
       expect(value.openAddFolder).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    test('closes once the move starts', async () => {
+      const { onClose, value } = inUse();
+      await userEvent.click(screen.getByRole('button', { name: 'Review the move' }));
+      const [, options] = (value.reviewMainFolderMove as jest.Mock).mock.calls[0];
+      act(() => options.onStarted());
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     test('Review the move sends the typed name, trimmed, and the helper follows it', async () => {

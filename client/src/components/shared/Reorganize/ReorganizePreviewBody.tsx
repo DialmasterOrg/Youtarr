@@ -4,23 +4,18 @@ import type {
   ChannelReorganizePreview, MainFolderPlan, MainFolderReorganizePreview, ReorganizePreview, TitleShowsReorganizePreview,
 } from '../../../types/reorganize';
 import type { LibraryCheckResponse } from '../../../types/libraryCheck';
-import type { LibraryFolder } from '../../../types/tvShows';
-import { useConfig } from '../../../hooks/useConfig';
 import { useLibraryCheck } from '../../../hooks/useLibraryCheck';
 import { reportFor } from '../../../utils/libraryAttention';
 import { folderKey } from '../../../utils/libraryLayouts';
 import { LibraryCheckNotes } from '../LibraryCheck/LibraryCheckNotes';
-import { SetupRows } from '../LibraryCheck/SetupRows';
-import { folderServerPath } from '../LibraryCheck/libraryTypes';
-import { ServerSetup, detectSetup, tvFolderSteps } from '../LibraryCheck/tvSetupPaths';
-import { FolderPathsStep, OwnPathsEditStep } from './CopyPathButton';
+import { MainFolderReviewSteps } from './MainFolderReviewSteps';
+import { CHECKING_SERVERS_LINE } from './mainFolderText';
 import {
-  DOWNLOADS_WAIT, NO_UNDO, NOTHING_TO_CHANGE_ON_SERVERS, OWN_PATH_CAVEAT, STEPS_AFTER_MOVE, STEPS_HEADING, cannotMoveHeading, channelLines, libraryEditLine,
+  DOWNLOADS_WAIT, NO_UNDO, NOTHING_TO_CHANGE_ON_SERVERS, STEPS_AFTER_MOVE, STEPS_HEADING, cannotMoveHeading, channelLines,
   mainFolderLines, moreLine, problemLine, staysLine, staysNote, titleShowLines, watchStateLines,
 } from './reorganizeText';
 
 const SHOWN_ITEMS = 20;
-const CHECKING_LINE = 'Checking your media servers...';
 const CHECK_FAILED_PREFIX = "Couldn't check your media servers:";
 
 export interface ReorganizePreviewBodyProps {
@@ -31,15 +26,6 @@ export interface ReorganizePreviewBodyProps {
 const Line = ({ text, muted = false }: { text: string; muted?: boolean }) => (
   <Typography variant="body2" color={muted ? 'text.secondary' : undefined}>{text}</Typography>
 );
-
-function distinctFolders(names: string[]): string[] {
-  const seen = new Set<string>();
-  return names.filter((name) => {
-    if (seen.has(folderKey(name))) return false;
-    seen.add(folderKey(name));
-    return true;
-  });
-}
 
 // The library folders the check covers: where a channel's videos go, or for a main folder move every folder (null).
 // Its Videos folder name only matters when it names an existing folder (one with its own library), and a check of
@@ -58,12 +44,6 @@ function moveFoldersOnly(data: LibraryCheckResponse | null, plan: MainFolderPlan
   if (!data) return null;
   const keys = new Set(['', plan.target, ...plan.joins.map((join) => join.destination)].map(folderKey));
   return { ...data, folders: data.folders.filter((report) => keys.has(folderKey(report.name))) };
-}
-
-// The folders as they will be once the move finishes: an empty main folder and the Videos folders.
-function foldersAfterMove(videosFolders: string[]): LibraryFolder[] {
-  const folder = (name: string, hasFiles: boolean): LibraryFolder => ({ name, layout: 'videos', isDefault: false, hasFiles, channels: 0 });
-  return [folder('', false), ...distinctFolders(videosFolders).map((name) => folder(name, true))];
 }
 
 /** A channel's switch or a change to its shows: the lines, what cannot move, then the moves themselves. */
@@ -113,18 +93,6 @@ function wholeFolderServerNames(data: LibraryCheckResponse | null): string[] | n
     .map((server) => server.name);
 }
 
-/** With no media server to ask: the result's generic library edit, on Youtarr's own paths. */
-function OwnPathsReviewEdit({ token, videosFolders }: { token: string | null; videosFolders: string[] }) {
-  const { config } = useConfig(token);
-  const ownBase = config.youtubeOutputDirectory || '';
-  return (
-    <div className="flex flex-col gap-1">
-      <OwnPathsEditStep ownBase={ownBase} folders={videosFolders} />
-      {ownBase && <Typography variant="caption" color="text.secondary">{OWN_PATH_CAVEAT}</Typography>}
-    </div>
-  );
-}
-
 function MainFolderSummary({ preview, serverNames }: { preview: MainFolderReorganizePreview; serverNames: string[] | null }) {
   const { stays, staysMore } = preview.mainFolder;
   return (
@@ -138,58 +106,6 @@ function MainFolderSummary({ preview, serverNames }: { preview: MainFolderReorga
           <Line text={staysNote(serverNames)} muted />
         </div>
       )}
-    </>
-  );
-}
-
-/** Narrowing a library on the whole downloads folder, in the words of the move's result. */
-function WholeLibraryEdit({ server, videosFolders }: { server: ServerSetup; videosFolders: string[] }) {
-  if (!server.whole) return null;
-  const paths = videosFolders.map((name) => folderServerPath(name, server.downloadsPath, server.name));
-  const { lead, tail } = libraryEditLine({
-    serverType: server.serverType, serverName: server.name, libraryName: server.whole.name, location: server.whole.location,
-  }, paths.length);
-  return <li><FolderPathsStep lead={lead} tail={tail} paths={paths} /></li>;
-}
-
-/** Each server's library edit and new TV shows library once the main folder is empty. */
-function MainFolderServerSteps({ plan, videosFolders, check }: {
-  plan: MainFolderPlan; videosFolders: string[]; check: LibraryCheckResponse | null;
-}) {
-  const servers = (check?.servers ?? []).map((server) => ({ serverType: server.serverType, name: server.name }));
-  const setup = detectSetup(foldersAfterMove(videosFolders), check, servers);
-  const downloadsPaths = new Map(setup.servers.map((server) => [server.serverType, server.downloadsPath]));
-  return (
-    <>
-      {tvFolderSteps(setup).servers.map((group) => {
-        const server = setup.servers.find((entry) => entry.serverType === group.serverType);
-        const whole = server && server.kind === 'whole' ? server : null;
-        // The move's own edit replaces tvFolderSteps' whole-library edit, so the review and the result name the same
-        // folders. The steps left are sentences, the TV library's with its settings under it.
-        const steps = whole ? group.steps.filter((step) => step.setup) : group.steps;
-        return (
-          <div key={group.serverType}>
-            <Typography variant="body2" className="font-semibold">{`On ${group.name}`}</Typography>
-            <ol className="mt-1 list-decimal space-y-1.5 pl-5 text-sm">
-              {whole && <WholeLibraryEdit server={whole} videosFolders={videosFolders} />}
-              {steps.map((step) => (
-                <li key={step.text}>
-                  <span>{step.text}</span>
-                  {step.setup && (
-                    <div className="mt-1.5">
-                      <SetupRows
-                        server={group.serverType}
-                        layout="tv"
-                        path={folderServerPath(plan.tvFolder ?? '', group.serverType === 'kodi' ? null : downloadsPaths.get(group.serverType), group.name)}
-                      />
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </div>
-        );
-      })}
     </>
   );
 }
@@ -222,19 +138,18 @@ function ReorganizePreviewBody({ preview, token }: ReorganizePreviewBodyProps) {
       </div>
       {hasSteps && (
         <section className="flex flex-col gap-2 rounded-[var(--radius-ui)] bg-muted p-3">
-          <Typography variant="body2" className="font-semibold">{STEPS_HEADING}</Typography>
+          <Typography variant="body2" component="h3" className="font-semibold">{STEPS_HEADING}</Typography>
           {onlyVideos ? <Line text={NOTHING_TO_CHANGE_ON_SERVERS} muted /> : (
             <>
               {mainFolder && <Line text={STEPS_AFTER_MOVE} muted />}
               {check.loading && !data && (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground"><CircularProgress size={16} /><span>{CHECKING_LINE}</span></div>
+                <div className="flex items-center gap-2 text-sm text-muted-foreground"><CircularProgress size={16} /><span>{CHECKING_SERVERS_LINE}</span></div>
               )}
               {check.error && <Typography variant="body2" color="error">{`${CHECK_FAILED_PREFIX} ${check.error}`}</Typography>}
               {data && destination && <LibraryCheckNotes folder={destination} servers={data.servers} />}
-              {preview.kind === 'mainFolder' && noServerToAsk && <OwnPathsReviewEdit token={token} videosFolders={preview.videosFolders} />}
               {preview.kind === 'mainFolder' && (data || check.error) && (
-                <MainFolderServerSteps plan={preview.mainFolder} videosFolders={preview.videosFolders}
-                  check={moveFoldersOnly(data, preview.mainFolder)} />
+                <MainFolderReviewSteps token={token} plan={preview.mainFolder} videosFolders={preview.videosFolders}
+                  check={moveFoldersOnly(data, preview.mainFolder)} noServerToAsk={noServerToAsk} />
               )}
             </>
           )}

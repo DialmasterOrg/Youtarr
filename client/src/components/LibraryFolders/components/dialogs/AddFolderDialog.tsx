@@ -20,12 +20,10 @@ export interface AddFolderDialogProps {
   onClose: () => void;
   /** The folder exists: select it */
   onCreated: (name: string) => void;
-  /** Open on the media servers step of this TV shows folder, which a main folder move created */
-  createdFolder?: string | null;
 }
 
 /** Add folder: name and type, then media servers. */
-export function AddFolderDialog({ open, initialLayout, onClose, onCreated, createdFolder = null }: AddFolderDialogProps) {
+export function AddFolderDialog({ open, initialLayout, onClose, onCreated }: AddFolderDialogProps) {
   const page = useLibraryPage();
   const titleId = useId();
   const now = useNow();
@@ -37,9 +35,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated, creat
   // A create the server refused because the main folder is in use (the page's list may say otherwise), with what uses
   // it when the answer said so.
   const [mainFolderRefusal, setMainFolderRefusal] = useState<{ use: MainFolderUse | null } | null>(null);
-  const [created, setCreated] = useState<CreateLibraryFolderResult | null>(
-    createdFolder ? { name: createdFolder, layout: 'tv', created: true } : null,
-  );
+  const [created, setCreated] = useState<CreateLibraryFolderResult | null>(null);
   // A TV shows folder over a used main folder starts with the main folder move: the primary button reviews it.
   const moveFirst = layout === 'tv' && (mainFolderRefusal !== null || isMainFolderInUse(page.folders));
   const scopedCheck = useLibraryCheck(page.token, { folders: created ? [created.name] : [], enabled: Boolean(created) && page.servers.length > 0 });
@@ -56,7 +52,6 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated, creat
   const stepCheck = useScanAfterCheck(page.token, check);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const reviewMoveRef = useRef<HTMLButtonElement>(null);
-  const serversStepFocus = useRef<(() => void) | null>(null);
 
   // Reset on close, so reopening never paints the previous step; a typed name survives an initialLayout change while open.
   useEffect(() => {
@@ -99,26 +94,20 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated, creat
     }
   };
 
-  // The move dialog has no trigger to give focus back to: focus goes back to Review the move while it is shown,
-  // else where entering the current step puts it (a finished move removes the button).
+  // A cancelled review comes back here: the move dialog has no trigger to give focus back to, so focus goes back to
+  // Review the move. Once the move starts this dialog is gone, and Radix decides.
   const focusCurrentStep = (event: Event) => {
+    const target = reviewMoveRef.current ?? nameInputRef.current;
+    if (!target) return;
     event.preventDefault();
-    if (serversStepFocus.current) serversStepFocus.current();
-    else if (reviewMoveRef.current) reviewMoveRef.current.focus();
-    else nameInputRef.current?.focus();
+    target.focus();
   };
 
-  // The main folder move ends by creating the TV shows folder; once it has (the page selects it), go on as after a
-  // create, whatever the status. Left running in the background, it brings the new folders into the page when it ends.
+  // The move's result holds the media server steps for the TV shows folder it creates: this dialog closes once the
+  // move starts, so one dialog shows at a time, and a cancelled review keeps it with its typed name.
   const reviewMove = () => {
     if (!valid) return;
-    page.reviewMainFolderMove(name.trim(), {
-      // A refusal's "In use by" counts are stale after any move; Create asks the server again.
-      onFinished: clearRefusal,
-      onTvFolderCreated: (createdName) => setCreated({ name: createdName, layout: 'tv', created: true }),
-      onClosedWhileRunning: close,
-      onCloseAutoFocus: focusCurrentStep,
-    });
+    page.reviewMainFolderMove(name.trim(), { onStarted: close, onCloseAutoFocus: focusCurrentStep });
   };
 
   const status = checkStatus(check, page.configuredServers);
@@ -140,8 +129,7 @@ export function AddFolderDialog({ open, initialLayout, onClose, onCreated, creat
         <li aria-current={created ? 'step' : undefined} className={stepClass(Boolean(created))}>{circle(2, false, Boolean(created))}Media servers</li>
       </ol>
       {created ? (
-        <AddFolderServersStep name={created.name} layout={created.layout} check={check} stepCheck={stepCheck}
-          entryFocusRef={serversStepFocus} onClose={close} />
+        <AddFolderServersStep name={created.name} layout={created.layout} check={check} stepCheck={stepCheck} onClose={close} />
       ) : (
         <AddFolderNameStep name={name} layout={layout} error={nameError} moveFirst={moveFirst} mainFolder={mainFolderRefusal?.use ?? null}
           inputRef={nameInputRef}

@@ -10,19 +10,12 @@ import type { ReorganizeSummary } from './hooks/useReorganizeSummary';
 export interface ReviewMoveOptions {
   /** A run the review started (or its retry) reached a final status */
   onFinished?: (run: ReorganizeRun) => void;
-  /** The dialog was closed while the move it started still runs; the move goes on */
-  onClosedWhileRunning?: () => void;
+  /** The review started the move: the dialog it was opened from closes, so one dialog shows at a time */
+  onStarted?: () => void;
   /** Where focus goes once the move dialog has closed, for a dialog under it whose own focus target is gone */
   onCloseAutoFocus?: (event: Event) => void;
 }
 
-export interface MainFolderMoveOptions extends ReviewMoveOptions {
-  /**
-   * The move created the TV shows folder, already selected on the page: the caller shows its media server step.
-   * Without it, the page opens Add folder on that step once the move dialog closes.
-   */
-  onTvFolderCreated?: (name: string) => void;
-}
 /** What every section of the Library folders page reads, so props don't drill through the inspector. */
 export interface LibraryPageValue {
   token: string | null;
@@ -41,8 +34,8 @@ export interface LibraryPageValue {
     refetch: () => Promise<LibraryCheckResponse | null>;
     applyPlexMapping: (folder: string, libraryId: string) => Promise<void>;
   };
-  /** The check again of a library step: a folder it turns OK on a server has that server asked to scan */
-  checkFromStep: () => Promise<void>;
+  /** The check again of a library step: a folder it turns OK on a server has that server asked to scan; resolves whether it answered */
+  checkFromStep: () => Promise<boolean>;
   /** Youtarr's scan request for a folder on a server after a step's check, while the folder stays held there */
   scanFor: (folder: string, serverType: MediaServerType) => LibraryScanAnswer | null;
   configuredServers: MediaServerType[];
@@ -64,7 +57,7 @@ export interface LibraryPageValue {
   /** The last main folder move and the watch state restores still pending; null until loaded */
   summary: ReorganizeSummary | null;
   /** Review the main folder move into a Videos folder, creating the TV shows folder `tvFolder` after it (null: none) */
-  reviewMainFolderMove: (tvFolder: string | null, options?: MainFolderMoveOptions) => void;
+  reviewMainFolderMove: (tvFolder: string | null, options?: ReviewMoveOptions) => void;
   /** Show a move in the page's move dialog */
   openRun: (runId: number) => void;
 }

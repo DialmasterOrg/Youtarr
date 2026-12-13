@@ -124,12 +124,12 @@ Settings > Library folders checks each connected server and lists what is missin
 
 If videos were saved directly in your downloads folder, adding a TV shows folder starts by moving them into a Videos folder (see [Moving out of the main folder](../USAGE_GUIDE.md#moving-out-of-the-main-folder)). After a move that also added a TV shows folder, a Plex library on your whole downloads folder has to show your Videos folders instead, or Plex shows every episode of the new TV shows folder a second time. A move without a TV shows folder needs no change to that library: it still shows the videos. Either way, a library pointed at one channel's folder inside the downloads folder needs that folder's new place in the Videos folder.
 
-After a move with a TV shows folder, do these steps once the move has finished. The move's result lists them with your library's name and the paths as Plex sees them, each with a copy button:
+After a move with a TV shows folder, do these steps once the move has finished. The move's result lists them on Plex's tab (no tab when Plex is your only server) as **1. Re-point your existing library** and **2. Add a TV shows library**, with your library's name and the paths as Plex sees them, each with a copy button:
 
 1. In Plex: Settings > Manage > Libraries, your library > Edit Library > Add folders. Add every Videos folder, the one the move went into first (`__Videos` unless you named another; for example `/path/to/youtube/__Videos` and `/path/to/youtube/__kids`), then remove the downloads folder itself (`/path/to/youtube`).
 2. Create the TV Shows library for the new TV shows folder, as in [Step 2](#step-2-create-the-library-in-plex).
 
-The result marks the library edit **To do** or **Done**; **Check again** asks Plex again. When an edit turns Done, Youtarr asks Plex to scan. If videos do not show up, hover over the library, open Actions (the three dots) and choose **Scan Library Files**.
+The result marks each step **To do**, **Done** or **Could not check**, and step 2 **1 issue** or **2 issues** when its library is there but the check lists a problem with it; **Check again** asks Plex again about both. When a step turns Done, Youtarr asks Plex to scan. If videos do not show up (the result's **Videos not showing up?**), hover over the library, open Actions (the three dots) and choose **Scan Library Files**.
 
 ### Watch state after a move
 
