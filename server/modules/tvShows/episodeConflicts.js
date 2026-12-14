@@ -182,6 +182,19 @@ async function duplicateIdsForChannel(channelId, { transaction = null } = {}) {
 }
 
 /**
+ * The number a video recorded as a duplicate claims, and the video holding it.
+ * @returns {Promise<{showId: number, season: number, episode: number, duplicateOf: string|null}|null>}
+ *   null when the video is no recorded duplicate or its claim is unreadable
+ */
+async function duplicateClaimOf(youtubeId) {
+  const row = await EpisodeConflict.findByPk(youtubeId);
+  if (!row || row.kind !== KIND_DUPLICATE) return null;
+  const { season, episode } = parseDetails(row.details);
+  if (!Number.isInteger(season) || !Number.isInteger(episode)) return null;
+  return { showId: row.show_id, season, episode, duplicateOf: row.duplicate_of || null };
+}
+
+/**
  * Of these videos, the ones whose complete.list line Youtarr wrote itself
  * (suppressed duplicates, never downloaded).
  * @param {string[]} youtubeIds
@@ -227,6 +240,7 @@ module.exports = {
   recordError,
   clearErrorsForChannel,
   duplicateIdsForChannel,
+  duplicateClaimOf,
   archiveSuppressedIds,
   listForChannel
 };

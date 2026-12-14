@@ -180,6 +180,28 @@ describe('titlePlanner', () => {
       expect(plan.entries.find((entry) => entry.youtubeId === 'new')).toMatchObject({ moves: false, after: expect.objectContaining({ status: 'duplicate' }) });
     });
 
+    // A downloaded copy took the number at its download from a holder that was
+    // not downloaded (titleEpisodeAssigner): the next plan changes nothing.
+    it('keeps the number with a downloaded copy that took it and the old holder its duplicate', () => {
+      const stem = 'S01E20 - E20 [dlCopy00001]';
+      const plan = build({
+        videos: [
+          video('holder00001', { publishedAtMs: 1 }),
+          video('dlCopy00001', { publishedAtMs: 5, downloaded: true, filePath: `/d/__TV Shows/Beyblade/Season 01/${stem}.mp4` }),
+        ],
+        stored: new Map([
+          ['dlCopy00001', storedRow({ fileStem: stem })],
+          ['holder00001', storedRow({ status: 'duplicate', season: null, episode: null, fileStem: null })],
+        ]),
+        matches: new Map([['holder00001', numbered('title:3', 20)], ['dlCopy00001', numbered('title:3', 20)]]),
+      });
+      const after = (youtubeId) => plan.entries.find((entry) => entry.youtubeId === youtubeId).after;
+      expect(after('dlCopy00001')).toMatchObject({ status: 'assigned', season: 1, episode: 20, keep: true });
+      expect(after('holder00001')).toMatchObject({ status: 'duplicate', season: null, episode: null, source: 'title', patternKey: 'title:3#0', episodeTitle: 'E20' });
+      expect(plan.duplicates).toEqual([{ youtubeId: 'holder00001', showKey: 'title:3', season: 1, episode: 20, duplicateOf: 'dlCopy00001' }]);
+      expect(plan.requiresReorganize).toBe(false);
+    });
+
     it('needs no move for a downloaded year-show duplicate decided at its download', () => {
       const pending = { showKey: 'title:3', patternKey: 'title:3#0', kind: MATCH_KIND.PENDING, season: null, episode: 5, episodeTitle: null, reason: null };
       const plan = build({

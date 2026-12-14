@@ -244,6 +244,24 @@ describe('episodeConflicts', () => {
     });
   });
 
+  describe('duplicateClaimOf', () => {
+    it('answers the number a duplicate claims, its show and its holder', async () => {
+      models.EpisodeConflict.findByPk.mockResolvedValue(row({ show_id: 3, duplicate_of: 'win', details: '{"season":2,"episode":8}' }));
+      expect(await conflicts.duplicateClaimOf(DUP)).toEqual({ showId: 3, season: 2, episode: 8, duplicateOf: 'win' });
+      expect(models.EpisodeConflict.findByPk).toHaveBeenCalledWith(DUP);
+    });
+
+    it.each([
+      ['no conflict', null],
+      ['a classification error', row({ kind: 'error', show_id: null, duplicate_of: null, details: null })],
+      ['a released conflict', row({ kind: 'released', show_id: 3, duplicate_of: 'win', details: '{"season":2,"episode":8}' })],
+      ['details without a number', row({ show_id: 3, duplicate_of: 'win', details: 'not json' })],
+    ])('answers null for %s', async (_label, stored) => {
+      models.EpisodeConflict.findByPk.mockResolvedValue(stored);
+      expect(await conflicts.duplicateClaimOf(DUP)).toBeNull();
+    });
+  });
+
   describe('archiveSuppressedIds', () => {
     it('returns the given videos whose complete.list line Youtarr wrote', async () => {
       models.EpisodeConflict.findAll.mockResolvedValue([row({ youtube_id: 'dup1', archive_suppressed: true })]);

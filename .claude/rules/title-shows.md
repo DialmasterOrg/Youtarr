@@ -55,7 +55,7 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - A restored show goes back to its stored `position` (capped at the list's end), not last: order decides which show takes a title, and a removal keeps the position on the retired row.
 - A channel saved as Videos keeps its title shows resting: placement, the show-only switch, `classifyNew` and planned episodes all check `channelTvFolder` first, so they place, filter and classify nothing, and the numbers survive a return to TV.
 - Every title show hook checks `hasTvFolders()`, `channelTvFolder` or `hasActiveShows` before any query or Python (the `/getchannels` and folder detail counts ask only for channels `hasActiveShows` names), so an install without title shows pays only the next bullet's reads.
-- Accepted reads: the TV Show tab and a TV channel's page request `/tv/shows`; TV channel downloads and plans read `listTitleShows`; with a TV shows folder, each finished download reads `episode_conflicts` once.
+- Accepted reads: the TV Show tab and a TV channel's page request `/tv/shows`; TV channel downloads and plans read `listTitleShows`; with a TV shows folder, each finished download reads `episode_conflicts` once; a stored duplicate's download also reads its conflict, the holder's row and the holder's download.
 
 ## Patterns and classification
 
@@ -79,6 +79,10 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 ## Numbering
 
 - The stored holder of a title number keeps it while its title claims it and it is downloaded or available (not removed, not members-only); else the earliest available upload wins, so a re-upload never takes a downloaded episode's number.
+- At download, a duplicate takes a title number from a holder holding it through a title-numbered pattern and not downloaded, in one transaction that clears the holder's number first: the rule protects episodes the user has, not an undownloaded holder.
+- Hand, order, upload-date and upload-year numbers are never taken. Year seasons also store source `title`, so the holder's pattern is checked, not the source alone.
+- "Downloaded" there is the planner's notion plus the running job's `JobVideoDownload` row: the mid-batch Videos row write is best effort, and two copies in one job would otherwise both take the number. A dead job's rows never count.
+- The planner is unchanged and must stay a fixed point of what the download swap writes (the holder as a numberless, ignored duplicate), or the next save would undo the swap.
 - "Not an episode" rows, and manual rows while their show is active, change only through an override or back-to-automatic, so a pattern edit cannot undo a hand fix; a removed show's manual rows are classified again.
 - "Not an episode" is refused unless the video sits in a title show among the drafts, not opted out yet: a channel-show episode would lose its number, and a removed show's row would be written without a show.
 - `order` numbers are allocated past `tv_show_seasons.order_high_water`, which only rises, so a number once given is never given again, even after its video left the show.
@@ -94,7 +98,7 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 
 ## Duplicates and complete.list
 
-- A downloaded duplicate is never ignored, archived or deleted: it becomes, or stays, an episode of the channel's own show, so two files never carry one episode's name.
+- A downloaded duplicate is never ignored, archived or deleted. It goes to the channel's own show while its holder is downloaded or holds the number another way (else its download takes the number), so two files never carry one episode's name.
 - A duplicate not downloaded is ignored (unless the user already did) and its `complete.list` line added. Youtarr records ownership before appending, never claims a line already there, and on release undoes only its own ignore and line.
 - `complete.list` is written only while no download job is In Progress (`archiveSuppressor`: after each commit, before each job, at startup), because a channel job counts archive lines from where it started.
 

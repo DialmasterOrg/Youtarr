@@ -168,6 +168,38 @@ describe('titleRowWriter.applyPlan', () => {
     expect(VideoClassification.update).not.toHaveBeenCalled();
   });
 
+  // The rows a downloaded copy leaves when it takes the number from a holder
+  // that is not downloaded (titleEpisodeAssigner): the next plan writes none.
+  it('rewrites no row after a downloaded copy took the number from its holder', async () => {
+    const { planNumbers } = jest.requireActual('../titleNumbering');
+    const { MATCH_KIND } = jest.requireActual('../titleMatcher');
+    const common = { showKey: 'title:3', showId: 3, showKind: 'title', showActive: true, source: 'title', patternKey: 'title:3#0', patternId: 30,
+      episodeTitle: 'Ep 20', timestampSource: null, titleOptOut: false };
+    const stored = new Map([
+      ['dlCopy00001', { ...common, status: 'assigned', season: 1, episode: 20, fileStem: 'S01E20 - Ep 20 [dlCopy00001]' }],
+      ['holder00001', { ...common, status: 'duplicate', season: null, episode: null, fileStem: null }],
+    ]);
+    const claim = { showKey: 'title:3', patternKey: 'title:3#0', kind: MATCH_KIND.NUMBERED, season: 1, episode: 20, episodeTitle: 'Ep 20', reason: null };
+    const videos = [
+      { youtubeId: 'holder00001', publishedAtMs: 1, available: true, downloaded: false },
+      { youtubeId: 'dlCopy00001', publishedAtMs: 5, available: true, downloaded: true },
+    ];
+    const numbers = planNumbers({ videos, matches: new Map(videos.map(({ youtubeId }) => [youtubeId, claim])), stored, highWater: new Map() });
+    conflicts.duplicateIdsForChannel.mockResolvedValue(new Set(['holder00001']));
+
+    await apply(plan(
+      videos.map(({ youtubeId, downloaded }) => entry(youtubeId, stored.get(youtubeId), numbers.rows.get(youtubeId), { downloaded, videoId: downloaded ? 1 : null })),
+      { duplicates: numbers.duplicates }
+    ));
+
+    expect([VideoClassification.update, VideoClassification.create, VideoClassification.destroy].map((fn) => fn.mock.calls.length))
+      .toEqual([0, 0, 0]);
+    expect(conflicts.recordDuplicate).toHaveBeenCalledWith(expect.objectContaining({
+      youtubeId: 'holder00001', season: 1, episode: 20, duplicateOf: 'dlCopy00001', downloaded: false,
+    }));
+    expect(conflicts.release).not.toHaveBeenCalled();
+  });
+
   it('uses the stored definitions without saving them again', async () => {
     const definitions = { showIds: new Map([['title:3', 3]]), patternIds: new Map([['title:3#0', 30]]) };
     await writer.applyPlan({ channel, drafts: [], plan: plan([]), highWaterBefore: new Map(), transaction: 't', definitions });
