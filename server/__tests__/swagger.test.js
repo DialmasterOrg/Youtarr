@@ -62,7 +62,7 @@ describe('Swagger contract', () => {
       responses('/api/videos/{youtubeId}/episode', 'put')[400].description,
     ]).toEqual([
       'Invalid show id, or the show isn\'t removed',
-      'Invalid show or pattern, or a pattern check that took too long',
+      'Invalid show or pattern, a pattern check that took too long, or a suggestionTitles that is not a boolean',
       'Channel not found, or the video is not a duplicate of the channel',
       'Invalid assignment, or the video\'s channel has no shows',
     ]);
