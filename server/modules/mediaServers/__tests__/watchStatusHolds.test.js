@@ -371,6 +371,173 @@ describe('watchStatusHolds', () => {
       });
     });
 
+    describe('a replay inside the echo window', () => {
+      const pushTime = new Date('2026-10-03T11:00:00Z');
+      const original = '2026-09-25T11:00:00.000Z';
+      const replayAt = new Date('2026-10-03T11:05:00Z');
+      const playedOnce = { played: true, playCount: 1, positionMs: null, percentWatched: 100, lastWatchedAt: original };
+      const pushedHold = (snapshot = playedOnce, overrides = {}) => holdRow(snapshot, {
+        attempts: 1, last_attempt_at: pushTime, last_pushed_at: pushTime, last_error: null, ...overrides,
+      });
+      const replayed = (overrides = {}) => entry({ played: true, playCount: 2, lastWatchedAt: replayAt, ...overrides });
+
+      it('takes the replay\'s time when the server counts a second play, for a pending hold', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold()]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: replayed() }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 2, lastWatchedAt: replayAt });
+        expect(WatchStatusHold.update).toHaveBeenCalledWith(...restoredUpdate());
+      });
+
+      it('takes the replay\'s time for a restored hold', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold(playedOnce, { state: 'restored' })]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: replayed() }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 2, lastWatchedAt: replayAt });
+      });
+
+      it('keeps the replay\'s time on the next sync, once the hold is restored', async () => {
+        const table = standInTable([pushedHold()]);
+        WatchStatusHold.findAll.mockImplementation(table.findAll);
+        WatchStatusHold.update.mockImplementation(table.update);
+
+        await holds.applyHolds('plex', [{ video: VIDEO, entry: replayed() }]);
+        expect(table.rows[0].state).toBe('restored');
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: replayed() }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 2, lastWatchedAt: replayAt });
+      });
+
+      it('keeps the original time when the server shows the push\'s single play', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold()]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: replayed({ playCount: 1 }) }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 1, lastWatchedAt: original });
+      });
+
+      it('keeps the original time when the server reports no play count', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold()]);
+        const noCount = replayed({ playCount: null });
+        const missingCount = replayed();
+        delete missingCount.playCount;
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: noCount }, { video: VIDEO, entry: missingCount }]);
+
+        expect(kept.map((match) => match.entry.lastWatchedAt)).toEqual([original, original]);
+      });
+
+      it('takes a single play outside the window as the watch it is', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold()]);
+        const later = replayed({ playCount: 1, lastWatchedAt: new Date('2026-10-03T11:30:00Z') });
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: later }]);
+
+        expect(kept[0].entry).toBe(later);
+      });
+
+      it('follows a replay in progress over a played snapshot instead of dropping it', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold()]);
+        const inProgress = replayed({ played: false, playCount: 1, positionMs: 120000 });
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: inProgress }]);
+
+        expect(kept).toHaveLength(1);
+        expect(kept[0].entry).toBe(inProgress);
+      });
+
+      it('still reads the echo of an in-progress snapshot\'s push as an echo', async () => {
+        const resumeAt = { played: false, playCount: 0, positionMs: 60000, percentWatched: 10, lastWatchedAt: original };
+        WatchStatusHold.findAll.mockResolvedValue([pushedHold(resumeAt)]);
+        const echo = entry({ positionMs: 60000, lastWatchedAt: new Date('2026-10-03T11:00:04Z') });
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: echo }]);
+
+        expect(kept[0].entry).toMatchObject({ positionMs: 60000, lastWatchedAt: original });
+      });
+    });
+
+    describe('a play the server reports without a time', () => {
+      const novFirst = '2026-11-01T00:00:00.000Z';
+      const pushTime = new Date('2026-11-20T11:00:00Z');
+      const playedOnce = { played: true, playCount: 1, positionMs: null, percentWatched: 100, lastWatchedAt: novFirst };
+      const playedThrice = { ...playedOnce, playCount: 3, fromPath: FROM_PATH };
+      const pushed = { attempts: 1, last_attempt_at: pushTime, last_pushed_at: pushTime };
+      const undated = (overrides = {}) => entry({ played: true, playCount: 2, lastWatchedAt: null, ...overrides });
+
+      it('leaves the time unknown when a pending hold\'s item counts a second play', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedOnce)]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated() }]);
+
+        expect(kept[0].entry).toMatchObject({ played: true, playCount: 2, lastWatchedAt: null });
+        expect(WatchStatusHold.update).toHaveBeenCalledWith(...restoredUpdate());
+      });
+
+      it('leaves the time unknown when a restored hold\'s item counts a second play', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedOnce, { state: 'restored' })]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated() }]);
+
+        expect(kept[0].entry).toMatchObject({ played: true, playCount: 2, lastWatchedAt: null });
+      });
+
+      it('reads a second play on the pushed item as a replay, under the snapshot\'s count', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedThrice, pushed)]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated() }]);
+
+        expect(kept[0].entry).toMatchObject({ played: true, playCount: 3, lastWatchedAt: null });
+      });
+
+      it('keeps the time when the stale item at the old path shows the snapshot\'s own count', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedThrice, { ...pushed, state: 'restored' })]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated({ path: OLD_PATH, playCount: 3 }) }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 3, lastWatchedAt: novFirst });
+      });
+
+      it('keeps the time when an unpushed moved item shows the snapshot\'s own count', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow({ ...playedOnce, playCount: 3 })]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated({ playCount: 3 }) }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 3, lastWatchedAt: novFirst });
+      });
+
+      it('keeps the time for a single undated play, as before', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedOnce, pushed)]);
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: undated({ playCount: 1 }) }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 1, lastWatchedAt: novFirst });
+      });
+
+      it('keeps the time when the server reports no play count, as before', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedOnce, pushed)]);
+        const missingCount = undated();
+        delete missingCount.playCount;
+
+        const kept = await holds.applyHolds('plex', [
+          { video: VIDEO, entry: undated({ playCount: null }) }, { video: VIDEO, entry: missingCount },
+        ]);
+
+        expect(kept.map((match) => match.entry.lastWatchedAt)).toEqual([novFirst, novFirst]);
+      });
+
+      it('keeps the snapshot\'s later time over an older dated second play, as before', async () => {
+        WatchStatusHold.findAll.mockResolvedValue([holdRow(playedOnce)]);
+        const olderPlay = undated({ lastWatchedAt: new Date('2026-10-01T00:00:00Z') });
+
+        const kept = await holds.applyHolds('plex', [{ video: VIDEO, entry: olderPlay }]);
+
+        expect(kept[0].entry).toMatchObject({ playCount: 2, lastWatchedAt: novFirst });
+      });
+    });
+
     it('drops a lower resume position for an in-progress hold', async () => {
       WatchStatusHold.findAll.mockResolvedValue([holdRow({ played: false, playCount: 0, positionMs: 60000, percentWatched: 10, lastWatchedAt: null })]);
 

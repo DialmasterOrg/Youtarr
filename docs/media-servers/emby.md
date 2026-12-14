@@ -131,7 +131,7 @@ The result marks each step **To do**, **Done** or **Could not check**, and step 
 
 ### Watch state after a move
 
-Emby shows every moved file as a new, unwatched item, also when the file stays inside one library (the main folder move with one library on your whole downloads folder). Once Emby has scanned the moved files, Youtarr restores the played state and resume position of every user whose watch status it syncs. Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync, and gives up after 14 days. Narrowing a library afterwards keeps the watch state of the videos it still shows. See [Watch state after a move](../USAGE_GUIDE.md#watch-state-after-a-move).
+Emby shows every moved file as a new, unwatched item, also when the file stays inside one library (the main folder move with one library on your whole downloads folder). Once Emby has scanned the moved files, Youtarr restores the played state and resume position it last recorded for each user, also for a user it no longer syncs. Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync, and gives up after 14 days. Narrowing a library afterwards keeps the watch state of the videos it still shows. See [Watch state after a move](../USAGE_GUIDE.md#watch-state-after-a-move).
 
 ## Metadata Configuration
 

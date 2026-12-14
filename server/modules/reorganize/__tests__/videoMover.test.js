@@ -383,6 +383,61 @@ describe('reorganize videoMover', () => {
       .toEqual(['video-data', 'other-data']);
   });
 
+  it('leaves both places as they were when its identical media file and a different sidecar are at the destination', async () => {
+    const item = toTvItem();
+    const destThumb = item.files[1].to;
+    touch(item.oldVideoPath, 'video');
+    touch(item.newVideoPath, 'video');
+    touch(item.files[1].from, 'thumb');
+    touch(destThumb, 'someone else');
+    Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+    await expect(mover.moveVideo(item, { show, showDir })).rejects.toMatchObject({ code: 'EEXIST', filesMoved: false });
+
+    expect([item.oldVideoPath, item.newVideoPath, item.files[1].from, destThumb].map((file) => fs.readFileSync(file, 'utf8')))
+      .toEqual(['video', 'video', 'thumb', 'someone else']);
+    expect(Video.update).not.toHaveBeenCalled();
+  });
+
+  it('removes the sources of a video whose every file is already identical at the destination', async () => {
+    const item = toTvItem();
+    touch(item.oldVideoPath, 'video');
+    touch(item.newVideoPath, 'video');
+    touch(item.files[1].from, 'thumb');
+    touch(item.files[1].to, 'thumb');
+    Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+
+    await mover.moveVideo(item, { show, showDir });
+
+    expect([fs.existsSync(item.oldVideoPath), fs.existsSync(item.files[1].from)]).toEqual([false, false]);
+    expect([fs.readFileSync(item.newVideoPath, 'utf8'), fs.readFileSync(item.files[1].to, 'utf8')]).toEqual(['video', 'thumb']);
+    expect(Video.update).toHaveBeenCalledWith({ filePath: item.newVideoPath, audioFilePath: null }, expect.anything());
+  });
+
+  it('finishes the move and logs when the source of an identical file cannot be removed afterwards', async () => {
+    const item = toTvItem();
+    touch(item.oldVideoPath, 'video');
+    touch(item.newVideoPath, 'video');
+    touch(item.files[1].from, 'thumb');
+    Video.findByPk.mockResolvedValue(videoRow(item.oldVideoPath));
+    const realUnlink = fs.promises.unlink;
+    const unlink = jest.spyOn(fs.promises, 'unlink').mockImplementation((file) => {
+      if (file === item.oldVideoPath) return Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+      return realUnlink(file);
+    });
+
+    try {
+      await mover.moveVideo(item, { show, showDir });
+    } finally {
+      unlink.mockRestore();
+    }
+
+    expect([fs.readFileSync(item.newVideoPath, 'utf8'), fs.readFileSync(item.files[1].to, 'utf8')]).toEqual(['video', 'thumb']);
+    expect(fs.existsSync(item.oldVideoPath)).toBe(true);
+    expect(Video.update).toHaveBeenCalledWith({ filePath: item.newVideoPath, audioFilePath: null }, expect.anything());
+    expect(logger.error).toHaveBeenCalled();
+  });
+
   it('moves the earlier files back when a later one can\'t move', async () => {
     const item = toTvItem();
     touch(item.oldVideoPath, 'video');
@@ -683,6 +738,55 @@ describe('reorganize videoMover', () => {
     expect(fs.existsSync(showDir)).toBe(false);
     expect(assignDateEpisode).not.toHaveBeenCalled();
     expect(sidecarWriter.writeVideoSidecars).toHaveBeenCalledWith(expect.objectContaining({ episode: null }));
+  });
+
+  // A show folder another channel's show now has (a retry of a move between
+  // TV shows folders): its last leftover episode moving out empties it of
+  // episodes, but its show files are the other show's.
+  describe('the last episode leaving a show folder', () => {
+    function lastEpisodeItem() {
+      const oldVideo = touch(path.join(seasonDir, `${STEM}.mp4`), 'video');
+      touch(path.join(showDir, 'tvshow.nfo'), '<tvshow/>');
+      touch(path.join(showDir, 'poster.jpg'), 'poster');
+      const newDir = at('__Kids', 'Chan', `Chan - Big Build - ${ID}`);
+      Video.findByPk.mockResolvedValue(videoRow(oldVideo));
+      return {
+        videoId: 1,
+        youtubeId: ID,
+        title: 'Big Build',
+        layout: 'videos',
+        files: [{ from: oldVideo, to: path.join(newDir, `Chan - Big Build [${ID}].mp4`) }],
+        nfoSources: [],
+        sourceDirs: [seasonDir],
+        oldVideoPath: oldVideo,
+        newVideoPath: path.join(newDir, `Chan - Big Build [${ID}].mp4`),
+        oldAudioPath: null,
+        newAudioPath: null,
+        fromLayout: 'tv',
+        episode: null,
+        flags: [],
+      };
+    }
+
+    it('keeps a kept show folder with its show files, and removes the emptied season folder', async () => {
+      const item = lastEpisodeItem();
+
+      await mover.moveVideo(item, { show: null, showDir: null, keepFolders: [showDir] });
+
+      expect(fs.existsSync(item.newVideoPath)).toBe(true);
+      expect(fs.existsSync(seasonDir)).toBe(false);
+      expect(fs.readFileSync(path.join(showDir, 'tvshow.nfo'), 'utf8')).toBe('<tvshow/>');
+      expect(fs.readFileSync(path.join(showDir, 'poster.jpg'), 'utf8')).toBe('poster');
+    });
+
+    it('removes the show folder with its show files when no folder is kept', async () => {
+      const item = lastEpisodeItem();
+
+      await mover.moveVideo(item, { show: null, showDir: null, keepFolders: [at('__TV', 'Other')] });
+
+      expect(fs.existsSync(seasonDir)).toBe(false);
+      expect(fs.existsSync(showDir)).toBe(false);
+    });
   });
 
   describe('an item that names its show', () => {

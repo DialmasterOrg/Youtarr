@@ -242,7 +242,9 @@ async function anyFileAtDestination(files) {
  * (a finished media file is planned last, so it always stays). The error
  * then says where the files are (`filesMoved` true: some file is at its
  * destination, not brought back or not reached; false: every file is at its
- * source).
+ * source). A file whose identical copy was already at its destination loses
+ * its source only once every file moved, so a failure leaves that copy alone
+ * and both places as they were.
  *
  * @param {Array<{from: string, to: string}>} files
  * @param {Set<string>} mediaPaths - The video/audio sources; a sidecar that
@@ -251,11 +253,14 @@ async function anyFileAtDestination(files) {
  */
 async function moveFiles(files, mediaPaths, youtubeId) {
   const atDestination = [];
+  const identicalSources = [];
   let failed = null;
   try {
     for (const file of files) {
       try {
-        const result = await moveFileNoClobber(file.from, file.to);
+        const result = await moveFileNoClobber(file.from, file.to, {
+          deferIdenticalRemoval: (removeSource) => identicalSources.push(removeSource),
+        });
         if (result === 'moved' || result === 'already-moved') atDestination.push(file);
       } catch (err) {
         if (err.code !== 'ENOENT' || mediaPaths.has(file.from)) {
@@ -281,6 +286,8 @@ async function moveFiles(files, mediaPaths, youtubeId) {
     loggedMoveFailures.add(reported);
     throw reported;
   }
+  // The video is whole at its destination: a source that stays is logged.
+  for (const removeSource of identicalSources) await removeSource();
 }
 
 async function removeOldNfos(nfoSources, keep) {
@@ -307,14 +314,16 @@ async function updateRow(video, item) {
   }
 }
 
-// Remove the per-video folder or the season and show folders the video left.
-async function cleanupSources(item) {
+// Remove the per-video folder or the season and show folders the video left;
+// a show folder in keepFolders (another channel's show has it now) stays.
+async function cleanupSources(item, keepFolders = []) {
   const baseDir = configModule.directoryPath;
+  const keepShowIf = keepFolders.length > 0 ? async (dir) => keepFolders.includes(dir) : undefined;
   for (const dir of item.sourceDirs) {
     if (item.fromLayout === LAYOUT_TV) {
       const located = resolveLibraryFolder(dir, baseDir);
       const folders = located ? locateEpisodeFolders(path.join(dir, 'file'), located.libraryRoot) : null;
-      if (folders) await cleanupEmptyShowFolders(folders);
+      if (folders) await cleanupEmptyShowFolders(folders, { keepShowIf });
       continue;
     }
     if (isVideoDirectoryFor(dir, item.youtubeId, baseDir) && await isDirectoryEffectivelyEmpty(dir)) {
@@ -331,6 +340,7 @@ async function cleanupSources(item) {
  *   whose number another video took); a title episode goes to the show it names
  * @param {Object|null} target.show - tv_shows row of the channel's active show, null when it has none
  * @param {string|null} target.showDir - Its directory
+ * @param {string[]} [target.keepFolders] - Show folders never removed once emptied: another channel's show has them
  * @returns {Promise<void>} Throws with a user-facing message when the video can't move; the error's
  *   `filesMoved` is true when its files are at the destination, false when they were verified back
  *   at their sources, and unset when the attempt never reached them
@@ -382,7 +392,7 @@ async function moveVideoFiles(item, target) {
     throw movedButUnfinished(err, item.youtubeId);
   }
   try {
-    await cleanupSources(planned);
+    await cleanupSources(planned, target.keepFolders);
   } catch (err) {
     logger.warn({ err, youtubeId: item.youtubeId }, 'Could not remove folders a moved video left behind');
   }

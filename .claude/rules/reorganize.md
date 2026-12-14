@@ -31,6 +31,10 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - A `running` row holds the lock from startup (`guardInterrupted`, before listen) until recovery resumes or closes it: a file check, delete or save in between would act on half-moved files.
 - With the database unhealthy at listen no recovery follows, so `releaseGuard` lets that lock go; the rows stay `running` until the next restart resumes them.
 - Downloads queued meanwhile never delay the resume, unlike a start: jobs from before the restart are terminated at startup, so a queued one was added after the switch was saved.
+- A main folder run stopped after a folder's rename but before its rows' rewrite fails the presence probe by itself; closing it would end the holds of videos that did move. So it repairs its rows first; the full gate still decides.
+- Recovery and a main folder Retry repair (`_repairMainFolderRows`) only after the gate's check answers not-found, at most once per run, also during the 30 minute wait: repeated, it would stat a hung mount in a loop under the lock.
+- Rows repaired before the gate count as moved by the run (`repairedBefore`), so the follow-up still requests scans, schedules restores and refreshes playlists: the run reads its holds after the repair and would skip them.
+- `forgetStoredFilesProbe` runs after every repair that ran, a throwing one included (it may have rewritten rows): the gate would otherwise answer from its cached not-found.
 - Recovery keeps that lock from one interrupted run to the next (`keepLock`): released in between, the file check could mark a later run's half-moved video missing.
 - A Retry stores `detail.movedBefore` (what earlier runs of the move moved): its own counts start at 0, and the nothing-moved text, whose advice would move those videos back, shows only when that is 0 too.
 - A channel's folder, or its title shows and numbers, are saved before `start` answers, so a client may treat a started move as saved. A refused save rejects `start`, ends the row failed, frees the lock and moves nothing.
@@ -45,8 +49,10 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 ## Moving files
 
 - `relocateDirectory` moves a whole folder, names kept, and rebases its rows by prefix (the main folder move, a channel show folder between TV shows folders); `moveVideo` moves and renames one video (a layout switch, a new show or number).
+- A retry moves a remembered show folder (`showFrom`) whole only while no other channel's show row, retired or not, sits there; else its videos move one by one.
+- Such a Retry keeps that folder out of both cleanups (`finishFiles`, each `moveVideo`; `keepFolders`), because another channel may own it; a later new run of the channel has no old location, so no such guard.
 - Between TV shows folders title show episodes move video by video to where `followChannel` puts their show, names unchanged: only the channel's own show folder moves whole.
-- `moveVideo` moves a video's files all or none: on any failure the files already at their destination go back, so a video is never split across two places.
+- `moveVideo` moves a video's files together, and on a refused file puts the moved ones back; a failed move back or a stop can leave a video in both places, which the result lists and Retry finishes.
 - A failed `moveVideo` sets `filesMoved` only on a definite answer: true keeps the video's watch state hold and lets Retry finish it, false means verified back home, unset means its files were never reached.
 - A planned destination already holding the video's own media file (a stop between a rename and its row update) becomes a resumed item, so the mover finishes sidecars, row and info.json instead of reporting the video missing.
 - An episode's number is stored before any of its files move, so only a numbered video can be half moved and a retry plans the same destination.
@@ -57,6 +63,9 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - `adoptableRows`: an older download (no stored owner or classification, untracked uploader) has no link, so the channel listing it, else the one whose unique folder name holds it, takes it; another `channels` lister blocks it. TV installs only.
 - A merge into an existing folder never replaces a file: files are grouped by the `[id]` in their names and a group moves all or none; a group meeting another file stays at the source as a collision.
 - Across filesystems a folder is copied to `.reorganize.part` and renamed into place; the source then loses only files whose size and mtime still match the pre-copy snapshot, so a file written during the copy survives.
+- `moveFileNoClobber` takes a file at the destination as the finished copy, and removes the source, only with the same size and the same bytes, on every filesystem: size and mtime prove nothing, since Youtarr stamps the upload date as mtime.
+- After the comparison it stats both paths again and refuses (EEXIST) when either changed: the read can take minutes, so a path may name another file by then, and the removed source must be the compared one.
+- In a group move, a source whose identical copy is at the destination is removed only once every file of the video moved (`deferIdenticalRemoval`, 'identical'): a rejected group then leaves both sides as they were.
 - When a move across filesystems cannot remove its source, it deletes its own copy again (a folder: the copies of what the source still holds), so a refused source never leaves a file in two places.
 - With nothing left, a channel run also finishes the whole move's folders (channel show NFO and art, emptied folders, the channel .m3u) from the saved channel and `detail.from`: earlier runs or the part before a restart moved the rest.
 - Both ends of every move are checked to lie inside the downloads folder, and walks of its root skip `__` folders, dot entries and `.arr-staging`.
@@ -112,6 +121,8 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - `watchStatusSync` passes each server's matches through `applyHolds`, which drops downgrades of held rows: until a rescan the server lists the stale item, and the moved one looks new and unwatched.
 - A hold is restored when the item at the current path shows at least the held state, or a newer watch. Restored holds are kept, because the echo check below still needs them.
 - A push stamps the item with the push time, so a last-watched time within 10 minutes of `last_pushed_at` is that echo, not a watch: the row keeps its play count and last-watched time.
+- In that window, an entry showing more than a push leaves (play count above 1, or a position over a played snapshot) is a replay: auto-removal reads only the last-watched time, so a missed replay deletes early. Misreads may only err later.
+- A play reported without a time, beyond the baseline (1 on the pushed item, the snapshot's count elsewhere), leaves the row's last-watched time null: auto-removal keeps a played row with no time, and the older date would let it delete.
 - Push-back reads the item's state first and writes nothing over a state at least as watched or watched since the snapshot; a failed read never writes, since a blind write could undo a later watch.
 - A hold is pushed once, and again only when a sync finds the item at the new path below the held state: a blind re-push could undo a watch made in between.
 - Push-back runs 1, 5 and 15 minutes after a move and after every sync (failed attempts an hour apart), one pass at a time, and stops asking a server found down for the rest of that pass.

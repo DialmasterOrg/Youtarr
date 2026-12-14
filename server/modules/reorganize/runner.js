@@ -27,7 +27,9 @@ const configModule = require('../configModule');
 const logger = require('../../logger');
 const watchStatusHolds = require('../mediaServers/watchStatusHolds');
 const watchStatusPushBack = require('../mediaServers/watchStatusPushBack');
-const { checkLibraryAvailable, libraryCheckCoversRows } = require('../libraryRootCheck');
+const {
+  checkLibraryAvailable, libraryCheckCoversRows, forgetStoredFilesProbe, LIBRARY_CHECK_REASONS,
+} = require('../libraryRootCheck');
 const { SCHEDULES } = require('../scheduleConfig');
 const { isDownloadJob } = require('../download/jobTypes');
 const { buildSubfolderSegment } = require('../filesystem/pathBuilder');
@@ -39,6 +41,7 @@ const { scopeOf } = require('./channelPlan');
 const { isInside } = require('./planFiles');
 const channelRun = require('./channelRun');
 const mainFolderRun = require('./mainFolderRun');
+const { repairInterruptedMove } = require('./mainFolderMove');
 const titleRun = require('./titleRun');
 const { ProgressReporter } = require('./progressReporter');
 const { finishServers } = require('./followUp');
@@ -276,6 +279,37 @@ class ReorganizeRunner {
     }
   }
 
+  // A main folder run stopped between a folder's rename and its rows' rewrite
+  // left rows naming the old place, which the check above reads as videos
+  // gone (not-found). Under the lock, before that check decides, the run's own
+  // first step repairs them. Only after a not-found answer: its file reads came
+  // back, and a folder that is empty or unreadable is nothing a repair fixes.
+  // { attempted, moved }: moved when rows may now point at the target (a
+  // repair that threw may have rewritten some), which the run then never holds.
+  async _repairMainFolderRows(runId, job) {
+    const none = { attempted: false, moved: false };
+    if (job.kind !== KIND_MAIN_FOLDER) return none;
+    let check;
+    try {
+      check = await mainFolderRun.withinLimit(
+        checkLibraryAvailable(configModule.directoryPath, Video), LIBRARY_CHECK_TIMEOUT_MS, 'The downloads folder check'
+      );
+    } catch (err) {
+      logger.warn({ err, runId }, 'Could not check the downloads folder before repairing a stopped main folder move');
+      return none;
+    }
+    if (check.ok || check.reason !== LIBRARY_CHECK_REASONS.NOT_FOUND) return none;
+    try {
+      return { attempted: true, moved: await repairInterruptedMove(job.target) > 0 };
+    } catch (err) {
+      logger.warn({ err, runId }, 'Could not repair the stored paths a stopped main folder move left behind');
+      return { attempted: true, moved: true };
+    } finally {
+      // The check caches its answer; it must read the rows the repair rewrote.
+      forgetStoredFilesProbe();
+    }
+  }
+
   /**
    * What a change would move, without moving anything.
    * @param {Object} change - { kind: 'channel', channelId, layout, folder? }, { kind: 'channel', channelId,
@@ -331,7 +365,7 @@ class ReorganizeRunner {
     if (isUnderway(prior)) throw requestError(MESSAGES.moving, 409, REASONS.MOVING);
     if (prior.status === RUN_STATUS.COMPLETED) throw requestError(MESSAGES.complete, 400);
     const job = await this._jobFromRun(prior);
-    return this._begin(job, { save: false, detail: retryDetail(prior) });
+    return this._begin(job, { save: false, detail: retryDetail(prior), repairFrom: prior.id });
   }
 
   async _jobFromRun(run) {
@@ -358,12 +392,18 @@ class ReorganizeRunner {
     return token;
   }
 
-  async _begin(job, { save, detail }) {
+  // repairFrom: the run a Retry continues. A main folder Retry refused only
+  // by the downloads folder check takes the lock and repairs first; the check
+  // after the lock then decides.
+  async _begin(job, { save, detail, repairFrom = null }) {
     const blocked = await this.blocker();
-    if (blocked) throw requestError(blocked.message, 409, blocked.reason);
+    const repair = Boolean(blocked) && blocked.reason === REASONS.LIBRARY && job.kind === KIND_MAIN_FOLDER && repairFrom !== null;
+    if (blocked && !repair) throw requestError(blocked.message, 409, blocked.reason);
     const token = this._acquire(job, await lockScope([job]));
     let run;
+    let repairedBefore = false;
     try {
+      if (repair) repairedBefore = (await this._repairMainFolderRows(repairFrom, job)).moved;
       // A job may have started while the lock was being taken.
       const busy = await this.blocker({ ignoreLock: true });
       if (busy) throw requestError(busy.message, 409, busy.reason);
@@ -382,7 +422,7 @@ class ReorganizeRunner {
     const reclassify = save && job.kind === KIND_CHANNEL && channelRun.destinationFolderOf(job.subFolder).layout === LAYOUT_TV;
     const running = reclassify
       ? titleRun.reclassifyAfterSave(job.channelId).then(() => this._execute(run, token, job))
-      : this._execute(run, token, job);
+      : this._execute(run, token, job, { repairedBefore });
     running.catch((err) => {
       logger.error({ err, runId: run.id }, 'A move of downloaded files failed');
     });
@@ -420,7 +460,9 @@ class ReorganizeRunner {
     }
   }
 
-  async _execute(run, token, job, { resumed = false, keepLock = false } = {}) {
+  // repairedBefore: rows repaired before the check now point at the target,
+  // so the run never holds them; they count as moved before, like a resumed run's.
+  async _execute(run, token, job, { resumed = false, keepLock = false, repairedBefore = false } = {}) {
     const base = resumed ? (run.moved || 0) : 0;
     const progress = new ProgressReporter(run, job, base);
     progress.start();
@@ -474,8 +516,9 @@ class ReorganizeRunner {
     logger.info({ runId: run.id, status, ...counts }, 'Finished a move of downloaded files');
     // Also for videos whose files moved but did not finish, those moved before
     // a stop, and those a resumed run's part before the restart moved.
-    if (result.youtubeIds.length > 0 || base > 0) {
-      await this._finishServers(run, progress, base > 0 ? await this._withPartBeforeRestart(run, job, result) : result);
+    const partBefore = base > 0 || repairedBefore;
+    if (result.youtubeIds.length > 0 || partBefore) {
+      await this._finishServers(run, progress, partBefore ? await this._withPartBeforeRestart(run, job, result) : result);
     }
   }
 
@@ -665,22 +708,33 @@ class ReorganizeRunner {
       await this._closeUnfinished(row, null, RUN_STATUS.FAILED, userText(err, MESSAGES.stopped));
       return;
     }
-    if (!token || !(await this._waitUntilFree(deadline))) {
+    let repair = token ? await this._repairMainFolderRows(row.id, job) : { attempted: false, moved: false };
+    // A share that comes back during the wait reads not-found then: one more try, once.
+    const repairOnce = async () => {
+      if (repair.attempted) return false;
+      repair = await this._repairMainFolderRows(row.id, job);
+      return repair.attempted;
+    };
+    if (!token || !(await this._waitUntilFree(deadline, repairOnce))) {
       logger.warn({ runId: row.id }, 'Youtarr was still busy; the move a restart interrupted was not resumed');
       await this._closeUnfinished(row, job, RUN_STATUS.PARTIAL, MESSAGES.interrupted);
       return;
     }
     reorganizeLock.setScope(token, { runId: row.id, label: job.label });
     logger.info({ runId: row.id }, 'Resuming a move a restart interrupted');
-    await this._execute(row, token, job, { resumed: true, keepLock });
+    await this._execute(row, token, job, { resumed: true, keepLock, repairedBefore: repair.moved });
   }
 
   // Whether nothing but the lock held since startup blocks a resume before
   // the deadline. Downloads queued meanwhile wait behind that lock.
-  async _waitUntilFree(deadline) {
+  // onLibraryBlocked: called while the downloads folder check blocks; true
+  // when it repaired, so the check is asked again at once.
+  async _waitUntilFree(deadline, onLibraryBlocked = null) {
     for (;;) {
-      if (!(await this.blocker({ ignoreLock: true, ignoreQueued: true }))) return true;
+      const blocked = await this.blocker({ ignoreLock: true, ignoreQueued: true });
+      if (!blocked) return true;
       if (Date.now() >= deadline) return false;
+      if (onLibraryBlocked && blocked.reason === REASONS.LIBRARY && await onLibraryBlocked()) continue;
       await sleep(RECOVERY_POLL_MS);
     }
   }

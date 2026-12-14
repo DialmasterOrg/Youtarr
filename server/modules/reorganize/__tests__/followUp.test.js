@@ -122,6 +122,18 @@ describe('reorganize followUp', () => {
       expect(showFolderCleanup.cleanupOrphanShowFolder).not.toHaveBeenCalled();
     });
 
+    it('never cleans a kept folder, whether the items left it or the whole move names it', async () => {
+      const fromOthers = { ...toVideos, oldVideoPath: '/data/__TV/Shared/Season 2024/S2024E02 - U [bbbbbbbbbbb].mp4' };
+
+      await followUp.finishFiles({
+        items: [fromOthers], channel: videosChannel, show: null, showDir: null,
+        wholeMove: { layout: 'videos', channelFolders: [], leftFolders: [['/data/__TV/Shared', 'tv']] },
+        keepFolders: ['/data/__TV/Shared'],
+      });
+
+      expect(showFolderCleanup.cleanupOrphanShowFolder).not.toHaveBeenCalled();
+    });
+
     it('regenerates the .m3u of a channel now saving to a Videos folder', async () => {
       await followUp.finishFiles({ items: [toVideos], channel: videosChannel, show: null, showDir: null });
 

@@ -96,9 +96,13 @@ async function writeTitleShows(items, channelId, allTitleShows) {
  *   { channelFolders } a move to Videos fills, { leftFolders } as [path, layout] pairs it empties
  * @param {boolean} [params.allTitleShows] - A title show move: every active title show of the channel
  *   is written, not only those that received episodes
+ * @param {string[]} [params.keepFolders] - Folders never cleaned, though items left them: another
+ *   channel's show folder now
  * @returns {Promise<void>}
  */
-async function finishFiles({ items, channel, show = null, showDir = null, wholeMove = null, allTitleShows = false }) {
+async function finishFiles({
+  items, channel, show = null, showDir = null, wholeMove = null, allTitleShows = false, keepFolders = [],
+}) {
   const channelId = channel.channel_id;
   // The items of one plan share the layout the channel now saves to.
   const layouts = new Set(items.map((item) => item.layout));
@@ -120,7 +124,8 @@ async function finishFiles({ items, channel, show = null, showDir = null, wholeM
     if (sourceRoot && sourceRoot !== destRoot) leftFolders.set(sourceRoot, item.fromLayout);
   }
   // A folder the move fills is never one it emptied.
-  for (const filled of [...channelFolders, ...showFolders]) leftFolders.delete(filled);
+  // Nor one another channel's show now has (keepFolders).
+  for (const filled of [...channelFolders, ...showFolders, ...keepFolders]) leftFolders.delete(filled);
   for (const folderPath of channelFolders) {
     await safely('Could not write the channel art after a move', { folderPath },
       () => sidecarWriter.writeFolderArt({ channelId, folderPath }));

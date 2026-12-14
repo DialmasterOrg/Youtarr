@@ -354,6 +354,64 @@ describe('reorganize/mainFolderMove', () => {
     });
   });
 
+  // The runner takes the run's first step before its downloads folder check.
+  describe('repairInterruptedMove', () => {
+    const movedA = () => at('__Videos', 'Chan A', `Chan A - a1 - ${ID.a}`, `a1 [${ID.a}].mp4`);
+
+    // An earlier run switched the settings and moved Chan A, then stopped
+    // before rewriting its rows.
+    function stoppedAfterRename() {
+      buildTree();
+      channels[0].sub_folder = 'Videos';
+      config.defaultSubfolder = 'Videos';
+      fs.mkdirSync(at('__Videos'));
+      fs.renameSync(at('Chan A'), at('__Videos', 'Chan A'));
+    }
+
+    it('points the rows of a folder already moved at its destination, and nothing else changes', async () => {
+      stoppedAfterRename();
+
+      const repaired = await mainFolderMove.repairInterruptedMove('Videos');
+
+      expect(repaired).toBe(1);
+      expect(videos[0].filePath).toBe(movedA());
+      expect(Video.update).toHaveBeenCalledTimes(1);
+      expect(subfolderModule.register).not.toHaveBeenCalled();
+      expect(Channel.sequelize.transaction).not.toHaveBeenCalled();
+      expect(exists('Chan B')).toBe(true);
+    });
+
+    it('changes no row when the stored files are gone and not at the destination either (an unmounted library)', async () => {
+      buildTree();
+      const before = storedPaths();
+      fs.rmSync(at('Chan A'), { recursive: true });
+      fs.rmSync(at('Chan B'), { recursive: true });
+      fs.rmSync(at('Old'), { recursive: true });
+
+      const repaired = await mainFolderMove.repairInterruptedMove('Videos');
+
+      expect(repaired).toBe(0);
+      expect(storedPaths()).toEqual(before);
+      expect(Video.update).not.toHaveBeenCalled();
+    });
+
+    it('changes no row whose file is still where it is stored', async () => {
+      buildTree();
+      const before = storedPaths();
+
+      expect(await mainFolderMove.repairInterruptedMove('Videos')).toBe(0);
+      expect(storedPaths()).toEqual(before);
+    });
+
+    it('repairs nothing for a target that is a TV shows folder', async () => {
+      stoppedAfterRename();
+      libraryLayouts.noteFolder('Videos', 'tv');
+
+      expect(await mainFolderMove.repairInterruptedMove('Videos')).toBe(0);
+      expect(Video.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('runMainFolderMove', () => {
     it('moves every folder, switches the settings and creates the TV shows folder', async () => {
       buildTree();

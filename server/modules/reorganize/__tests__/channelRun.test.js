@@ -36,6 +36,7 @@ jest.mock('../channelPlan', () => ({ planChannel: jest.fn(), scopeOf: jest.fn(),
 jest.mock('../videoMover', () => ({ moveVideo: jest.fn() }));
 jest.mock('../relocate', () => ({ relocateDirectory: jest.fn(), rebaseRows: jest.fn() }));
 jest.mock('../followUp', () => ({ finishFiles: jest.fn() }));
+jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn() }));
 
 describe('reorganize channelRun', () => {
   let root;
@@ -52,6 +53,8 @@ describe('reorganize channelRun', () => {
   let videoMover;
   let relocate;
   let followUp;
+  let TvShow;
+  let showRows;
   let channelRow;
 
   const id = (n) => `video${String(n).padStart(6, '0')}`;
@@ -110,8 +113,18 @@ describe('reorganize channelRun', () => {
     videoMover = require('../videoMover');
     relocate = require('../relocate');
     followUp = require('../followUp');
+    TvShow = require('../../../models/tvshow');
     runStore = require('../runStore');
     channelRun = require('../channelRun');
+    // tv_shows rows, read like the table: a channel id excluded by Op.ne,
+    // library folders compared ignoring case.
+    showRows = [];
+    TvShow.findAll.mockImplementation(async ({ where }) => {
+      const { Op } = require('sequelize');
+      const notChannel = where.channel_id && where.channel_id[Op.ne];
+      return showRows.filter((row) => row.channel_id !== notChannel
+        && row.library_folder.toLowerCase() === String(where.library_folder).toLowerCase());
+    });
 
     channelRow = { channel_id: 'UC1', title: 'Chan', folder_name: 'Chan', sub_folder: null, audio_format: null };
     Channel.findOne.mockImplementation(async () => channelRow);
@@ -863,6 +876,111 @@ describe('reorganize channelRun', () => {
         expect(relocate.rebaseRows).toHaveBeenCalledWith({ fromPath: moved.from, toPath: moved.to });
         expect(videoMover.moveVideo).toHaveBeenCalledTimes(2);
         expect(result).toEqual(expect.objectContaining({ total: 3, moved: 3, failed: 0 }));
+      });
+
+      // A retry keeps the first run's showFrom; once the show row left it,
+      // another channel's show can be given that place and download into it (B6).
+      describe('when another show now sits at the old place', () => {
+        const otherShow = (overrides = {}) => ({
+          id: 9, channel_id: 'UC2', kind: 'channel', library_folder: 'TV', folder_name: 'Chan', retired_at: null, ...overrides,
+        });
+
+        beforeEach(() => {
+          channelPlan.planChannel.mockResolvedValue(plan([item(1), item(2), item(3)], { to: { layout: 'tv', libraryFolder: 'TV2' } }));
+        });
+
+        test.each([
+          ['another channel\'s show', otherShow()],
+          ['another channel\'s retired show', otherShow({ retired_at: new Date() })],
+          ['another channel\'s title show', otherShow({ kind: 'title' })],
+          ['another channel\'s show named in another case and with accents', otherShow({ library_folder: 'tv', folder_name: 'CH\u00c1N' })],
+        ])('%s: the folder does not move whole; the channel\'s own videos are planned one by one', async (label, row) => {
+          showRows = [row];
+
+          const result = await runIt();
+
+          expect(relocate.relocateDirectory).not.toHaveBeenCalled();
+          expect(relocate.rebaseRows).not.toHaveBeenCalled();
+          expect(channelPlan.planChannel).toHaveBeenCalledTimes(1);
+          expect(hooks.holdWatchState).toHaveBeenCalledWith([1, 2, 3]);
+          expect(videoMover.moveVideo).toHaveBeenCalledTimes(3);
+          expect(result).toEqual(expect.objectContaining({ total: 3, moved: 3, failed: 0 }));
+        });
+
+        test.each([
+          ['its own retired show', otherShow({ id: 4, channel_id: 'UC1', retired_at: new Date() })],
+          ['its own title show', otherShow({ id: 6, channel_id: 'UC1', kind: 'title' })],
+          ['another channel\'s show in another folder', otherShow({ folder_name: 'Other' })],
+        ])('%s there does not keep the folder from moving whole', async (label, row) => {
+          showRows = [row];
+
+          await runIt();
+
+          expect(relocate.relocateDirectory).toHaveBeenCalledWith(expect.objectContaining({ from: fromDir, to: toDir }));
+          expect(relocate.rebaseRows).toHaveBeenCalledWith({ fromPath: fromDir, toPath: toDir });
+        });
+
+        test('every video moving out of the old place is told to keep that folder', async () => {
+          showRows = [otherShow()];
+
+          await runIt();
+
+          expect(videoMover.moveVideo).toHaveBeenCalledTimes(3);
+          for (const [, target] of videoMover.moveVideo.mock.calls) {
+            expect(target).toEqual({ show: { ...show, library_folder: 'TV2' }, showDir: toDir, keepFolders: [fromDir] });
+          }
+        });
+
+        test('with no other show there, no video is told to keep a folder', async () => {
+          relocate.relocateDirectory.mockResolvedValue({ moves: [], collisions: [fromDir], sourceRemoved: false });
+
+          await runIt();
+
+          expect(videoMover.moveVideo).toHaveBeenCalledTimes(3);
+          for (const [, target] of videoMover.moveVideo.mock.calls) {
+            expect(target).toEqual({ show: { ...show, library_folder: 'TV2' }, showDir: toDir });
+          }
+        });
+
+        test('a retry with nothing left names the old place neither as a folder it emptied nor as one to clean', async () => {
+          await runStore.mergeDetail(run, { from: { layout: 'tv', libraryFolder: 'TV' } });
+          showRows = [otherShow()];
+
+          await runIt();
+
+          expect(followUp.finishFiles).toHaveBeenCalledWith(expect.objectContaining({
+            wholeMove: { layout: 'tv', channelFolders: [], leftFolders: [] },
+            keepFolders: [fromDir],
+          }));
+        });
+
+        test('a retry with nothing left and no other show there finishes the old place as before', async () => {
+          await runStore.mergeDetail(run, { from: { layout: 'tv', libraryFolder: 'TV' } });
+          channelPlan.planChannel.mockResolvedValue(plan([], { to: { layout: 'tv', libraryFolder: 'TV2' } }));
+
+          await runIt();
+
+          const [args] = followUp.finishFiles.mock.calls[0];
+          expect(args.wholeMove).toEqual({ layout: 'tv', channelFolders: [], leftFolders: [[fromDir, 'tv']] });
+          expect(args).not.toHaveProperty('keepFolders');
+        });
+
+        test('asks once, leaving the channel\'s own rows out', async () => {
+          await runIt();
+
+          expect(TvShow.findAll).toHaveBeenCalledTimes(1);
+          expect(TvShow.findAll).toHaveBeenCalledWith(expect.objectContaining({
+            where: { library_folder: 'TV', channel_id: { [require('sequelize').Op.ne]: 'UC1' } },
+          }));
+        });
+      });
+
+      test('a run whose show has not moved asks nothing about the old place', async () => {
+        await runStore.mergeDetail(run, { showFrom: { libraryFolder: 'TV2', folderName: 'Chan' } });
+
+        await runIt();
+
+        expect(TvShow.findAll).not.toHaveBeenCalled();
       });
     });
 

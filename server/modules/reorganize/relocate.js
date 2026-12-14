@@ -254,16 +254,21 @@ async function moveBack(moved, result) {
  * Move the files of one video (those carrying its [id]) all or none. When one
  * is refused because another file holds its place, the files this call
  * already moved go back and the refused path is listed in collisions. Any
- * other failure puts them back too, then rethrows.
+ * other failure puts them back too, then rethrows. A file whose identical
+ * copy was already at the destination loses its source only once every file
+ * moved, so a refused video leaves both places as they were.
  * @returns {Promise<boolean>} whether the files moved
  */
 async function moveVideoFiles(files, result) {
   const moved = [];
+  const identical = [];
   for (const file of [...files].sort(moveOrder)) {
     try {
       if (file.existing && !file.existing.isFile()) throw destinationExistsError(file.to);
-      await moveFileNoClobber(file.from, file.to);
-      moved.push({ from: file.from, to: file.to });
+      const outcome = await moveFileNoClobber(file.from, file.to, {
+        deferIdenticalRemoval: (removeSource) => identical.push({ from: file.from, to: file.to, removeSource }),
+      });
+      if (outcome !== 'identical') moved.push({ from: file.from, to: file.to });
     } catch (err) {
       await moveBack(moved, result);
       if (err.code !== 'EEXIST') throw err;
@@ -271,7 +276,9 @@ async function moveVideoFiles(files, result) {
       return false;
     }
   }
-  result.moves.push(...moved);
+  // The video is whole at the destination: a source that stays is logged.
+  for (const { removeSource } of identical) await removeSource();
+  result.moves.push(...moved, ...identical.map(({ from, to }) => ({ from, to })));
   return true;
 }
 

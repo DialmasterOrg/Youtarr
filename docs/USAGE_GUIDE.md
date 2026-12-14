@@ -580,7 +580,7 @@ Youtarr does not start a move while something else uses your downloads: download
 
 ### The result
 
-Each video moves completely or not at all: Youtarr never leaves a video's files split between two places and never overwrites a file.
+Youtarr moves a video's files together: when one of them cannot move, it puts the others back, and the result lists the video with its reason. Fix the cause and use **Retry**. If a file could not be put back, or the move was interrupted, the video can have files in both places until Retry finishes it. Youtarr never overwrites a file: when the same file is already at the new place, it removes the old copy only after comparing the contents of the two files.
 
 - All moved: "Youtarr moved 10 videos."
 - Some did not move: "2 videos not moved yet", each with its title and its reason (for example a permission problem, a file another program has open, not enough free space, or another file already at its new place), and **Retry**.
@@ -593,7 +593,7 @@ Each video moves completely or not at all: Youtarr never leaves a video's files 
 
 ### Moving out of the main folder
 
-A TV shows folder cannot sit beside videos saved directly in your downloads folder (the main folder): Jellyfin and Emby leave a library empty when its folder is inside another library's folder. So while channels, playlists, the default folder or downloaded videos still use the main folder, adding a TV shows folder starts by moving what is saved there into a Videos folder. You can also make this move on its own, without a TV shows folder, to get your videos out of the downloads folder itself. You review this move like any other.
+A TV shows folder cannot sit beside videos saved directly in your downloads folder (the main folder): Jellyfin and Emby leave a library empty when its folder is inside another library's folder. So while channels, playlists, the default folder or downloaded videos still use the main folder, adding a TV shows folder starts by moving what is saved there into a Videos folder. You can also make this move on its own, without a TV shows folder, to get your videos out of the downloads folder itself. You review this move like any other. If you are upgrading, read [Before you add your first TV shows folder](INSTALLATION.md#before-you-add-your-first-tv-shows-folder) first: back up before your first move, because going back to an earlier version afterwards is not supported.
 
 While the main folder is in use, the **Main folder** on **Settings -> Library folders** shows "Videos are saved directly in the downloads folder" with two buttons:
 
@@ -626,7 +626,7 @@ While it moves, the dialog and the banner count folders ("Moving folder 3 of 12.
 - When the TV shows folder was created but something did not move, it is listed under "Not moved yet:" with **Retry**.
 - The scan requests, in one line for every server Youtarr asked ("Youtarr asked Plex, Jellyfin and Emby to scan."); a request that failed keeps a line of its own.
 
-**Retry** moves what is left into the same Videos folder, and creates the TV shows folder only if the move was asked to.
+**Retry** moves what is left into the same Videos folder, and creates the TV shows folder only if the move was asked to. After a move that stopped part way (for example by a restart), use **Retry** on that move's result, opened again with **View the last move**: starting the move again from the beginning can be refused with "The downloads folder looks unavailable right now. Nothing can be moved until it is back." until Retry or a rescan has repaired the stored paths.
 
 The main folder's page on **Settings -> Library folders** keeps a **View the last move** link to this result, with its steps and their states as they are now.
 
@@ -648,7 +648,7 @@ The review's **Your steps afterwards** ("Do these after the move finishes.") gro
 A media server can see a moved file as a new, unwatched item. Youtarr restores the watch state its watch status sync has recorded (it syncs first when the last sync is more than 15 minutes old) once each server has scanned the moved files. Keep the sync on in **Settings -> Watch Status**: Youtarr can only restore what it has synced. The review shows, per server, how many of the videos that move are watched or in progress.
 
 - **Plex** keeps watch state when a file moves inside one library, as in the main folder move with one library on your whole downloads folder ("Plex keeps watch state through this move."). A channel switched between Videos and TV show moves into another library, where Plex sees new items: Youtarr restores the Plex owner's watch state, not that of other Plex accounts ("Only the Plex owner's watch state is restored on Plex.").
-- **Jellyfin** and **Emby** show every moved file as new, inside one library too. Youtarr restores the played state and resume position of every user whose watch status it syncs.
+- **Jellyfin** and **Emby** show every moved file as new, inside one library too. Youtarr restores the played state and resume position it last recorded for each user, also for a user it no longer syncs.
 
 Youtarr tries 1, 5 and 15 minutes after the move and after every watch status sync. It never writes over a state that is at least as watched, or over a watch made after the move. The move's result and the top of **Settings -> Library folders** show how far it is, and update while they stay open (the result of a main folder move only with **Check again** while one of its library edits is still **To do**), for example "Watch state: 2 of 3 restored on Jellyfin; waiting for Jellyfin to scan the new files." If a server still lists the files at their old place with their watch state (a folder mounted where the old one was), the result says so. A video still not restored after 14 days is given up, and Youtarr logs a warning.
 
@@ -792,7 +792,7 @@ When you pick a folder in **Override Destination** in the download dialog for on
 
 A TV channel with shows switches to Videos like any other (see [Switching a channel that has downloads](#switching-a-channel-that-has-downloads)). The review adds a line such as "6 of them are episodes of this channel's shows (Hermitcraft). They become regular videos too. The shows and their episode numbers are kept for when the channel is a TV show again."
 
-While the channel is saved as Videos, its shows rest: **TV Show** lists them and says "This channel's shows rest while it is saved as Videos. They and their episode numbers are kept, and apply again when you switch it back to TV show." Resting shows take no video, change no download, and number nothing.
+While the channel is saved as Videos, its shows rest: **TV Show** lists them and says "This channel's shows rest while it is saved as Videos. They and their episode numbers are kept, and apply again when you switch it back to TV show." Resting shows take no video, change no download, and number nothing. Copies that Youtarr ignored as duplicates while the channel was a TV show stay ignored while the shows rest; to download one, unignore it on the channel page (**Unignore** in the table view, or the thumbnail's ignore button, "Click to unignore"; see [Ignore Videos from Auto-Downloads](#ignore-videos-from-auto-downloads)).
 
 When you switch the channel back to TV show, Youtarr checks the channel's titles against the shows again, so videos listed or downloaded in the meantime join their shows. When downloaded videos move, the review says, for example, "8 downloaded videos go into this channel's shows (Hermitcraft). Episodes that already had a number keep it."
 
@@ -808,7 +808,7 @@ While **Channel poster.jpg** is on (Settings -> Core -> **Media server files**),
 
 Youtarr takes the thumbnail from beside the episode's file, else from its own image cache, else from YouTube. When it can't get the thumbnail, the poster is made from the next downloaded episode with a thumbnail, else from the channel's picture, and Youtarr tries that episode's thumbnail again later. The poster is checked after a download into the show, when you save the channel's shows, and when a move writes the show's folder.
 
-A `poster.jpg` that Youtarr did not write, or one it wrote that you have since edited, is never replaced. Delete `poster.jpg` and Youtarr writes a new one at the next of those moments; your media server may keep showing the old one until you refresh the show there.
+A `poster.jpg` that Youtarr did not write, or one it wrote that you have since edited, is never replaced. But when a show's folder is emptied (the channel goes back to Videos, the show is removed, its last episode is deleted, or the channel moves to another TV shows folder), Youtarr removes the folder with its artwork, a poster of your own included, so keep a copy of it elsewhere. Delete `poster.jpg` and Youtarr writes a new one at the next of those moments; your media server may keep showing the old one until you refresh the show there.
 
 ### On your media server
 

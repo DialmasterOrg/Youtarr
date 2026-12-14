@@ -9,10 +9,14 @@ jest.mock('../../../models/reorganizerun', () => require('./fixtures/reorganizeR
 jest.mock('../../../models/channel', () => ({ findOne: jest.fn() }));
 jest.mock('../../../models/video', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/videowatchstatus', () => ({ findAll: jest.fn() }));
+// No other channel's show sits where a moving show was.
+jest.mock('../../../models/tvshow', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
 jest.mock('../../libraryRootCheck', () => ({
   checkLibraryAvailable: jest.fn(),
   libraryCheckCoversRows: jest.fn(),
   isRowUnderLibraryCheck: jest.fn(() => false),
+  forgetStoredFilesProbe: jest.fn(),
+  LIBRARY_CHECK_REASONS: { NOT_FOUND: 'not-found' },
   escapeLike: (text) => text.replace(/[\\%_]/g, '\\$&'),
 }));
 // The file check's model; the test only reads what the check would write.
@@ -45,7 +49,9 @@ jest.mock('../channelPlan', () => ({ planChannel: jest.fn(), scopeOf: jest.fn() 
 jest.mock('../videoMover', () => ({ moveVideo: jest.fn() }));
 jest.mock('../relocate', () => ({ relocateDirectory: jest.fn(), rebaseRows: jest.fn() }));
 jest.mock('../followUp', () => ({ finishFiles: jest.fn(), finishServers: jest.fn() }));
-jest.mock('../mainFolderMove', () => ({ chooseTarget: jest.fn(), planMainFolderMove: jest.fn(), runMainFolderMove: jest.fn() }));
+jest.mock('../mainFolderMove', () => ({
+  chooseTarget: jest.fn(), planMainFolderMove: jest.fn(), runMainFolderMove: jest.fn(), repairInterruptedMove: jest.fn(),
+}));
 jest.mock('../../../models/videoclassification', () => ({ findAll: jest.fn().mockResolvedValue([]) }));
 jest.mock('../../tvShows/titleShowStore', () => ({ listTitleShows: jest.fn().mockResolvedValue([]) }));
 jest.mock('../../tvShows/titlePlanner', () => ({ planChannel: jest.fn() }));
@@ -171,6 +177,7 @@ describe('reorganize runner', () => {
     followUp.finishFiles.mockResolvedValue(undefined);
     followUp.finishServers.mockImplementation(({ onScans }) => onScans([{ serverType: 'jellyfin', ok: true, error: null }]));
     mainFolderMove.chooseTarget.mockResolvedValue({ name: 'Videos', exists: false });
+    mainFolderMove.repairInterruptedMove.mockResolvedValue(0);
 
     deps = {
       jobModule: { getInProgressJobId: jest.fn(() => null), getJob: jest.fn(), hasPendingDownloadJobs: jest.fn(() => false) },
@@ -2241,6 +2248,310 @@ describe('reorganize runner', () => {
       expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: row.id, videoIds: [4] });
       expect(videoMover.moveVideo).not.toHaveBeenCalled();
       expect(lock.isActive()).toBe(false);
+    });
+  });
+
+  // A stop between a folder's rename into the Videos folder and its rows'
+  // rewrite: the rows name the old place, and the downloads folder check reads
+  // most videos as gone (B5).
+  describe('a main folder move stopped before its rows followed its folder', () => {
+    const LIBRARY = 'The downloads folder looks unavailable right now. Nothing can be moved until it is back.';
+    const oldPlace = () => path.join(root, 'Chan A');
+    const newPlace = () => path.join(root, '__Videos', 'Chan A');
+    const done = { total: 1, moved: 1, failed: 0, failures: [], stays: [], tvFolderCreated: true, tvFolderError: null };
+    let rows;
+    let repairedUnderLock;
+    // An unmounted share: the downloads folder reads as empty.
+    let shareDown;
+
+    // The real check caches the probe's answer until forgetStoredFilesProbe.
+    function staleRows(ids = [1, 2, 3]) {
+      rows = ids.map((n) => ({
+        id: n, youtubeId: id(n), removed: false, filePath: path.join(oldPlace(), `a${n} [${id(n)}].mp4`), audioFilePath: null,
+      }));
+      shareDown = false;
+      let cached = null;
+      libraryRootCheck.checkLibraryAvailable.mockImplementation(async () => {
+        if (shareDown) return { ok: false, reason: 'empty', path: root };
+        if (!cached) {
+          const stale = rows.some((row) => row.filePath.startsWith(oldPlace() + path.sep));
+          cached = stale ? { ok: false, reason: 'not-found', path: root } : { ok: true };
+        }
+        return cached;
+      });
+      libraryRootCheck.forgetStoredFilesProbe.mockImplementation(() => {
+        cached = null;
+      });
+      Video.findAll.mockReset().mockImplementation(async ({ where, attributes }) => {
+        if (where && Array.isArray(where.id)) return rows.filter((row) => where.id.includes(row.id));
+        // movedByMainFolderMove: the present videos in the target.
+        if (attributes.length === 1) return rows.filter((row) => row.filePath.startsWith(path.join(root, '__Videos') + path.sep));
+        return rows.filter((row) => !row.filePath.startsWith(path.join(root, '__')));
+      });
+    }
+
+    const nothingToMove = { ...done, total: 0, moved: 0 };
+    const followedUp = () => expect(followUp.finishServers).toHaveBeenCalledWith(expect.objectContaining({
+      youtubeIds: expect.arrayContaining([id(1), id(2), id(3)]), libraryFolders: expect.arrayContaining(['', 'Videos']),
+    }));
+
+    // The files of these videos are at the folder's destination.
+    function repairs(ids) {
+      repairedUnderLock = null;
+      mainFolderMove.repairInterruptedMove.mockImplementation(async () => {
+        repairedUnderLock = lock.coversEverything();
+        rows = rows.map((row) => (ids.includes(row.id) ? { ...row, filePath: row.filePath.replace(oldPlace(), newPlace()) } : row));
+        return ids.length;
+      });
+    }
+
+    const mainFolderRun = () => runStore.createRun({
+      kind: 'mainFolder', detail: { target: 'Videos', tvFolder: 'TV Shows', servers: [] },
+    });
+
+    async function failedMainFolderRun() {
+      const row = await mainFolderRun();
+      await runStore.finishRun(row, { status: 'failed', error: STOPPED });
+      return row;
+    }
+
+    async function recoverFor(ms = 30 * 60 * 1000 + 5000) {
+      jest.useFakeTimers();
+      const recovering = runner.recover();
+      await jest.advanceTimersByTimeAsync(ms);
+      await recovering;
+    }
+
+    beforeEach(() => {
+      mainFolderMove.runMainFolderMove.mockResolvedValue(done);
+    });
+
+    test('recovery repairs the rows under the lock first, so the check passes and the run resumes', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(mainFolderMove.repairInterruptedMove).toHaveBeenCalledWith('Videos');
+      expect(repairedUnderLock).toBe(true);
+      expect(order(mainFolderMove.repairInterruptedMove)).toBeLessThan(order(libraryRootCheck.forgetStoredFilesProbe));
+      expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledTimes(1);
+      expect(rowOf(row.id).status).toBe('completed');
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('a library that is really unavailable changes nothing, and recovery still waits and closes the run', async () => {
+      staleRows();
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(mainFolderMove.repairInterruptedMove).toHaveBeenCalledTimes(1);
+      expect(mainFolderMove.runMainFolderMove).not.toHaveBeenCalled();
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', error: INTERRUPTED }));
+      expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: row.id, videoIds: [1, 2, 3] });
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('a run closed while another task blocks keeps the holds of the videos whose rows were repaired', async () => {
+      staleRows();
+      repairs([1, 2]);
+      deps.videosModule.isBackfillRunning.mockReturnValue(true);
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', error: INTERRUPTED }));
+      expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: row.id, videoIds: [3] });
+    });
+
+    test('a repair that throws is logged with the run, and the check decides as before', async () => {
+      staleRows();
+      const err = new Error('connect ECONNREFUSED');
+      mainFolderMove.repairInterruptedMove.mockRejectedValue(err);
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(require('../../../logger').warn).toHaveBeenCalledWith(
+        { err, runId: row.id }, expect.stringContaining('stored paths'),
+      );
+      expect(mainFolderMove.runMainFolderMove).not.toHaveBeenCalled();
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', error: INTERRUPTED }));
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('a passing check repairs nothing before the resume', async () => {
+      const row = await mainFolderRun();
+
+      await runner.recover();
+
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+      expect(rowOf(row.id).status).toBe('completed');
+    });
+
+    test('Retry of the failed run repairs the rows under the lock and is not refused', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      const prior = await failedMainFolderRun();
+
+      const { runId } = await runner.retry(prior.id);
+      await finished(runId);
+
+      expect(repairedUnderLock).toBe(true);
+      expect(mainFolderMove.runMainFolderMove).toHaveBeenCalledTimes(1);
+      expect(rowOf(runId).status).toBe('completed');
+    });
+
+    test('Retry over a library that is really unavailable is still refused and frees the lock', async () => {
+      staleRows();
+      const prior = await failedMainFolderRun();
+
+      await expect(runner.retry(prior.id)).rejects.toMatchObject({ status: 409, code: 'library-unavailable', message: LIBRARY });
+
+      expect(mainFolderMove.repairInterruptedMove).toHaveBeenCalledTimes(1);
+      expect(mainFolderMove.runMainFolderMove).not.toHaveBeenCalled();
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('Retry refused for another reason repairs nothing', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      deps.videosModule.isBackfillRunning.mockReturnValue(true);
+      const prior = await failedMainFolderRun();
+
+      await expect(runner.retry(prior.id)).rejects.toMatchObject({ status: 409, code: 'task-running' });
+
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('a channel run never repairs main folder rows, in recovery or on Retry', async () => {
+      libraryRootCheck.checkLibraryAvailable.mockResolvedValue({ ok: false, reason: 'not-found', path: root });
+      channelRow.sub_folder = 'TV';
+      const row = await runStore.createRun({ kind: 'channel', scope: 'UC1', detail: { label: 'Chan', showFrom: null } });
+
+      await recoverFor();
+      await expect(runner.retry(row.id)).rejects.toMatchObject({ status: 409, code: 'library-unavailable' });
+
+      expect(rowOf(row.id).status).toBe('partial');
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+    });
+
+    test('a title show run never repairs main folder rows on Retry', async () => {
+      libraryRootCheck.checkLibraryAvailable.mockResolvedValue({ ok: false, reason: 'not-found', path: root });
+      const row = await runStore.createRun({ kind: 'titleShows', scope: 'UC1', detail: { label: 'Chan' } });
+      await runStore.finishRun(row, { status: 'failed', error: STOPPED });
+
+      await expect(runner.retry(row.id)).rejects.toMatchObject({ status: 409, code: 'library-unavailable' });
+
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+    });
+
+    // The repair stats files with no time limit: only a check whose file reads
+    // came back (not-found) lets it run, never an empty, unreadable or hung share.
+    test.each([
+      ['empty', () => libraryRootCheck.checkLibraryAvailable.mockResolvedValue({ ok: false, reason: 'empty', path: root })],
+      ['subfolder-empty', () => libraryRootCheck.checkLibraryAvailable.mockResolvedValue({
+        ok: false, reason: 'subfolder-empty', path: path.join(root, '__Videos'),
+      })],
+      ['a check that rejects', () => libraryRootCheck.checkLibraryAvailable.mockRejectedValue(new Error('EIO'))],
+    ])('recovery with a check answering %s never repairs and closes the run as before', async (label, arrange) => {
+      arrange();
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', error: INTERRUPTED }));
+      expect(lock.isActive()).toBe(false);
+    });
+
+    test('recovery that repaired every row before the check, with nothing left to move, still asks for the scans and restores', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      mainFolderMove.runMainFolderMove.mockResolvedValue(nothingToMove);
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(rowOf(row.id).status).toBe('completed');
+      followedUp();
+    });
+
+    test('Retry that repaired every row before the check, with nothing left to move, still asks for the scans and restores', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      mainFolderMove.runMainFolderMove.mockResolvedValue(nothingToMove);
+      const prior = await failedMainFolderRun();
+
+      const { runId } = await runner.retry(prior.id);
+      await finished(runId);
+
+      expect(rowOf(runId).status).toBe('completed');
+      followedUp();
+    });
+
+    test('a resumed run that repaired nothing and moved nothing asks for no scan, as before', async () => {
+      Video.findAll.mockReset().mockResolvedValue([]);
+      mainFolderMove.runMainFolderMove.mockResolvedValue(nothingToMove);
+      const row = await mainFolderRun();
+
+      await runner.recover();
+
+      expect(rowOf(row.id).status).toBe('completed');
+      expect(followUp.finishServers).not.toHaveBeenCalled();
+    });
+
+    test('a repair that rewrote rows and then threw still makes the check read them again', async () => {
+      staleRows();
+      mainFolderMove.repairInterruptedMove.mockImplementation(async () => {
+        rows = rows.map((row) => ({ ...row, filePath: row.filePath.replace(oldPlace(), newPlace()) }));
+        throw new Error('connect ECONNREFUSED');
+      });
+      const row = await mainFolderRun();
+
+      await recoverFor();
+
+      expect(libraryRootCheck.forgetStoredFilesProbe).toHaveBeenCalledTimes(1);
+      expect(rowOf(row.id).status).toBe('completed');
+      followedUp();
+    });
+
+    test('a share that comes back during the wait is repaired then, once, and the run resumes', async () => {
+      staleRows();
+      repairs([1, 2, 3]);
+      shareDown = true;
+      const row = await mainFolderRun();
+
+      jest.useFakeTimers();
+      const recovering = runner.recover();
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(mainFolderMove.repairInterruptedMove).not.toHaveBeenCalled();
+      shareDown = false;
+      await jest.advanceTimersByTimeAsync(30 * 60 * 1000);
+      await recovering;
+
+      expect(mainFolderMove.repairInterruptedMove).toHaveBeenCalledTimes(1);
+      expect(repairedUnderLock).toBe(true);
+      expect(rowOf(row.id).status).toBe('completed');
+    });
+
+    test('a share that comes back with its files still missing is tried once during the wait, never in a loop', async () => {
+      staleRows();
+      shareDown = true;
+      const row = await mainFolderRun();
+
+      jest.useFakeTimers();
+      const recovering = runner.recover();
+      await jest.advanceTimersByTimeAsync(10000);
+      shareDown = false;
+      await jest.advanceTimersByTimeAsync(30 * 60 * 1000);
+      await recovering;
+
+      expect(mainFolderMove.repairInterruptedMove).toHaveBeenCalledTimes(1);
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', error: INTERRUPTED }));
     });
   });
 

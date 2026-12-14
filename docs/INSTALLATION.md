@@ -281,3 +281,10 @@ If you installed Youtarr from App Central on an Asustor NAS, updates come throug
 - Docker container and dependencies
 
 **Important**: Database migrations run automatically on startup. If a migration fails, check the logs with `docker compose logs -f` and see the [Troubleshooting Guide](TROUBLESHOOTING.md) for assistance.
+
+### Before you add your first TV shows folder
+
+Versions with TV shows support change nothing in your library until you add a TV shows folder: your channels keep downloading as before.
+
+- Before your first move (adding a TV shows folder, switching a channel to TV show, or moving videos out of the main folder), make a backup of the database and the config folder, as described in [Backup and Restore](BACKUP_RESTORE.md#back-up). That backup does not include your video files.
+- A move changes where your files are and how they are named, and an earlier version of Youtarr does not understand that. Going back to an earlier version after you have added a TV shows folder or moved files is not supported.

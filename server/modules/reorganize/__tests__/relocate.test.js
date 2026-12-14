@@ -78,6 +78,13 @@ describe('reorganize/relocate', () => {
   const exists = (rel) => fs.existsSync(at(rel));
   const read = (rel) => fs.readFileSync(at(rel), 'utf8');
   const sizeOf = (rel) => fs.statSync(at(rel)).size;
+  // Every file under the folder, by path relative to it, with its content.
+  const treeOf = (rel) => Object.fromEntries(fs.readdirSync(at(rel), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const file = path.join(entry.parentPath || entry.path, entry.name);
+      return [path.relative(at(rel), file), fs.readFileSync(file, 'utf8')];
+    }));
   // A finished copy, as a cross-drive move leaves it: same bytes and times.
   const copyKeepingTimes = (fromRel, toRel) => {
     fs.mkdirSync(path.dirname(at(toRel)), { recursive: true });
@@ -214,6 +221,65 @@ describe('reorganize/relocate', () => {
       expect(read('Chan/a [aaaaaaaaaaa].en.srt')).toBe('subs');
       expect(read('Chan/a [aaaaaaaaaaa].mp4')).toBe('a video');
       expect(read('__Videos/Chan/a [aaaaaaaaaaa].mp4')).toBe('a different copy');
+      expect(read('__Videos/Chan/a [aaaaaaaaaaa].en.srt')).toBe('subs');
+    });
+
+    it('leaves both folders as they were when a video meets its identical media file and a different sidecar', async () => {
+      write('Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].mp4', 'a video');
+      write('__Videos/Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].mp4', 'a video');
+      write('Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].nfo', 'a nfo');
+      write('__Videos/Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].nfo', 'another nfo');
+      write('Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].jpg', 'a thumb');
+      const before = { source: treeOf('Chan'), destination: treeOf('__Videos') };
+
+      const result = await relocate.relocateDirectory({ from: at('Chan'), to: at('__Videos', 'Chan') });
+
+      expect(result).toEqual({
+        moves: [], collisions: [at('Chan', 'A [aaaaaaaaaaa]', 'a [aaaaaaaaaaa].nfo')], sourceRemoved: false,
+      });
+      expect({ source: treeOf('Chan'), destination: treeOf('__Videos') }).toEqual(before);
+    });
+
+    it('removes the sources of a video whose every file is already identical at the destination', async () => {
+      write('Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].mp4', 'a video');
+      write('__Videos/Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].mp4', 'a video');
+      write('Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].nfo', 'a nfo');
+      write('__Videos/Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].nfo', 'a nfo');
+
+      const result = await relocate.relocateDirectory({ from: at('Chan'), to: at('__Videos', 'Chan') });
+
+      expect(result.collisions).toEqual([]);
+      expect(result.moves).toEqual(expect.arrayContaining([
+        { from: at('Chan', 'A [aaaaaaaaaaa]', 'a [aaaaaaaaaaa].mp4'), to: at('__Videos', 'Chan', 'A [aaaaaaaaaaa]', 'a [aaaaaaaaaaa].mp4') },
+        { from: at('Chan', 'A [aaaaaaaaaaa]', 'a [aaaaaaaaaaa].nfo'), to: at('__Videos', 'Chan', 'A [aaaaaaaaaaa]', 'a [aaaaaaaaaaa].nfo') },
+      ]));
+      expect(result.moves).toHaveLength(2);
+      expect(result.sourceRemoved).toBe(true);
+      expect(treeOf('__Videos')).toEqual({
+        'Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].mp4': 'a video',
+        'Chan/A [aaaaaaaaaaa]/a [aaaaaaaaaaa].nfo': 'a nfo',
+      });
+    });
+
+    it('keeps a video moved when the source of its identical file cannot be removed afterwards', async () => {
+      write('Chan/a [aaaaaaaaaaa].mp4', 'a video');
+      write('__Videos/Chan/a [aaaaaaaaaaa].mp4', 'a video');
+      write('Chan/a [aaaaaaaaaaa].nfo', 'a nfo');
+      const realUnlink = fs.promises.unlink;
+      jest.spyOn(fs.promises, 'unlink').mockImplementation((file) => {
+        if (file === at('Chan', 'a [aaaaaaaaaaa].mp4')) {
+          return Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+        }
+        return realUnlink(file);
+      });
+
+      const result = await relocate.relocateDirectory({ from: at('Chan'), to: at('__Videos', 'Chan') });
+
+      expect(result.collisions).toEqual([]);
+      expect(result.moves).toHaveLength(2);
+      expect(treeOf('__Videos')).toEqual({ 'Chan/a [aaaaaaaaaaa].mp4': 'a video', 'Chan/a [aaaaaaaaaaa].nfo': 'a nfo' });
+      expect(treeOf('Chan')).toEqual({ 'a [aaaaaaaaaaa].mp4': 'a video' });
+      expect(logger.error).toHaveBeenCalled();
     });
 
     it('puts a video\'s moved files back before rethrowing another failure', async () => {

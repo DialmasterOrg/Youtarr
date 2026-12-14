@@ -147,7 +147,9 @@ async function recordRootMoves(row, moves) {
 
 /**
  * Move the root files of a video saved directly in the root into the target,
- * all or none: on a failure the ones already moved go back.
+ * all or none: on a failure the ones already moved go back. A file whose
+ * identical copy was already in the target loses its root copy only once
+ * every file moved, so a refused video leaves both places as they were.
  * @returns {Promise<string|null>} why it did not move, or null
  */
 async function moveRootVideo(root, targetDir, { row: listed, names }) {
@@ -157,11 +159,14 @@ async function moveRootVideo(root, targetDir, { row: listed, names }) {
   const [row] = await Video.findAll({ attributes: ROW_ATTRIBUTES, where: { id: listed.id }, raw: true });
   if (!row) return ROW_CHANGED_MESSAGE;
   const moved = [];
+  const identical = [];
   try {
     for (const name of names) {
       const move = { from: path.join(root, name), to: checkedInside(root, path.join(targetDir, name)) };
-      await moveFileNoClobber(move.from, move.to);
-      moved.push(move);
+      const outcome = await moveFileNoClobber(move.from, move.to, {
+        deferIdenticalRemoval: (removeSource) => identical.push({ move, removeSource }),
+      });
+      if (outcome !== 'identical') moved.push(move);
     }
   } catch (err) {
     logger.warn({ err, youtubeId: row.youtubeId }, 'Could not move a video saved in the main folder; moving its files back');
@@ -177,7 +182,9 @@ async function moveRootVideo(root, targetDir, { row: listed, names }) {
     await recordRootMoves(row, stranded);
     return MOVE_ERROR_MESSAGES[err.code] || COULD_NOT_MOVE_MESSAGE;
   }
-  return (await recordRootMoves(row, moved)) ? null : ROW_CHANGED_MESSAGE;
+  // The video is whole in the target: a root copy that stays is logged.
+  for (const { removeSource } of identical) await removeSource();
+  return (await recordRootMoves(row, [...moved, ...identical.map(({ move }) => move)])) ? null : ROW_CHANGED_MESSAGE;
 }
 
 module.exports = {

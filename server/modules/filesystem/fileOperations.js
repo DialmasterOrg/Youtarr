@@ -276,9 +276,6 @@ async function appendFile(filePath, content, encoding = 'utf8') {
 // move that must never replace an existing file. Distinct from
 // REPLACE_STAGING_SUFFIX, so a leftover of either is never mistaken for the
 // other.
-// A preserved timestamp passes through a Date (whole milliseconds) and a
-// float of seconds, so a copy's mtime can differ from its source's by a hair.
-const COPY_MTIME_TOLERANCE_MS = 2;
 
 function destinationExistsError(dest) {
   return Object.assign(new Error(`A file already exists at ${dest}`), { code: 'EEXIST', path: dest });
@@ -292,9 +289,9 @@ function sameIgnoringCaseAndAccents(a, b) {
 
 // A path is absent when it or one of its parent folders is missing, and
 // when a parent turns out to be a file (ENOTDIR).
-async function statOrNull(filePath) {
+async function statOrNull(filePath, options) {
   try {
-    return await fsPromises.stat(filePath);
+    return await fsPromises.stat(filePath, options);
   } catch (err) {
     if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
     throw err;
@@ -343,7 +340,13 @@ async function readFully(handle, buffer, position) {
 
 // Whether two files hold the same bytes (their sizes already match).
 async function sameContents(a, b) {
-  const [left, right] = await Promise.all([fsPromises.open(a, 'r'), fsPromises.open(b, 'r')]);
+  const opened = await Promise.allSettled([fsPromises.open(a, 'r'), fsPromises.open(b, 'r')]);
+  const failed = opened.find((result) => result.status === 'rejected');
+  if (failed) {
+    await Promise.all(opened.filter((result) => result.status === 'fulfilled').map((result) => result.value.close()));
+    throw failed.reason;
+  }
+  const [left, right] = opened.map((result) => result.value);
   try {
     const bufferA = Buffer.allocUnsafe(CONTENT_COMPARE_CHUNK_BYTES);
     const bufferB = Buffer.allocUnsafe(CONTENT_COMPARE_CHUNK_BYTES);
@@ -357,19 +360,56 @@ async function sameContents(a, b) {
   }
 }
 
+// Bigint stats: inode numbers above 2^53 are exact, and so is the mtime.
+const EXACT_STAT = { bigint: true };
+const SAME_FILE_FIELDS = ['dev', 'ino', 'size', 'mtimeMs', 'mtimeNs'];
+
+// Both paths still name the files that were compared: neither was replaced
+// or rewritten meanwhile. Throws EEXIST otherwise, keeping the source.
+async function assertStillCompared(src, dest, srcStat, destStat) {
+  const [srcNow, destNow] = await Promise.all([statOrNull(src, EXACT_STAT), statOrNull(dest, EXACT_STAT)]);
+  const unchanged = (before, now) => Boolean(now) && SAME_FILE_FIELDS.every((field) => before[field] === now[field]);
+  if (!unchanged(srcStat, srcNow) || !unchanged(destStat, destNow)) throw destinationExistsError(dest);
+}
+
+// The removal of a source whose identical copy was already at the destination,
+// handed to a caller that removes it once the rest of its files moved. It
+// answers whether the source is gone; a source changed since the comparison,
+// or one that cannot be removed, stays and is logged: its copy is whole at the
+// destination, so the caller's move stands.
+function identicalSourceRemoval(src, dest, srcStat, destStat) {
+  return async () => {
+    try {
+      await assertStillCompared(src, dest, srcStat, destStat);
+      await fsPromises.unlink(src);
+      return true;
+    } catch (err) {
+      if (err.code === 'ENOENT') return true;
+      logger.error({ err, file: src, copy: dest },
+        'Could not remove a file whose identical copy is at its new place; it stays in both places');
+      return false;
+    }
+  };
+}
+
 /**
  * Move one file to a destination that must not already hold another file.
  * Safe to call again after an interruption: a leftover staging copy is
  * removed, a source already moved is reported as such, and a destination
- * that is a finished copy of the source (same size and modification time,
- * left when a cross-filesystem move stopped before removing the source)
- * completes the move, unless the two paths differ only in case or accents.
- * A destination on another filesystem (`stat.dev` differs) that matches is
- * taken for that copy. On the same device the match is read byte for byte
- * first: a rename within one filesystem is atomic, so a matching file there
- * is normally another file (EEXIST, keeping the source), but two mounts of
- * one filesystem share a device id while a rename across them is refused, so
- * a copy left between them is recognized by its contents.
+ * that is a finished copy of the source (left when a cross-filesystem move
+ * stopped before removing the source) completes the move, unless the two
+ * paths differ only in case or accents. Such a copy is recognized only by
+ * equal size and equal bytes, read on every filesystem: size and time prove
+ * nothing, since Youtarr stamps every download with its upload date and the
+ * cp fallback keeps no times. The read costs one pass over the file, and only
+ * when a namesake of the same size is in the way. Both paths are checked again
+ * after the read, and a file replaced or rewritten meanwhile refuses the move
+ * (EEXIST), so the source removed is always the file that was compared.
+ * With `deferIdenticalRemoval` such a source is kept and the call answers
+ * 'identical': the function is handed the source's removal (resolving to
+ * whether it is gone; a failure is logged), for a caller moving a group of
+ * files all or none to run once the whole group moved, so a group refused
+ * later leaves the destination's file where it was.
  *
  * On one filesystem the move is a rename. Across filesystems (a __subfolder
  * can be another mount) the file is copied to `<dest>.reorganize.part`,
@@ -385,7 +425,9 @@ async function sameContents(a, b) {
  * @param {number} [options.delayMs=200] - Base backoff between copy attempts
  * @param {number} [options.busyRetries=3] - Retries of a rename refused with EBUSY
  * @param {number} [options.busyDelayMs=500] - Base backoff between busy retries
- * @returns {Promise<'moved'|'already-moved'>}
+ * @param {function(function(): Promise<boolean>): void} [options.deferIdenticalRemoval] - Receives the
+ *   removal of a source whose identical copy is at the destination, instead of it running now
+ * @returns {Promise<'moved'|'already-moved'|'identical'>}
  * @throws {Error} code EEXIST when another file holds the destination, ENOENT when neither exists
  */
 async function moveFileNoClobber(src, dest, {
@@ -393,11 +435,12 @@ async function moveFileNoClobber(src, dest, {
   delayMs = 200,
   busyRetries = BUSY_RENAME_RETRIES,
   busyDelayMs = BUSY_RENAME_DELAY_MS,
+  deferIdenticalRemoval = null,
 } = {}) {
   const staging = `${dest}${NO_CLOBBER_STAGING_SUFFIX}`;
   await safeRemove(staging);
 
-  const [srcStat, destStat] = await Promise.all([statOrNull(src), statOrNull(dest)]);
+  const [srcStat, destStat] = await Promise.all([statOrNull(src, EXACT_STAT), statOrNull(dest, EXACT_STAT)]);
   if (!srcStat) {
     if (destStat) return 'already-moved';
     throw Object.assign(new Error(`Source file is missing: ${src}`), { code: 'ENOENT', path: src });
@@ -413,12 +456,14 @@ async function moveFileNoClobber(src, dest, {
     // itself on a filesystem whose inode numbers vary by spelling (SMB
     // without server inode numbers): never taken for a finished copy, which
     // would delete the only one.
-    // A finished copy sits on another filesystem, or on another mount of the
-    // same one (same device id, rename refused across): on one device only
-    // matching contents tell it from another file.
     if (!sameIgnoringCaseAndAccents(src, dest)
-      && srcStat.size === destStat.size && Math.abs(srcStat.mtimeMs - destStat.mtimeMs) < COPY_MTIME_TOLERANCE_MS
-      && (srcStat.dev !== destStat.dev || await sameContents(src, dest))) {
+      && srcStat.size === destStat.size
+      && await sameContents(src, dest)) {
+      await assertStillCompared(src, dest, srcStat, destStat);
+      if (deferIdenticalRemoval) {
+        deferIdenticalRemoval(identicalSourceRemoval(src, dest, srcStat, destStat));
+        return 'identical';
+      }
       await fsPromises.unlink(src);
       return 'already-moved';
     }

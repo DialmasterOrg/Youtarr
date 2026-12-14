@@ -12,6 +12,7 @@
 const path = require('path');
 const { Op } = require('sequelize');
 const Channel = require('../../models/channel');
+const TvShow = require('../../models/tvshow');
 const VideoClassification = require('../../models/videoclassification');
 const VideoWatchStatus = require('../../models/videowatchstatus');
 const configModule = require('../configModule');
@@ -251,16 +252,38 @@ async function previewChannel(change, { titlesOf = noTitles } = {}) {
   };
 }
 
+// Whether another channel's show row (any kind, retired or not: a retired
+// row keeps its folder reserved too) now holds the place: once the channel's
+// show left it, a show of another channel can be given it and download into it.
+async function heldByAnotherChannel(channelId, { libraryFolder, folderName }) {
+  const rows = await TvShow.findAll({
+    where: { library_folder: libraryFolder || '', channel_id: { [Op.ne]: channelId } },
+    attributes: ['id', 'folder_name'],
+    raw: true,
+  });
+  const key = folderNameKey(libraryFolder, folderName);
+  return rows.some((row) => folderNameKey(libraryFolder, row.folder_name) === key);
+}
+
 // The show folder still at the place the run remembered, when the show now
-// lives elsewhere (a TV channel switched to another TV shows folder).
+// lives elsewhere (a TV channel switched to another TV shows folder):
+// `leftBehind` while it is still the channel's, `taken` once another
+// channel's show has that place (the run then neither moves nor cleans it).
 async function showFolderLeftBehind(showFrom, show) {
-  if (!showFrom || !show) return null;
+  const none = { leftBehind: null, taken: null };
+  if (!showFrom || !show) return none;
   if (folderNameKey(showFrom.libraryFolder, showFrom.folderName) === folderNameKey(show.library_folder, show.folder_name)) {
-    return null;
+    return none;
   }
   const dir = showDirectory({ library_folder: showFrom.libraryFolder, folder_name: showFrom.folderName });
   const stat = await statFile(dir);
-  return stat && stat.isDirectory() ? dir : null;
+  if (!stat || !stat.isDirectory()) return none;
+  if (await heldByAnotherChannel(show.channel_id, showFrom)) {
+    logger.info({ channelId: show.channel_id, showFrom },
+      'Another channel\'s show now has the folder this show moved from; its videos move one by one');
+    return { leftBehind: null, taken: dir };
+  }
+  return { leftBehind: dir, taken: null };
 }
 
 // Move the show folder as it is; the moves that happened, also when it
@@ -372,7 +395,7 @@ async function runChannel({
   const toTv = destinationFolderOf(saved.sub_folder).layout === LAYOUT_TV;
   const show = toTv ? await showStore.findChannelShow(channelId) : null;
   const showDir = show ? showDirectory(show) : null;
-  const leftBehind = await showFolderLeftBehind(showFrom, show);
+  const { leftBehind, taken } = await showFolderLeftBehind(showFrom, show);
   // Planned once: a show folder that moves as a whole changes no title row.
   const titles = toTv ? await titlesOf(saved) : null;
   const planSaved = () => planChannel(titles
@@ -455,7 +478,7 @@ async function runChannel({
     for (const item of items) {
       attemptedIds.push(item.videoId);
       try {
-        await moveVideo(item, { show, showDir });
+        await moveVideo(item, taken ? { show, showDir, keepFolders: [taken] } : { show, showDir });
         movedItems.push(item);
         counts.moved += 1;
       } catch (err) {
@@ -479,7 +502,9 @@ async function runChannel({
           channel: saved,
           show,
           showDir,
-          wholeMove: nothingLeft ? wholeMoveFolders(saved, detail) : null,
+          // Another channel's show folder is neither the move's nor one it emptied.
+          wholeMove: nothingLeft ? wholeMoveFolders(saved, taken ? { ...detail, showFrom: null } : detail) : null,
+          ...(taken ? { keepFolders: [taken] } : {}),
           // A title show move renames shows and seasons without moving a file.
           ...(run.kind === KIND_TITLE_SHOWS ? { allTitleShows: true } : {}),
         });

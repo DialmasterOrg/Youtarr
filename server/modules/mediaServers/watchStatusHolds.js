@@ -136,21 +136,38 @@ function isPushEcho(entry, hold) {
   return pushTime !== null && entryTime !== null && Math.abs(entryTime - pushTime) <= PUSH_ECHO_WINDOW_MS;
 }
 
+// A push writes played alone (count 1) or a position alone, so a second
+// play, or a position over a played snapshot, is a replay inside the window.
+// Unverified: Jellyfin and Emby leave PlayCount 1 on "mark played" and raise it on playback.
+function showsMoreThanAPush(entry, snapshot) {
+  return Number(entry.playCount) > 1 || (Boolean(snapshot.played) && Number(entry.positionMs) > 0);
+}
+
 // A real change made after the snapshot: finished, or watched later, the
 // server's echo of Youtarr's own push excepted.
 function isNewer(entry, snapshot, hold = null) {
   if (entry.played && !snapshot.played) return true;
-  if (hold && isPushEcho(entry, hold)) return false;
+  if (hold && isPushEcho(entry, hold) && !showsMoreThanAPush(entry, snapshot)) return false;
   return isLaterWatch(entry, snapshot);
+}
+
+// A play the entry counts beyond the snapshot, or beyond a push on the item
+// it pushed, without a time to date it. Its row's time becomes unknown, which
+// auto-removal keeps, rather than the snapshot's older one. At the old path
+// the push did not land, so only the snapshot's count is the baseline.
+function isUndatedReplay(entry, snapshot, hold, atCurrentPath) {
+  if (timeOf(entry.lastWatchedAt) !== null) return false;
+  if (pushedAt(hold) !== null && atCurrentPath) return showsMoreThanAPush(entry, snapshot);
+  return Number(entry.playCount) > (Number(snapshot.playCount) || 0);
 }
 
 // The entry with the row's history: a restored state carries the server's
 // count of one and the push time, which must not replace the real ones.
-function withHistory(entry, snapshot) {
+function withHistory(entry, snapshot, undatedReplay = false) {
   return {
     ...entry,
     playCount: Math.max(entry.playCount || 0, snapshot.playCount || 0),
-    lastWatchedAt: snapshot.lastWatchedAt || entry.lastWatchedAt || null,
+    lastWatchedAt: undatedReplay ? null : snapshot.lastWatchedAt || entry.lastWatchedAt || null,
   };
 }
 
@@ -280,13 +297,13 @@ async function judgeMatches(serverType, matches) {
     const snapshot = JSON.parse(hold.snapshot);
     const { entry } = match;
     const newer = isNewer(entry, snapshot, hold);
-    const written = newer ? entry : withHistory(entry, snapshot);
+    const atCurrentPath = isAtCurrentPath(entry, match.video, hold, snapshot);
+    const written = newer ? entry : withHistory(entry, snapshot, isUndatedReplay(entry, snapshot, hold, atCurrentPath));
     if (hold.state === HOLD_STATE.RESTORED) {
       kept.push(written === entry ? match : { ...match, entry: written });
       continue;
     }
     const atLeast = isAtLeast(entry, snapshot);
-    const atCurrentPath = isAtCurrentPath(entry, match.video, hold, snapshot);
     if (atCurrentPath && (atLeast || newer)) {
       restored.push(hold.id);
       kept.push(written === entry ? match : { ...match, entry: written });
