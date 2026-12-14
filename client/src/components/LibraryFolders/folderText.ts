@@ -91,6 +91,7 @@ export function deleteReasons(folder: LibraryFolder): string[] {
   const playlists = blockerCount(folder, 'playlists');
   if (playlists > 0) reasons.push(`${playlists === 1 ? '1 playlist saves' : `${formatCount(playlists)} playlists save`} here`);
   if (hasBlocker(folder, 'default')) reasons.push("it's the default folder");
+  if (hasBlocker(folder, 'newChannels')) reasons.push('new channels start in it');
   if (hasBlocker(folder, 'files')) {
     const count = blockerCount(folder, 'files');
     const unit = units(folder.layout);

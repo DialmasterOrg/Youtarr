@@ -19,7 +19,7 @@ const TvShowPattern = require('../../models/tvshowpattern');
 const TvShowSeason = require('../../models/tvshowseason');
 const { VIDEO_ID_PATTERN } = require('../constants/youtube');
 const { KIND_TITLE_SHOW, POSTER_SOURCE, posterSourceOf, folderKey } = require('./constants');
-const { folderNameKey } = require('./showFolderNames');
+const { folderNameKey, nameStartsWith, sanitizeShowFolderName } = require('./showFolderNames');
 const { folderNameCandidates, firstFreeFolderName } = require('./showStore');
 const { buildShowFilter, excludeTermRegex } = require('./patternCompiler');
 
@@ -266,6 +266,31 @@ async function assertOwnShows({ channelId, drafts }) {
 }
 
 /**
+ * The stored folder of each of the channel's title shows among ids (retired
+ * ones included): an existing show whose draft types no folder name keeps it.
+ * @param {Object} params
+ * @param {string} params.channelId
+ * @param {number[]} params.ids - No query without any
+ * @returns {Promise<Map<number, string>>}
+ */
+async function folderNamesOf({ channelId, ids }) {
+  if (ids.length === 0) return new Map();
+  const rows = await TvShow.findAll({ where: { channel_id: channelId, kind: KIND_TITLE_SHOW, id: ids }, attributes: ['id', 'folder_name'] });
+  return new Map(rows.map((row) => [row.id, row.folder_name]));
+}
+
+// Another folder for a show whose folder is taken: the show's name with the
+// channel's, or with the channel id when the name already starts with the
+// channel's name ("Grian (Grian)" would repeat it) or that folder is taken too
+// (three channels of one name).
+function folderSuggestion(draft, channelTitle, channelId, isTaken) {
+  const withId = `${draft.name} (${channelId})`;
+  if (nameStartsWith(draft.name, channelTitle)) return withId;
+  const withTitle = `${draft.name} (${channelTitle})`;
+  return isTaken(sanitizeShowFolderName(withTitle)) ? withId : withTitle;
+}
+
+/**
  * Refuse drafts whose folder another show already uses in that library
  * folder (retired shows included: their folder is kept for a restore).
  * @throws {Error} status 409 with details { suggestion, retiredShowId? }
@@ -278,14 +303,17 @@ async function assertFolderNamesFree({ channelId, channelTitle, drafts }) {
     attributes: ['id', 'name', 'folder_name', 'library_folder', 'channel_id', 'kind', 'retired_at'],
   });
   for (const draft of drafts) {
-    const key = folderNameKey(draft.libraryFolder, draft.folderName);
     // Only the show itself may hold its folder: a folder another of the
     // channel's shows gives up in the same change is refused too, since the
     // unique location index could fail the save partway through.
-    const holder = rows.find((row) => row.id !== draft.id && folderNameKey(row.library_folder, row.folder_name) === key);
+    const holderOf = (folderName) => {
+      const key = folderNameKey(draft.libraryFolder, folderName);
+      return rows.find((row) => row.id !== draft.id && folderNameKey(row.library_folder, row.folder_name) === key);
+    };
+    const holder = holderOf(draft.folderName);
     if (!holder) continue;
     const restorable = holder.kind === KIND_TITLE_SHOW && holder.retired_at && holder.channel_id === channelId;
-    const details = { suggestion: `${draft.name} (${channelTitle})` };
+    const details = { suggestion: folderSuggestion(draft, channelTitle, channelId, (folderName) => Boolean(holderOf(folderName))) };
     if (restorable) details.retiredShowId = holder.id;
     throw storeError(
       restorable
@@ -449,6 +477,7 @@ module.exports = {
   toDraft,
   saveDefinitions,
   assertOwnShows,
+  folderNamesOf,
   assertFolderNamesFree,
   highWaterMarks,
   raiseHighWater,

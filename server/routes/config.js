@@ -32,6 +32,7 @@ const STORAGE_SIZE_FIELDS = {
   autoRemovalUsageLimit: 'Auto removal: total size of downloads',
 };
 const MAX_VIDEO_FILENAME_PREFIX_LENGTH = 160;
+const NEW_CHANNEL_TV_FOLDER_MESSAGE = 'Choose Videos or a TV shows folder for new channels.';
 
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -268,9 +269,12 @@ module.exports = function createConfigRoutes({
    *               logLevel:
    *                 type: string
    *                 enum: ['', warn, info, debug]
+   *               newChannelTvFolder:
+   *                 type: string
+   *                 description: The TV shows folder the Add channel dialog preselects for a new channel; "" means Videos. Saved in the folder's registered spelling.
    *     responses:
    *       400:
-   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV shows folder, or the main folder while TV shows folders exist, is refused with its reason.
+   *         description: Invalid configuration; schedule errors include a fieldErrors object keyed by config field, and a changed ytdlpCustomArgs that fails the allowlist check includes its customArgsCheck, and a changed notificationLinkTemplate that is not an http(s) URL with only the {youtubeId} variable returns its error message. A changed defaultSubfolder, or a changed or new Sonarr/Radarr category subfolder, that is a TV shows folder, or the main folder while TV shows folders exist, is refused with its reason. A changed newChannelTvFolder that is neither "" nor an existing TV shows folder is refused.
    *       409:
    *         description: A changed defaultSubfolder while the main folder move is running (code REORGANIZE_RUNNING); nothing is saved
    *       200:
@@ -431,6 +435,22 @@ module.exports = function createConfigRoutes({
       if (folderProblem) {
         return res.status(400).json({ error: folderProblem });
       }
+    }
+
+    // New channels start as: "" (Videos) or a TV shows folder, stored in the
+    // registry's spelling. A stored value that names no TV shows folder (a
+    // hand edit, a deleted folder) counts as Videos, so only a change is judged.
+    if (
+      Object.prototype.hasOwnProperty.call(updateData, 'newChannelTvFolder') &&
+      updateData.newChannelTvFolder !== currentConfig.newChannelTvFolder
+    ) {
+      const value = updateData.newChannelTvFolder;
+      const trimmed = typeof value === 'string' ? value.trim() : null;
+      const tvFolder = trimmed ? libraryLayouts.tvFolderName(trimmed) : null;
+      if (trimmed === null || (trimmed && !tvFolder)) {
+        return res.status(400).json({ error: NEW_CHANNEL_TV_FOLDER_MESSAGE });
+      }
+      updateData.newChannelTvFolder = tvFolder || '';
     }
 
     // Sonarr/Radarr bridge settings. A tab loaded before they existed posts a

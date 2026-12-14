@@ -16,7 +16,7 @@ const reorganizeLock = require('../reorganize/reorganizeLock');
 const { KIND_TITLE_SHOWS, REORGANIZE_REQUIRED_CODE } = require('../reorganize/constants');
 const { VIDEO_ID_PATTERN } = require('../constants/youtube');
 const { channelTvFolder } = require('./channelFolders');
-const { normalizeDrafts, assertDraftsCompile } = require('./titleShowDrafts');
+const { normalizeDrafts, idsKeepingFolder, assertDraftsCompile } = require('./titleShowDrafts');
 const titleShowStore = require('./titleShowStore');
 const { planChannel } = require('./titlePlanner');
 const { applyPlan, isRowChangedError } = require('./titleRowWriter');
@@ -113,7 +113,16 @@ function assertTvChannel(channel) {
  */
 async function prepare({ channel, rawShows, rawOverrides = [] }) {
   const libraryFolder = assertTvChannel(channel);
-  const drafts = normalizeDrafts(rawShows, { libraryFolder });
+  const keptFolderIds = idsKeepingFolder(rawShows);
+  const storedFolderNames = keptFolderIds.length > 0
+    ? await titleShowStore.folderNamesOf({ channelId: channel.channel_id, ids: keptFolderIds })
+    : new Map();
+  const drafts = normalizeDrafts(rawShows, {
+    libraryFolder,
+    // The name channelLayout.applyChannelFolderChange gives the channel's own show.
+    channelName: channel.title || channel.uploader || channel.folder_name || null,
+    storedFolderNames,
+  });
   const overrides = normalizeOverrides(rawOverrides, drafts);
   await assertDraftsCompile(drafts);
   await titleShowStore.assertOwnShows({ channelId: channel.channel_id, drafts });

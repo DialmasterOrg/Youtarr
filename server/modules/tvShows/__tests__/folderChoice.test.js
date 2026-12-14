@@ -1,9 +1,11 @@
 jest.mock('../libraryLayouts', () => ({
   isTvFolder: jest.fn(),
   hasTvFolders: jest.fn(),
+  tvFolderName: jest.fn(),
 }));
 jest.mock('../../configModule', () => ({
   getDefaultSubfolder: jest.fn(),
+  getConfig: jest.fn(),
 }));
 
 describe('folderChoice', () => {
@@ -138,6 +140,34 @@ describe('folderChoice', () => {
 
     test('accepts any value when no TV folder exists', () => {
       expect(folderChoice.channelFolderProblem(null)).toBeNull();
+    });
+  });
+
+  describe('newChannelStartFolder and isNewChannelStartFolder', () => {
+    const setSetting = (value) => {
+      configModule.getConfig.mockReturnValue(value === undefined ? {} : { newChannelTvFolder: value });
+    };
+
+    beforeEach(() => {
+      libraryLayouts.tvFolderName.mockImplementation((name) => (name.trim().toLowerCase() === 'tv shows' ? 'TV Shows' : null));
+    });
+
+    test('is the TV shows folder the setting names, in its registered spelling', () => {
+      setSetting(' tv shows ');
+      expect(folderChoice.newChannelStartFolder()).toBe('TV Shows');
+      expect(folderChoice.isNewChannelStartFolder('TV SHOWS')).toBe(true);
+      expect(folderChoice.isNewChannelStartFolder('Kids')).toBe(false);
+    });
+
+    test.each([
+      ['empty', ''],
+      ['missing (a config from an older version)', undefined],
+      ['not a string', 7],
+      ['a folder that is not a TV shows folder', 'Gone'],
+    ])('is off when the setting is %s', (_label, value) => {
+      setSetting(value);
+      expect(folderChoice.newChannelStartFolder()).toBeNull();
+      expect(folderChoice.isNewChannelStartFolder('Gone')).toBe(false);
     });
   });
 

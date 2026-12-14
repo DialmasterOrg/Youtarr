@@ -75,7 +75,7 @@ function createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, 
    *                         items:
    *                           type: object
    *                           properties:
-   *                             code: { type: string, enum: [channels, playlists, default, files, main] }
+   *                             code: { type: string, enum: [channels, playlists, default, newChannels, files, main] }
    *                             count: { type: integer }
    *                       deletable: { type: boolean }
    *                       fileCount: { type: integer, description: 'files: downloaded videos whose file sits in this folder' }

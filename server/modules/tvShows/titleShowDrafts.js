@@ -15,7 +15,9 @@
 const titleFilterRegex = require('../titleFilterRegex');
 const { VIDEO_ID_PATTERN } = require('../constants/youtube');
 const { MAX_SEASON, MIN_YEAR_SEASON, MAX_YEAR_SEASON, POSTER_SOURCE } = require('./constants');
-const { showFolderNameProblem, sanitizeShowFolderName, folderNameKey } = require('./showFolderNames');
+const {
+  showFolderNameProblem, sanitizeShowFolderName, folderNameKey, defaultShowFolderName,
+} = require('./showFolderNames');
 const {
   compilePattern,
   validateSources,
@@ -61,9 +63,14 @@ function normalizeName(raw) {
   return name;
 }
 
-function normalizeFolderName(raw, name) {
-  const wanted = typeof raw.folderName === 'string' && raw.folderName.trim() ? raw.folderName.trim() : name;
-  const folderName = sanitizeShowFolderName(wanted);
+const typedFolderName = (raw) => (typeof raw.folderName === 'string' ? raw.folderName.trim() : '');
+
+// A typed folder name as typed; else an existing show keeps its stored folder
+// (pinned at creation) and a new show gets the channel-prefixed default.
+function normalizeFolderName(raw, name, { channelName = null, storedFolderNames = new Map() }) {
+  const typed = typedFolderName(raw);
+  if (!typed && raw.id && storedFolderNames.has(raw.id)) return storedFolderNames.get(raw.id);
+  const folderName = typed ? sanitizeShowFolderName(typed) : defaultShowFolderName(channelName, name);
   const problem = showFolderNameProblem(folderName);
   if (problem) throw invalid(`${name}: ${problem}.`);
   return folderName;
@@ -154,13 +161,28 @@ function normalizePattern(raw, showName, showKey, index) {
 }
 
 /**
+ * Ids of the existing shows whose drafts type no folder name: they keep their
+ * stored folder, which normalizeDrafts needs in context.storedFolderNames.
+ * @param {*} rawDrafts - As the API sent them (not validated yet)
+ * @returns {number[]}
+ */
+function idsKeepingFolder(rawDrafts) {
+  if (!Array.isArray(rawDrafts)) return [];
+  return rawDrafts
+    .filter((raw) => raw && typeof raw === 'object' && Number.isInteger(raw.id) && raw.id > 0 && !typedFolderName(raw))
+    .map((raw) => raw.id);
+}
+
+/**
  * @param {Array<Object>} rawDrafts - The channel's title shows after the change, in order
  * @param {Object} context
  * @param {string} context.libraryFolder - The channel's TV shows folder, given to every show
+ * @param {string|null} [context.channelName] - Starts a new show's default folder name (none: the show's name alone)
+ * @param {Map<number, string>} [context.storedFolderNames] - The stored folder of each idsKeepingFolder show
  * @returns {Array<Object>} Normalized drafts
  * @throws {PatternError} (status 400)
  */
-function normalizeDrafts(rawDrafts, { libraryFolder }) {
+function normalizeDrafts(rawDrafts, { libraryFolder, channelName = null, storedFolderNames = new Map() }) {
   if (!Array.isArray(rawDrafts)) throw invalid('shows must be a list.');
   if (rawDrafts.length > MAX_SHOWS_PER_CHANNEL) throw invalid(`A channel can have at most ${MAX_SHOWS_PER_CHANNEL} shows.`);
   const locations = new Set();
@@ -171,7 +193,7 @@ function normalizeDrafts(rawDrafts, { libraryFolder }) {
     if (keys.has(key)) throw invalid('A show appears more than once.');
     keys.add(key);
     const name = normalizeName(raw);
-    const folderName = normalizeFolderName(raw, name);
+    const folderName = normalizeFolderName(raw, name, { channelName, storedFolderNames });
     const location = folderNameKey(libraryFolder, folderName);
     if (locations.has(location)) throw invalid(`Two shows can't use the same folder: "${folderName}".`);
     locations.add(location);
@@ -220,6 +242,7 @@ module.exports = {
   MAX_PATTERNS_PER_SHOW,
   POSTER_MESSAGES,
   posterProblem,
+  idsKeepingFolder,
   normalizeDrafts,
   assertDraftsCompile
 };

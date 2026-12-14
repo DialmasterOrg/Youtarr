@@ -7,6 +7,8 @@ export interface SubfolderUsage {
   channels: number;
   playlists: number;
   isDefault: boolean;
+  /** The TV shows folder new channels start in (newChannelTvFolder); missing from older servers */
+  isNewChannelStart?: boolean;
   plexMapped: boolean;
   hasFiles: boolean;
 }

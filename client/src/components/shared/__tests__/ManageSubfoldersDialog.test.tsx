@@ -16,7 +16,9 @@ jest.mock('../../../hooks/useSubfolders', () => ({
 let mockItems: Array<{
   name: string;
   displayName: string;
-  usage: { channels: number; playlists: number; isDefault: boolean; plexMapped: boolean; hasFiles: boolean };
+  usage: {
+    channels: number; playlists: number; isDefault: boolean; isNewChannelStart?: boolean; plexMapped: boolean; hasFiles: boolean;
+  };
   deletable: boolean;
 }>;
 jest.mock('../../../hooks/useSubfolderUsage', () => ({
@@ -51,6 +53,16 @@ describe('ManageSubfoldersDialog', () => {
   test('shows Unused for a deletable subfolder', () => {
     render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
     expect(screen.getByText('Unused')).toBeInTheDocument();
+  });
+
+  test('marks the TV shows folder new channels start in, instead of Unused', () => {
+    mockItems = [
+      { name: 'TV Shows', displayName: '__TV Shows', usage: usage({ isNewChannelStart: true }), deletable: false },
+    ];
+    render(<ManageSubfoldersDialog open onClose={jest.fn()} token="t" />);
+    expect(screen.getByText('New channels start here')).toBeInTheDocument();
+    expect(screen.queryByText('Unused')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '__TV Shows is in use' })).toBeDisabled();
   });
 
   test('deletes a deletable subfolder by its clean name', async () => {

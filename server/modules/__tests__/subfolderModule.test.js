@@ -13,6 +13,7 @@ jest.mock('../tvShows/libraryLayouts', () => ({
   noteFolder: jest.fn(),
   forgetFolder: jest.fn(),
   tvFolderNames: jest.fn(() => []),
+  tvFolderName: jest.fn(() => null),
 }));
 jest.mock('../tvShows/mainFolder', () => ({ describeMainFolderUse: jest.fn() }));
 jest.mock('../libraryRootCheck', () => ({ downloadsFolderBlock: jest.fn(), checkLibraryAvailable: jest.fn() }));
@@ -112,6 +113,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   configModule.getDefaultSubfolder.mockReturnValue(null);
   configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [] });
+  libraryLayouts.tvFolderName.mockReturnValue(null);
   subfolderModule = require('../subfolderModule');
 });
 
@@ -153,7 +155,7 @@ describe('getUsage', () => {
         name: 'Spare',
         displayName: '__Spare',
         layout: 'videos',
-        usage: { channels: 0, playlists: 0, isDefault: false, plexMapped: false, hasFiles: false },
+        usage: { channels: 0, playlists: 0, isDefault: false, isNewChannelStart: false, plexMapped: false, hasFiles: false },
         deletable: true,
       },
     ]);
@@ -221,6 +223,17 @@ describe('getUsage', () => {
 
     expect(item.displayName).toBe('__Default');
     expect(item.usage.isDefault).toBe(true);
+    expect(item.deletable).toBe(false);
+  });
+
+  test('flags the TV shows folder new channels start in and is not deletable', async () => {
+    Subfolder.findAll.mockResolvedValue([{ name: 'TV Shows', layout: 'tv' }]);
+    libraryLayouts.tvFolderName.mockImplementation((name) => (name.toLowerCase() === 'tv shows' ? 'TV Shows' : null));
+    configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [], newChannelTvFolder: 'TV Shows' });
+
+    const [item] = await subfolderModule.getUsage();
+
+    expect(item.usage.isNewChannelStart).toBe(true);
     expect(item.deletable).toBe(false);
   });
 
@@ -552,6 +565,24 @@ describe('delete', () => {
   test('409 when it is the global default', async () => {
     configModule.getDefaultSubfolder.mockReturnValue('Used');
     await expect(subfolderModule.delete('used')).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('409 while new channels start as TV shows in it', async () => {
+    libraryLayouts.tvFolderName.mockImplementation((name) => (name.toLowerCase() === 'tv shows' ? 'TV Shows' : null));
+    configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [], newChannelTvFolder: 'TV Shows' });
+
+    await expect(subfolderModule.delete('tv shows')).rejects.toMatchObject({
+      status: 409,
+      message: 'Subfolder is where new channels start as TV shows and cannot be deleted',
+      blockers: [{ code: 'newChannels' }],
+    });
+    expect(sequelize.transaction).not.toHaveBeenCalled();
+  });
+
+  test('a stale new-channel setting naming no TV shows folder does not block', async () => {
+    configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [], newChannelTvFolder: 'Spare' });
+
+    await expect(subfolderModule.delete('Spare')).resolves.toMatchObject({ removedPlexMapping: false });
   });
 
   test('a Plex mapping does not block; the delete removes it', async () => {

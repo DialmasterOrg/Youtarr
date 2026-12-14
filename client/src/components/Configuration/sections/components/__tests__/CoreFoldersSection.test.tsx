@@ -2,7 +2,7 @@ import React from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../../../../test-utils';
-import { DEFAULT_CONFIG } from '../../../../../config/configSchema';
+import { DEFAULT_CONFIG, TRACKABLE_CONFIG_KEYS } from '../../../../../config/configSchema';
 import type { ConfigState, DeploymentEnvironment } from '../../../types';
 import { CoreFoldersSection } from '../CoreFoldersSection';
 
@@ -10,12 +10,15 @@ jest.mock('axios', () => ({ get: jest.fn() }));
 const axios = require('axios');
 
 const mockCreateSubfolder = jest.fn(() => Promise.resolve());
+let mockTvSubfolders: string[] = [];
+let mockLoading = false;
+let mockError: Error | null = null;
 jest.mock('../../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
-    subfolders: ['__Sports', '__Music'],
-    tvSubfolders: [],
-    loading: false,
-    error: null,
+    subfolders: ['__Sports', '__Music', ...mockTvSubfolders],
+    tvSubfolders: mockTvSubfolders,
+    loading: mockLoading,
+    error: mockError,
     refetch: jest.fn(),
     createSubfolder: mockCreateSubfolder,
     deleteSubfolder: jest.fn(() => Promise.resolve()),
@@ -30,17 +33,23 @@ jest.mock('../../../../shared/SubfolderAutocomplete', () => ({
   },
 }));
 
-function renderSection({ config = {}, deploymentEnvironment = {}, onConfigChange = jest.fn() }: {
+function sectionElement({ config = {}, deploymentEnvironment = {}, onConfigChange = jest.fn(), savedNewChannelTvFolder }: {
   config?: Partial<ConfigState>; deploymentEnvironment?: Partial<DeploymentEnvironment>; onConfigChange?: jest.Mock;
+  savedNewChannelTvFolder?: string;
 } = {}) {
-  return renderWithProviders(
+  return (
     <CoreFoldersSection
       config={{ ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data/youtube', ...config }}
       deploymentEnvironment={{ platform: null, isWsl: false, ...deploymentEnvironment }}
       onConfigChange={onConfigChange}
       token="token"
+      savedNewChannelTvFolder={savedNewChannelTvFolder}
     />
   );
+}
+
+function renderSection(options: Parameters<typeof sectionElement>[0] = {}) {
+  return renderWithProviders(sectionElement(options));
 }
 
 async function addSubfolderFromPage(user: ReturnType<typeof userEvent.setup>) {
@@ -53,6 +62,9 @@ async function addSubfolderFromPage(user: ReturnType<typeof userEvent.setup>) {
 describe('CoreFoldersSection', () => {
   beforeEach(() => {
     // resetMocks wipes the implementations before each test
+    mockTvSubfolders = [];
+    mockLoading = false;
+    mockError = null;
     mockCreateSubfolder.mockResolvedValue(undefined);
     axios.get.mockResolvedValue({ data: { count: 0, channelNames: [] } });
   });
@@ -135,6 +147,149 @@ describe('CoreFoldersSection', () => {
     expect(await screen.findByText('Set New Subfolder as Default?')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Set as Default' }));
     expect(onConfigChange).toHaveBeenCalledWith({ defaultSubfolder: 'NewFolder' });
+  });
+
+  describe('New channels start as', () => {
+    const LABEL = 'New channels start as';
+
+    test('is hidden while no TV shows folder exists', () => {
+      renderSection();
+      expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
+    });
+
+    test('offers Videos and each TV shows folder, explained by its helper text', async () => {
+      mockTvSubfolders = ['__Cartoons', '__TV Shows'];
+      const user = userEvent.setup();
+      renderSection();
+
+      const select = screen.getByRole('button', { name: LABEL });
+      expect(select).toHaveTextContent('Videos');
+      expect(select).toHaveAccessibleDescription(
+        'Preselected when you add a channel; you can still change it there. Channels you already have, '
+        + 'playlists and imported subscriptions are not affected.'
+      );
+      await user.click(select);
+      const options = await screen.findAllByRole('option');
+      expect(options.map((option) => option.textContent)).toEqual([
+        'Videos', 'TV show in __Cartoons', 'TV show in __TV Shows',
+      ]);
+    });
+
+    test('shows the stored TV shows folder, ignoring case', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      renderSection({ config: { newChannelTvFolder: 'tv shows' } });
+      expect(screen.getByRole('button', { name: LABEL })).toHaveTextContent('TV show in __TV Shows');
+    });
+
+    test('shows a stored value that names no TV shows folder as Videos', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      renderSection({ config: { newChannelTvFolder: 'Gone' } });
+      expect(screen.getByRole('button', { name: LABEL })).toHaveTextContent('Videos');
+    });
+
+    test('a TV shows folder choice goes into the draft in its own spelling', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const user = userEvent.setup();
+      const onConfigChange = jest.fn();
+      renderSection({ onConfigChange });
+
+      await user.click(screen.getByRole('button', { name: LABEL }));
+      await user.click(await screen.findByRole('option', { name: 'TV show in __TV Shows' }));
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: 'TV Shows' });
+    });
+
+    test('choosing Videos stores ""', async () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const user = userEvent.setup();
+      const onConfigChange = jest.fn();
+      renderSection({ config: { newChannelTvFolder: 'TV Shows' }, onConfigChange });
+
+      await user.click(screen.getByRole('button', { name: LABEL }));
+      await user.click(await screen.findByRole('option', { name: 'Videos' }));
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: '' });
+    });
+
+    test('shows the stored TV shows folder, ignoring accents', () => {
+      mockTvSubfolders = ['__S\u00e9ries'];
+      renderSection({ config: { newChannelTvFolder: 'series' } });
+      expect(screen.getByRole('button', { name: LABEL })).toHaveTextContent('TV show in __S\u00e9ries');
+    });
+
+    // The folder list loads, then the section looks at the draft.
+    function renderThenLoad(options: Parameters<typeof sectionElement>[0]) {
+      mockLoading = true;
+      const view = renderWithProviders(sectionElement(options));
+      mockLoading = false;
+      view.rerender(sectionElement(options));
+      return view;
+    }
+
+    test('an unsaved pick whose folder is gone goes back to the saved Videos once the list loads', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: '', onConfigChange });
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: '' });
+    });
+
+    test('also when the last TV shows folder is gone', () => {
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: '', onConfigChange });
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: '' });
+    });
+
+    test('an unsaved pick whose folder is gone goes back to the saved TV shows folder, not to Videos', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: 'TV Shows', onConfigChange });
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: 'TV Shows' });
+      expect(onConfigChange).not.toHaveBeenCalledWith({ newChannelTvFolder: '' });
+    });
+
+    test('an empty folder list (a failed layouts request) never turns a saved TV shows folder off', () => {
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'Kids TV' }, savedNewChannelTvFolder: 'TV Shows', onConfigChange });
+      expect(onConfigChange).not.toHaveBeenCalledWith({ newChannelTvFolder: '' });
+      expect(onConfigChange).toHaveBeenCalledWith({ newChannelTvFolder: 'TV Shows' });
+    });
+
+    test('a stored value naming no TV shows folder is left alone, so opening the page changes nothing', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: 'Gone', onConfigChange });
+      expect(onConfigChange).not.toHaveBeenCalled();
+    });
+
+    test('a pick of a listed folder is left alone', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      renderThenLoad({ config: { newChannelTvFolder: 'TV Shows' }, savedNewChannelTvFolder: '', onConfigChange });
+      expect(onConfigChange).not.toHaveBeenCalled();
+    });
+
+    test('nothing changes while the list loads or after a failed load', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      const options = { config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: '', onConfigChange };
+      mockLoading = true;
+      const view = renderWithProviders(sectionElement(options));
+      expect(onConfigChange).not.toHaveBeenCalled();
+      mockLoading = false;
+      mockError = new Error('offline');
+      view.rerender(sectionElement(options));
+      expect(onConfigChange).not.toHaveBeenCalled();
+    });
+
+    test('nothing changes before the list was ever asked for', () => {
+      mockTvSubfolders = ['__TV Shows'];
+      const onConfigChange = jest.fn();
+      renderSection({ config: { newChannelTvFolder: 'Gone' }, savedNewChannelTvFolder: '', onConfigChange });
+      expect(onConfigChange).not.toHaveBeenCalled();
+    });
+
+    test('is a tracked setting, so a change marks Settings unsaved and is saved with the config', () => {
+      expect(TRACKABLE_CONFIG_KEYS).toContain('newChannelTvFolder');
+      expect(DEFAULT_CONFIG.newChannelTvFolder).toBe('');
+    });
   });
 
   test('declining the default keeps the added subfolder without changing config', async () => {

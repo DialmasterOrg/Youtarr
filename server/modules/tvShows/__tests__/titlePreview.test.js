@@ -1,4 +1,4 @@
-const { summarizePlan } = require('../titlePreview');
+const { summarizePlan, MAX_SUGGESTION_TITLES } = require('../titlePreview');
 
 const drafts = [
   { key: 'title:3', id: 3, name: 'Beyblade', folderName: 'Beyblade', libraryFolder: 'TV Shows', patterns: [{ key: 'title:3#0' }, { key: 'title:3#1' }] },
@@ -113,6 +113,28 @@ describe('titlePreview.summarizePlan', () => {
       { ...videos[2], before: null, after: { ...assigned(null), status: 'unsupported', season: null }, moves: false },
     ], { unsupported: [{ youtubeId: 'c', showKey: 'title:3', reason: 'part', season: 1, episode: 2, episodeEnd: null, part: 1 }] }), { videos });
     expect(result.shows[0].counts.unsupported).toBe(1);
+  });
+
+  describe('suggestion titles', () => {
+    it('answers no titles unless asked, and nothing else changes when asked', () => {
+      const plain = summarizePlan(plan([]), { videos, listLimit: 2 });
+      const asked = summarizePlan(plan([]), { videos, listLimit: 2, suggestionTitles: true });
+      expect(Object.keys(plain.unmatched)).toEqual(['count', 'videos']);
+      const { titles, ...unmatched } = asked.unmatched;
+      expect(JSON.stringify({ ...asked, unmatched })).toBe(JSON.stringify(plain));
+      expect(titles).toBeDefined();
+    });
+
+    it('lists the title of every unmatched video, past the list limit, in the list\'s order', () => {
+      const result = summarizePlan(plan([]), { videos, listLimit: 2, suggestionTitles: true });
+      expect([result.unmatched.videos.length, result.unmatched.titles]).toEqual([2, ['Title a', 'Title b', 'Title c', 'Title loose']]);
+    });
+
+    it(`stops at ${MAX_SUGGESTION_TITLES} titles`, () => {
+      const many = Array.from({ length: MAX_SUGGESTION_TITLES + 1 }, (_, index) => video(`v${index}`));
+      const result = summarizePlan(plan([]), { videos: many, suggestionTitles: true });
+      expect([result.unmatched.count, result.unmatched.titles.length]).toEqual([MAX_SUGGESTION_TITLES + 1, MAX_SUGGESTION_TITLES]);
+    });
   });
 
   it('caps the unmatched list but not its count', () => {

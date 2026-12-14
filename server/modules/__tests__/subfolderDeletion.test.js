@@ -4,14 +4,21 @@ const unused = { channels: 0, playlists: 0, isDefault: false, hasFiles: false, f
 
 describe('deletionBlockers', () => {
   test('lists every blocker in order for a folder with everything', () => {
-    const blockers = deletionBlockers({ channels: 2, playlists: 1, isDefault: true, hasFiles: true, fileCount: 7 });
+    const blockers = deletionBlockers({
+      channels: 2, playlists: 1, isDefault: true, isNewChannelStart: true, hasFiles: true, fileCount: 7,
+    });
 
     expect(blockers).toEqual([
       { code: 'channels', count: 2 },
       { code: 'playlists', count: 1 },
       { code: 'default' },
+      { code: 'newChannels' },
       { code: 'files', count: 7 },
     ]);
+  });
+
+  test('the folder new channels start in blocks', () => {
+    expect(deletionBlockers({ ...unused, isNewChannelStart: true })).toEqual([{ code: 'newChannels' }]);
   });
 
   test('has no blocker for an unused, empty folder', () => {
@@ -45,6 +52,11 @@ describe('deletionBlockReason', () => {
   test('names the global default before files', () => {
     expect(deletionBlockReason({ ...unused, isDefault: true, hasFiles: true }))
       .toBe('Subfolder is the global default and cannot be deleted');
+  });
+
+  test('names the folder new channels start in before files', () => {
+    expect(deletionBlockReason({ ...unused, isNewChannelStart: true, hasFiles: true }))
+      .toBe('Subfolder is where new channels start as TV shows and cannot be deleted');
   });
 
   test('names the files last', () => {

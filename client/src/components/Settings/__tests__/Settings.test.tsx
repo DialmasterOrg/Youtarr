@@ -14,11 +14,23 @@ jest.mock('../../Configuration/hooks/useYouTubeApiKey', () => ({
   useYouTubeApiKey: () => ({ status: null, lastValidatedAt: null, lastReason: null, testKey: jest.fn(), clear: jest.fn() }),
 }));
 let mockHasTvFolders = false;
+// The saved config; the draft starts as a copy and changes as the page edits it.
+let mockSavedConfig = { ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data' };
 jest.mock('../../../hooks/useConfig', () => ({
   ...jest.requireActual('../../../hooks/useConfig'),
-  useConfig: () => ({
-    config: { ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data' },
-    initialConfig: { ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data' },
+  useConfig: () => {
+    const { useState } = require('react');
+    const [config, setConfig] = useState(mockSavedConfig);
+    return mockConfigResult(config, setConfig);
+  },
+}));
+
+function mockConfigResult(
+  config: typeof mockSavedConfig, setConfig: React.Dispatch<React.SetStateAction<typeof mockSavedConfig>>,
+) {
+  return {
+    config,
+    initialConfig: mockSavedConfig,
     isPlatformManaged: { plexUrl: false, authEnabled: true, useTmpForDownloads: false, ytdlpUpdates: false, externalApiEnabled: false },
     deploymentEnvironment: { platform: null, isWsl: false, timezone: 'UTC' },
     loggingStatus: null,
@@ -27,11 +39,11 @@ jest.mock('../../../hooks/useConfig', () => ({
     loading: false,
     error: null,
     refetch: jest.fn(),
-    setConfig: jest.fn(),
+    setConfig,
     setInitialConfig: jest.fn(),
     setCustomArgsCheck: jest.fn(),
-  }),
-}));
+  };
+}
 
 const mockedGet = axios.get as jest.Mock;
 
@@ -58,6 +70,7 @@ describe('Settings routing', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockHasTvFolders = false;
+    mockSavedConfig = { ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data' };
     (useContainerWidth as jest.Mock).mockReturnValue([jest.fn(), 1100]);
     jest.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     mockedGet.mockImplementation((url: string) => {
@@ -73,6 +86,8 @@ describe('Settings routing', () => {
       if (url === '/api/library-folders/check') return Promise.resolve({ data: { servers: [], folders: [] } });
       if (url === '/api/mediaservers/status') return Promise.resolve({ data: { plex: false, jellyfin: false, emby: false } });
       if (url.startsWith('/api/library-folders/folder/')) return Promise.resolve({ data: { channels: [], followers: [] } });
+      if (url === '/api/subfolders/layouts') return Promise.resolve({ data: { tv: ['__TV Shows'] } });
+      if (url === '/api/channels/subfolders') return Promise.resolve({ data: ['__Kids', '__TV Shows'] });
       return Promise.resolve({ data: {} });
     });
   });
@@ -96,6 +111,15 @@ describe('Settings routing', () => {
   test('an existing page keeps its Settings heading', async () => {
     await renderAt('/settings/core');
     expect(screen.getByRole('heading', { level: 5 })).toHaveTextContent('Settings / Core');
+  });
+
+  test('a saved "New channels start as" naming no TV shows folder leaves Core clean on open', async () => {
+    mockSavedConfig = { ...DEFAULT_CONFIG, youtubeOutputDirectory: '/data', newChannelTvFolder: 'Gone' };
+    await renderAt('/settings/core');
+    // The row shows once the folder list has loaded.
+    expect(await screen.findByRole('button', { name: 'New channels start as' })).toHaveTextContent('Videos');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByText('Save configuration settings')).toBeInTheDocument();
   });
 
   test('the index heading is Settings and it makes no library request', async () => {

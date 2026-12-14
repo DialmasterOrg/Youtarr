@@ -350,6 +350,13 @@ describe('titleShowService', () => {
       expect(titlePreview.summarizePlan).toHaveBeenCalledWith(plan, { videos: plan.videos, isQueued: expect.any(Function) });
       expect(result).toEqual({ shows: [], filesToMove: 2, compiled: [{ key: 'new:0', patterns: ['(?i)x'] }] });
     });
+
+    it('asks the summary for the suggestion titles when told', async () => {
+      const plan = { videos: [{ youtubeId: VIDEO_ID }] };
+      saver.prepare.mockResolvedValue({ drafts: [], plan });
+      await service.preview(channel, { shows: [], overrides: [], suggestionTitles: true });
+      expect(titlePreview.summarizePlan).toHaveBeenCalledWith(plan, { videos: plan.videos, isQueued: expect.any(Function), suggestionTitles: true });
+    });
   });
 
   describe('useDuplicateCopy', () => {

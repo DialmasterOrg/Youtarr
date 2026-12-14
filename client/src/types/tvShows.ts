@@ -4,7 +4,7 @@ import type { ChannelReorganizeState } from './reorganize';
 export type LibraryLayout = 'videos' | 'tv';
 
 export type LibraryFolderInclude = 'usage' | 'files';
-export type DeleteBlockerCode = 'channels' | 'playlists' | 'default' | 'files' | 'main';
+export type DeleteBlockerCode = 'channels' | 'playlists' | 'default' | 'newChannels' | 'files' | 'main';
 export interface DeleteBlocker {
   code: DeleteBlockerCode;
   count?: number;
@@ -79,6 +79,8 @@ export type FolderDeletionBlocker =
   | { code: 'channels'; count: number; items: NamedChannel[]; more: number }
   | { code: 'playlists'; count: number; items: NamedPlaylist[]; more: number }
   | { code: 'default' }
+  /** The TV shows folder new channels start in (newChannelTvFolder) */
+  | { code: 'newChannels' }
   | { code: 'files'; count: number; items: FilesBlockerItem[]; more: number; untracked: string[] };
 
 /** What a delete refuses or changes, from GET /api/library-folders/folder/:key. */

@@ -114,7 +114,8 @@ function PatternRow({
           </Box>
         )}
       </Box>
-      <Box className="flex flex-wrap items-center gap-3">
+      {/* Bottom-aligned: the selects carry their label above them, the number field on its border. */}
+      <Box className="flex flex-wrap items-end gap-3">
         <Box className="flex items-center">
           <FormControl className="min-w-[180px]">
             <InputLabel id={seasonLabelId} shrink>Season</InputLabel>
@@ -135,7 +136,7 @@ function PatternRow({
             type="number"
             size="small"
             shrinkLabel
-            className="w-[120px]"
+            className="w-[120px] [&_input]:min-h-[36px]"
             value={pattern.seasonFixed ?? ''}
             onChange={(event) => onChange({
               ...pattern, seasonFixed: event.target.value === '' ? null : Number(event.target.value),
@@ -160,6 +161,7 @@ function PatternRow({
         <Button
           variant="text"
           size="small"
+          className="min-h-[36px]"
           disabled={!canSwitch}
           aria-describedby={switchReason ? switchReasonId : undefined}
           onClick={switchMode}

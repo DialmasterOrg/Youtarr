@@ -2,11 +2,13 @@ jest.mock('../../../models/channel', () => ({ findAll: jest.fn() }));
 jest.mock('../../../models/playlist', () => ({ findAll: jest.fn() }));
 jest.mock('../../configModule', () => ({ getDefaultSubfolder: jest.fn(), getConfig: jest.fn() }));
 jest.mock('../folderVideos', () => ({ countVideosByFolder: jest.fn() }));
+jest.mock('../libraryLayouts', () => ({ tvFolderName: jest.fn() }));
 
 const Channel = require('../../../models/channel');
 const Playlist = require('../../../models/playlist');
 const configModule = require('../../configModule');
 const folderVideos = require('../folderVideos');
+const libraryLayouts = require('../libraryLayouts');
 const { describeUsage, chosenFolderOf } = require('../folderUsage');
 
 const DEFAULT = '##USE_GLOBAL_DEFAULT##';
@@ -31,6 +33,7 @@ describe('folderUsage', () => {
       { default_sub_folder: 'Kids', enabled: false },
     ]);
     folderVideos.countVideosByFolder.mockResolvedValue(new Map([['kids', 2], ['', 1]]));
+    libraryLayouts.tvFolderName.mockImplementation((name) => (name.toLowerCase() === 'tv' ? 'TV' : null));
   });
 
   test('chosenFolderOf reads the default sentinel as following, root values as the main folder', () => {
@@ -77,6 +80,15 @@ describe('folderUsage', () => {
       { code: 'files', count: 2 },
     ]);
     expect(kids.deletable).toBe(false);
+  });
+
+  test('the TV shows folder new channels start in is blocked', async () => {
+    configModule.getConfig.mockReturnValue({ plexSubfolderLibraryMappings: [], newChannelTvFolder: 'tv' });
+
+    const [tv] = await describeUsage([base('TV', { layout: 'tv' })], { usage: true });
+
+    expect(tv.deleteBlockers).toEqual([{ code: 'channels', count: 1 }, { code: 'newChannels' }]);
+    expect(tv.deletable).toBe(false);
   });
 
   test('a folder with videos on record but an empty directory is blocked by files', async () => {

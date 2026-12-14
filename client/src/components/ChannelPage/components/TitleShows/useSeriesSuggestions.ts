@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { TitleShowPreview } from '../../../../types/titleShows';
 import { detectSeries, SeriesSuggestion, seriesNameKey } from './seriesSuggestions';
 import { EditablePattern, EMPTY_PATTERN, TitleShowForm } from './useTitleShowForm';
 
@@ -7,38 +8,45 @@ interface Picked {
   pattern: string;
 }
 
-/** The titles no show takes; cut: the server listed only part of them, so counts are lower bounds. */
+/** The titles no show takes; cut: the server sent only part of them, so counts are lower bounds. */
 export interface SuggestionTitles {
   titles: string[];
   cut: boolean;
 }
 
 /**
- * Series found in the titles no show takes, for a new show: offered while the show name and the first
- * pattern are both empty or still exactly what a pick filled in; a hand edit of either hides them.
- * A series named like one of the channel's shows is left out: its folder is taken.
- * source: null while the titles are not read yet (and for an existing show).
+ * The titles a preview answer offers for series suggestions: every unmatched title when it carries them
+ * (asked with suggestionTitles), else the listed unmatched videos' titles (an older server).
  */
-export function useSeriesSuggestions(
-  source: SuggestionTitles | null,
-  takenNames: string[],
+export function suggestionTitlesOf(unmatched: TitleShowPreview['unmatched']): SuggestionTitles {
+  const titles = unmatched.titles ?? unmatched.videos.map((video) => video.title);
+  return { titles, cut: unmatched.count > titles.length };
+}
+
+/** Whether the suggestion chips can show, and picking one. */
+export interface SeriesPick {
+  /** The show name and the first pattern are both empty, or still exactly what a pick filled in */
+  untouched: boolean;
+  pick: (suggestion: SeriesSuggestion) => void;
+}
+
+/**
+ * The pick side of the series suggestions, apart from the titles, so the editor knows whether the chips can
+ * show before it asks a preview for the titles: a hand edit of the name or the first pattern hides them.
+ */
+export function useSeriesPick(
   form: TitleShowForm,
   update: (patch: Partial<TitleShowForm>) => void,
   setPattern: (position: number, pattern: EditablePattern) => void,
-) {
+): SeriesPick {
   const [picked, setPicked] = useState<Picked | null>(null);
-  const titles = source?.titles ?? null;
-  const takenKey = takenNames.map(seriesNameKey).join('\n');
-  const suggestions = useMemo(() => {
-    if (!titles) return [];
-    const taken = new Set(takenKey.split('\n'));
-    return detectSeries(titles).filter((suggestion) => !taken.has(seriesNameKey(suggestion.name)));
-  }, [titles, takenKey]);
-
   const first = form.patterns[0];
+  // The name as the draft sends it (trimmed; a pattern's text is sent as typed), so this flips only with a
+  // real draft change, and the preview's ask for the titles never changes a request by itself.
+  const name = form.name.trim();
   const untouched = Boolean(first) && (
-    (form.name === '' && first.text === '')
-    || (picked !== null && form.name === picked.name && first.text === picked.pattern)
+    (name === '' && first.text === '')
+    || (picked !== null && name === picked.name && first.text === picked.pattern)
   );
 
   const pick = (suggestion: SeriesSuggestion) => {
@@ -50,6 +58,24 @@ export function useSeriesSuggestions(
     setPattern(0, start);
     setPattern(0, { ...start, text: suggestion.pattern });
   };
+
+  return { untouched, pick };
+}
+
+/**
+ * Series found in the titles no show takes, for a new show, offered while the pick side says the chips can show.
+ * A series named like one of the channel's shows is left out: the channel has that show already. Whether
+ * another folder is taken only the server knows (its folder rule); the new show's preview and save say so.
+ * source: null while the titles are not read yet (and for an existing show).
+ */
+export function useSeriesSuggestions(source: SuggestionTitles | null, takenNames: string[], { untouched, pick }: SeriesPick) {
+  const titles = source?.titles ?? null;
+  const takenKey = takenNames.map(seriesNameKey).join('\n');
+  const suggestions = useMemo(() => {
+    if (!titles) return [];
+    const taken = new Set(takenKey.split('\n'));
+    return detectSeries(titles).filter((suggestion) => !taken.has(seriesNameKey(suggestion.name)));
+  }, [titles, takenKey]);
 
   return { suggestions, cut: source?.cut ?? false, visible: untouched && suggestions.length > 0, pick };
 }

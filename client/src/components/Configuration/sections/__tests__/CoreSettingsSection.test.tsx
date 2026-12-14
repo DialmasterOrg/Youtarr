@@ -9,17 +9,22 @@ import type { ConfigState, DeploymentEnvironment, PlatformManagedState } from '.
 
 jest.mock('axios', () => ({ get: jest.fn() }));
 const axios = require('axios');
-jest.mock('../components/CoreFoldersSection', () => ({ CoreFoldersSection: () => {
+jest.mock('../components/CoreFoldersSection', () => ({ CoreFoldersSection: (props: { savedNewChannelTvFolder?: string }) => {
   const React = require('react');
-  return React.createElement('section', { id: 'folders', 'aria-label': 'Folders' });
+  return React.createElement('section', {
+    id: 'folders', 'aria-label': 'Folders', 'data-saved-start': props.savedNewChannelTvFolder,
+  });
 } }));
 jest.mock('../../hooks/useFilenamePreview', () => ({
   useFilenamePreview: () => ({ run: jest.fn(), loading: false, error: null, data: null, isStale: () => false }),
 }));
 
-function renderCore({ config = {}, onConfigChange = jest.fn(), isPlatformManaged = {}, deploymentEnvironment = {}, route = '/settings/core' }: {
+function renderCore({
+  config = {}, onConfigChange = jest.fn(), isPlatformManaged = {}, deploymentEnvironment = {}, route = '/settings/core',
+  savedNewChannelTvFolder,
+}: {
   config?: Partial<ConfigState>; onConfigChange?: jest.Mock; isPlatformManaged?: Partial<PlatformManagedState>;
-  deploymentEnvironment?: Partial<DeploymentEnvironment>; route?: string;
+  deploymentEnvironment?: Partial<DeploymentEnvironment>; route?: string; savedNewChannelTvFolder?: string;
 } = {}) {
   return render(
     <MemoryRouter initialEntries={[route]}>
@@ -29,6 +34,7 @@ function renderCore({ config = {}, onConfigChange = jest.fn(), isPlatformManaged
         isPlatformManaged={{ plexUrl: false, authEnabled: true, useTmpForDownloads: false, ytdlpUpdates: false, externalApiEnabled: false, ...isPlatformManaged }}
         deploymentEnvironment={{ isWsl: false, ...deploymentEnvironment }}
         token="token"
+        savedNewChannelTvFolder={savedNewChannelTvFolder}
       />
     </MemoryRouter>
   );
@@ -42,6 +48,11 @@ describe('CoreSettingsSection', () => {
     expect(screen.getAllByRole('region').map((region) => region.id).filter(Boolean)).toEqual(
       ['folders', 'downloads', 'media-server-files', 'naming', 'interface', 'advanced']
     );
+  });
+
+  test('hands the saved new-channel folder to the folders section', () => {
+    renderCore({ savedNewChannelTvFolder: 'TV Shows' });
+    expect(screen.getByRole('region', { name: 'Folders' })).toHaveAttribute('data-saved-start', 'TV Shows');
   });
 
   test('the protect manual downloads switch saves its setting', async () => {

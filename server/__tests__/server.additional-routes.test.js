@@ -619,7 +619,10 @@ describe('server routes - channel operations', () => {
 
       expect(channelModuleMock.getChannelInfo).toHaveBeenCalledWith(
         'https://youtube.com/channel/UC123456',
-        false
+        false,
+        false,
+        {},
+        { withStartTvFolder: true }
       );
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({

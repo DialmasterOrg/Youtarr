@@ -2,7 +2,7 @@ jest.mock('../../titleFilterRegex', () => ({ checkPatterns: jest.fn() }));
 
 const titleFilterRegex = require('../../titleFilterRegex');
 const {
-  normalizeDrafts, assertDraftsCompile, posterProblem, MAX_PATTERNS_PER_SHOW, POSTER_MESSAGES,
+  normalizeDrafts, idsKeepingFolder, assertDraftsCompile, posterProblem, MAX_PATTERNS_PER_SHOW, POSTER_MESSAGES,
 } = require('../titleShowDrafts');
 const { PatternError } = require('../patternCompiler');
 
@@ -26,6 +26,47 @@ describe('titleShowDrafts', () => {
     it('defaults the folder name to the sanitized show name', () => {
       const [show] = normalizeDrafts([draft({ name: 'Beyblade: V-Force?' })], context);
       expect(show.folderName).toBe('Beyblade\u{ff1a} V-Force\u{ff1f}');
+    });
+
+    describe('folder names', () => {
+      const channelContext = { libraryFolder: 'TV Shows', channelName: 'BEYBLADE Official', storedFolderNames: new Map([[4, 'Beyblade Classic']]) };
+
+      it('starts a new show\'s default folder with the channel\'s name', () => {
+        const [show] = normalizeDrafts([draft()], channelContext);
+        expect(show.folderName).toBe('BEYBLADE Official - Beyblade');
+      });
+
+      it('uses a new show\'s typed folder name as typed', () => {
+        const [show] = normalizeDrafts([draft({ folderName: ' Beyblade: 2001 ' })], channelContext);
+        expect(show.folderName).toBe('Beyblade\u{ff1a} 2001');
+      });
+
+      it.each([undefined, '', '   '])('keeps an existing show\'s stored folder when its draft has no folder name (%p)', (folderName) => {
+        const [show] = normalizeDrafts([draft({ id: 4, folderName })], channelContext);
+        expect(show.folderName).toBe('Beyblade Classic');
+      });
+
+      it('renames an existing show\'s folder only to a typed name', () => {
+        const [show] = normalizeDrafts([draft({ id: 4, folderName: 'Beyblade Burst' })], channelContext);
+        expect(show.folderName).toBe('Beyblade Burst');
+      });
+
+      it('gives two channels\' shows of one name different folders', () => {
+        const [grian] = normalizeDrafts([draft({ name: 'Hermitcraft' })], { libraryFolder: 'TV Shows', channelName: 'Grian' });
+        const [mumbo] = normalizeDrafts([draft({ name: 'Hermitcraft' })], { libraryFolder: 'TV Shows', channelName: 'Mumbo Jumbo' });
+        expect([grian.folderName, mumbo.folderName]).toEqual(['Grian - Hermitcraft', 'Mumbo Jumbo - Hermitcraft']);
+      });
+    });
+
+    describe('idsKeepingFolder', () => {
+      it('lists the existing shows whose drafts type no folder name', () => {
+        const raw = [draft(), draft({ id: 4 }), draft({ id: 5, folderName: ' ' }), draft({ id: 6, folderName: 'Typed' }), null];
+        expect(idsKeepingFolder(raw)).toEqual([4, 5]);
+      });
+
+      it('answers none for something that is not a list', () => {
+        expect(idsKeepingFolder({ id: 4 })).toEqual([]);
+      });
     });
 
     it('gives every show the channel\'s TV shows folder', () => {

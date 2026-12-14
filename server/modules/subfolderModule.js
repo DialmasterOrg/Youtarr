@@ -21,6 +21,7 @@ const {
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('./filesystem/constants');
 const { LAYOUT_VIDEOS, LAYOUT_TV, LAYOUTS, KIND_CHANNEL_SHOW, KIND_TITLE_SHOW, folderKey } = require('./tvShows/constants');
 const libraryLayouts = require('./tvShows/libraryLayouts');
+const { isNewChannelStartFolder } = require('./tvShows/folderChoice');
 const { describeMainFolderUse } = require('./tvShows/mainFolder');
 const { videosInFolder } = require('./tvShows/folderVideos');
 const { readMappings, findEntry, withoutEntry } = require('./mediaServers/plexMappingEntries');
@@ -276,6 +277,7 @@ class SubfolderModule {
       channels: subscribed.length,
       playlists: followed.length,
       isDefault: this._isDefaultFolder(clean),
+      isNewChannelStart: isNewChannelStartFolder(clean),
       hasFiles,
       fileCount: videos.length,
     };
@@ -375,6 +377,7 @@ class SubfolderModule {
           channels: channelTally.get(key) || 0,
           playlists: playlistTally.get(key) || 0,
           isDefault: defaultKey === key,
+          isNewChannelStart: isNewChannelStartFolder(clean),
           plexMapped: plexKeys.has(key),
           hasFiles,
         };

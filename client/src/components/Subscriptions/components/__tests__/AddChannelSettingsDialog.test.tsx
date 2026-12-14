@@ -157,6 +157,38 @@ describe('AddChannelSettingsDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: 'TV Shows' }));
   });
 
+  test('opens on the TV shows folder the lookup preselected, with the TV caption', async () => {
+    mockTvSubfolders = ['__TV Shows'];
+    const user = userEvent.setup();
+    const { onConfirm } = renderDialog({ channel: { ...channel, sub_folder: 'TV Shows' } });
+
+    expect(screen.getByRole('combobox')).toHaveValue('__TV Shows');
+    expect(screen.getByText('Saved as a TV show (season folders and episode NFO files).')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: 'TV Shows' }));
+  });
+
+  test('lets the user change a preselected TV shows folder back to the default subfolder', async () => {
+    mockTvSubfolders = ['__TV Shows'];
+    const user = userEvent.setup();
+    const { onConfirm } = renderDialog({ channel: { ...channel, sub_folder: 'TV Shows' } });
+
+    await user.click(screen.getByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /Default Subfolder/ }));
+
+    expect(screen.queryByText('Saved as a TV show (season folders and episode NFO files).')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: '##USE_GLOBAL_DEFAULT##' }));
+  });
+
+  test('opens on the default subfolder without the TV caption when nothing is preselected', () => {
+    mockTvSubfolders = ['__TV Shows'];
+    renderDialog();
+
+    expect(screen.getByRole('combobox')).toHaveValue('Default Subfolder (root)');
+    expect(screen.queryByText('Saved as a TV show (season folders and episode NFO files).')).not.toBeInTheDocument();
+  });
+
   test('edit mode saves changes to the pending channel', async () => {
     const user = userEvent.setup();
     const { onConfirm } = renderDialog({ mode: 'edit' });

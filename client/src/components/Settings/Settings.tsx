@@ -324,6 +324,7 @@ export function Settings({ token, onRequestsNavLinkPreview }: SettingsProps) {
                 token={token}
                 filenameTemplateSaveRequirement={filenameTemplateSaveRequirement}
                 onFilenameTemplatePreviewSuccess={handleFilenameTemplatePreviewSuccess}
+                savedNewChannelTvFolder={initialConfig?.newChannelTvFolder}
               />
             }
           />

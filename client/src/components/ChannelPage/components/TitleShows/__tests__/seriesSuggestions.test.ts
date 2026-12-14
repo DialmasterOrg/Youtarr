@@ -245,11 +245,176 @@ describe('detectSeries', () => {
     expect(detectSeries(titlesOf('A'.repeat(482)))).toEqual([]);
   });
 
+  describe('a # between the marker word and its number', () => {
+    test.each([
+      [['Show Episode #5', 'Show Episode #6'], 'Show', '^Show Episode #{episode}'],
+      [['Show Ep. #5', 'Show Ep. #6'], 'Show', '^Show Ep. #{episode}'],
+      [['Show Part #2', 'Show Part #3'], 'Show', '^Show Part #{episode}'],
+      [['Show Episode#5', 'Show Episode#6'], 'Show', '^Show Episode#{episode}'],
+      [['Show Season 2 Episode #5', 'Show Season 2 Episode #6'], 'Show', '^Show Season {season} Episode #{episode}'],
+    ])('reads %j as one marker', (titles, name, pattern) => {
+      expect(detectSeries(titles)).toEqual([expect.objectContaining({ name, pattern })]);
+    });
+
+    test('leaves no series name in "<title> - Episode #N"', () => {
+      expect(detectSeries([`A ${EN_DASH} Episode #1`, `B ${EN_DASH} Episode #2`])).toEqual([]);
+    });
+
+    test('reads it in a series named after the episode title', () => {
+      expect(detectSeries(['Pilot - Some Show Episode #1', 'Second - Some Show Episode #2'])).toEqual([expect.objectContaining({
+        name: 'Some Show', pattern: '^{title} - Some Show Episode #{episode}',
+      })]);
+    });
+  });
+
   test('offers nothing for a single title', () => {
     expect(detectSeries(['Final Life: Episode 7 - THE SIEGE!'])).toEqual([]);
   });
 
   test('offers nothing for no titles', () => {
     expect(detectSeries([])).toEqual([]);
+  });
+});
+
+const EM_DASH = '\u2014';
+const BLARK = [
+  'Chimpy\u2019s Revenge - Blark and Son (Season 2, Ep. 8)',
+  'Meet Mr. Pockets - Blark and Son (Season 2, Ep. 7)',
+  'Keep Blark Out - Blark and Son (Season 2, Ep. 5)',
+  'Son Swap - Blark and Son (Season 2, Ep. 4)',
+  'Date Night - Blark and Son (Season 2, Ep. 3)',
+  'Chimpy Strikes Back - Blark and Son (Season 2, Ep. 8)',
+  'Behind the Scenes of Blark and Son Season 2',
+];
+
+// The simple syntax as the server compiles it (server/modules/tvShows/patternCompiler.js), for these tests only.
+function patternRegex(pattern: string): RegExp {
+  const body = pattern.replace(/^\^/, '');
+  const tokens = body.split(/(\{[a-z_]+\}|\s+)/).filter(Boolean);
+  const source = tokens.map((token, index) => {
+    if (/^\s+$/.test(token)) return '\\s+';
+    if (token === '{title}') return index === tokens.length - 1 ? '(.+)$' : '(.+?)';
+    if (/^\{[a-z_]+\}$/.test(token)) return '([0-9]+)';
+    return token.replace(/[\\.^$*+?{}[\]|()]/g, '\\$&');
+  }).join('');
+  return new RegExp(`^${source}`, 'i');
+}
+
+describe('detectSeries, series named after each episode\'s title', () => {
+  const matchedBy = (titles: string[]) => detectSeries(titles).map((series) => [
+    series.name, series.count, titles.filter((title) => patternRegex(series.pattern).test(title)).length,
+  ]);
+
+  test('finds the series after the episode title and writes its pattern', () => {
+    expect(detectSeries(BLARK)).toEqual([{
+      name: 'Blark and Son',
+      count: 6,
+      example: BLARK[0],
+      pattern: '^{title} - Blark and Son (Season {season}, Ep. {episode})',
+      seasonSource: 'title',
+    }]);
+  });
+
+  test('offers patterns that match exactly the titles they count', () => {
+    const titles = [...BLARK, ...FINAL_LIFE, 'Pilot | Some Show Ep. 1', 'Second | Some Show Ep. 2', 'Build Battle #12', 'Build Battle #13'];
+    expect(matchedBy(titles)).toEqual([
+      ['Blark and Son', 6, 6],
+      ['Final Life', 3, 3],
+      ['Build Battle', 2, 2],
+      ['Some Show', 2, 2],
+    ]);
+  });
+
+  test('reads a series with an episode number only', () => {
+    expect(detectSeries(['Pilot | Some Show Ep. 1', 'Second | Some Show Ep. 2'])).toEqual([expect.objectContaining({
+      name: 'Some Show', count: 2, pattern: '^{title} | Some Show Ep. {episode}', seasonSource: 'fixed',
+    })]);
+  });
+
+  test('reads a colon as the separator', () => {
+    expect(detectSeries(['The Heist: Crime Time Part 1', 'Getaway: Crime Time Part 2'])).toEqual([expect.objectContaining({
+      name: 'Crime Time', pattern: '^{title}: Crime Time Part {episode}',
+    })]);
+  });
+
+  test.each([EN_DASH, EM_DASH])('keeps a %p separator as written', (dash) => {
+    expect(detectSeries([`Pilot ${dash} Some Show Ep. 1`, `Second ${dash} Some Show Ep. 2`])).toEqual([expect.objectContaining({
+      name: 'Some Show', pattern: `^{title} ${dash} Some Show Ep. {episode}`,
+    })]);
+  });
+
+  test('splits at the last separator before the marker', () => {
+    expect(detectSeries(['Foo - Bar - Some Show Ep. 1', 'Baz: Qux - Some Show Ep. 2'])).toEqual([expect.objectContaining({
+      name: 'Some Show', count: 2, pattern: '^{title} - Some Show Ep. {episode}',
+    })]);
+  });
+
+  test('needs two different numbers: first parts of different games are no series', () => {
+    expect(detectSeries(['Dark Souls - Blind Run Part 1', 'Elden Ring - Blind Run Part 1', 'Sekiro - Blind Run Part 1'])).toEqual([]);
+  });
+
+  test.each([' (2023)', ' | Full Episode | Channel'])('appends no text after the episode but closing brackets (%p)', (after) => {
+    expect(detectSeries([`A - Show Ep. 1${after}`, `B - Show Ep. 2${after}`])).toEqual([expect.objectContaining({
+      pattern: '^{title} - Show Ep. {episode}',
+    })]);
+  });
+
+  test.each([
+    [['A - Pt #1', 'B - Pt #2']],
+    [['A - Season #1', 'B - Season #2']],
+    [['A - ep. #1', 'B - ep. #2']],
+  ])('offers no series named only by a marker word (%j)', (titles) => {
+    expect(detectSeries(titles)).toEqual([]);
+  });
+
+  test('offers a series whose name only starts with a marker word', () => {
+    expect(detectSeries(['A - Season Finale Part 1', 'B - Season Finale Part 2'])).toEqual([expect.objectContaining({
+      name: 'Season Finale', pattern: '^{title} - Season Finale Part {episode}',
+    })]);
+  });
+
+  test('does not split at a hyphen inside a word', () => {
+    expect(detectSeries(['Peter Spider-Man Ep. 1', 'Miles Spider-Man Ep. 2'])).toEqual([]);
+  });
+
+  test('needs two different episode titles', () => {
+    expect(detectSeries(['Top*Pilot - Some Show Ep. 1', 'top*pilot - Some Show Ep. 2'])).toEqual([]);
+    expect(detectSeries(['Top*Pilot - Some Show Ep. 1', 'Other - Some Show Ep. 2'])).toEqual([expect.objectContaining({
+      name: 'Some Show', count: 2,
+    })]);
+  });
+
+  test('adds no text after the episode when the titles write it differently', () => {
+    expect(detectSeries(['Pilot - Some Show (Ep. 1)', 'Second - Some Show (Ep. 2) extra'])).toEqual([expect.objectContaining({
+      pattern: '^{title} - Some Show (Ep. {episode}',
+    })]);
+  });
+
+  test('does not offer a title a series before the marker already takes', () => {
+    const titles = ['Recap - Final Life Episode 1', 'Recap - Final Life Episode 2', 'Intro - Final Life Episode 3'];
+    expect(detectSeries(titles).map(({ name, count }) => [name, count])).toEqual([['Recap - Final Life', 2]]);
+  });
+
+  test('keeps the series before the marker when both forms find one name', () => {
+    const titles = ['Some Show Ep. 1', 'Some Show Ep. 2', 'Pilot - Some Show Ep. 3', 'Second - Some Show Ep. 4'];
+    expect(detectSeries(titles)).toEqual([expect.objectContaining({ name: 'Some Show', count: 2, pattern: '^Some Show Ep. {episode}' })]);
+  });
+
+  test('orders both forms together, largest first', () => {
+    const titles = [...FINAL_LIFE, ...BLARK, 'Build Battle #12', 'Build Battle #13'];
+    expect(detectSeries(titles).map(({ name, count }) => [name, count])).toEqual([
+      ['Blark and Son', 6], ['Final Life', 3], ['Build Battle', 2],
+    ]);
+  });
+
+  test('offers nothing for a series name the simple syntax cannot write', () => {
+    expect(detectSeries(['Pilot - Some*Show Ep. 1', 'Second - Some*Show Ep. 2', 'Pilot - {Live} Ep. 1', 'Second - {Live} Ep. 2'])).toEqual([]);
+  });
+
+  test('offers a pattern of up to 500 characters, and none longer', () => {
+    const titlesOf = (name: string) => [`Pilot - ${name} Ep. 1`, `Second - ${name} Ep. 2`];
+    // '^{title} - ' + name + ' Ep. ' + '{episode}'
+    expect(detectSeries(titlesOf('A'.repeat(475))).map((series) => series.pattern.length)).toEqual([500]);
+    expect(detectSeries(titlesOf('A'.repeat(476)))).toEqual([]);
   });
 });

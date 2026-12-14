@@ -159,6 +159,14 @@ Youtarr must be running at the scheduled time; missed occurrences are not replay
   - Set a default location while allowing individual channels to override
   - Explicitly place specific channels in the root directory using "No Subfolder"
 
+### New Channels Start As
+- **Config Key**: `newChannelTvFolder`
+- **Type**: `string`
+- **Default**: `""` (Videos)
+- **Description**: The TV shows folder a channel you add starts in, by its name without `__` (for example `TV Shows`); `""` starts new channels as Videos. The **Add channel** dialog opens with that TV shows folder as the channel's **Subfolder**, and you can still change it there. Set in Settings -> Core -> **Folders** ("New channels start as"), shown once a TV shows folder exists.
+- **Not affected**: channels you already have, playlists, imported subscriptions, channels added through the External API, and manual downloads.
+- **Note**: A value that names no TV shows folder (a deleted folder, a hand edit) counts as Videos. Saving refuses anything but `""` or an existing TV shows folder ("Choose Videos or a TV shows folder for new channels."), and stores the folder's own spelling. While it names a TV shows folder, that folder cannot be deleted.
+
 ### Flat File Structure Default
 - **Config Key**: `defaultSkipVideoFolder`
 - **Type**: `boolean`

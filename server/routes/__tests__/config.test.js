@@ -873,6 +873,61 @@ describe('POST /updateconfig', () => {
     });
   });
 
+  describe('newChannelTvFolder', () => {
+    const NOT_A_TV_FOLDER = 'Choose Videos or a TV shows folder for new channels.';
+
+    beforeEach(() => {
+      libraryLayouts.noteFolder('TV Shows', 'tv');
+      libraryLayouts.noteFolder('Kids', 'videos');
+    });
+    afterEach(() => libraryLayouts.reset());
+
+    test('saves "" (Videos)', async () => {
+      const { app, configModule } = makeApp();
+      configModule._config.newChannelTvFolder = 'TV Shows';
+
+      const res = await supertest(app).post('/updateconfig').send({ newChannelTvFolder: '' });
+
+      expect(res.status).toBe(200);
+      expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ newChannelTvFolder: '' }));
+    });
+
+    test('saves an existing TV shows folder in its own spelling', async () => {
+      const { app, configModule } = makeApp();
+      configModule._config.newChannelTvFolder = '';
+
+      const res = await supertest(app).post('/updateconfig').send({ newChannelTvFolder: ' tv shows ' });
+
+      expect(res.status).toBe(200);
+      expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ newChannelTvFolder: 'TV Shows' }));
+    });
+
+    test.each([
+      ['a Videos folder', 'Kids'],
+      ['an unknown folder', 'Nowhere'],
+      ['a non-string', 42],
+    ])('refuses %s and saves nothing', async (_label, value) => {
+      const { app, configModule } = makeApp();
+      configModule._config.newChannelTvFolder = '';
+
+      const res = await supertest(app).post('/updateconfig').send({ newChannelTvFolder: value });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: NOT_A_TV_FOLDER });
+      expect(configModule.updateConfig).not.toHaveBeenCalled();
+    });
+
+    test('does not judge an unchanged stored value that names no TV shows folder', async () => {
+      const { app, configModule } = makeApp();
+      configModule._config.newChannelTvFolder = 'Gone';
+
+      const res = await supertest(app).post('/updateconfig').send({ newChannelTvFolder: 'Gone', darkModeEnabled: true });
+
+      expect(res.status).toBe(200);
+      expect(configModule.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ newChannelTvFolder: 'Gone' }));
+    });
+  });
+
   describe('download feed settings', () => {
     test('keeps the saved token when the client sends a different one', async () => {
       const { app, configModule } = makeApp();

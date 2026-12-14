@@ -8,6 +8,7 @@ jest.mock('../titleShowDrafts', () => {
 });
 jest.mock('../titleShowStore', () => ({
   assertOwnShows: jest.fn(),
+  folderNamesOf: jest.fn(async () => new Map()),
   assertFolderNamesFree: jest.fn(),
   highWaterMarks: jest.fn(async () => new Map()),
   listTitleShows: jest.fn(async () => []),
@@ -102,7 +103,39 @@ describe('titleShowSaver', () => {
     it('gives every show the channel\'s TV shows folder', async () => {
       planner.planChannel.mockResolvedValue(plan(false));
       const { drafts: normalized } = await saver.prepare({ channel, rawShows });
-      expect([normalized[0].libraryFolder, drafts.normalizeDrafts.mock.calls[0][1]]).toEqual(['TV Shows', { libraryFolder: 'TV Shows' }]);
+      expect([normalized[0].libraryFolder, drafts.normalizeDrafts.mock.calls[0][1].libraryFolder]).toEqual(['TV Shows', 'TV Shows']);
+    });
+
+    describe('folder names', () => {
+      it('plans a new show in a folder that starts with the channel\'s name (what the preview answers)', async () => {
+        planner.planChannel.mockResolvedValue(plan(false));
+        await saver.prepare({ channel, rawShows });
+        expect(planner.planChannel.mock.calls[0][0].drafts[0].folderName).toBe('BEYBLADE Official - Beyblade');
+      });
+
+      it.each([
+        [{ title: null, uploader: 'Beyblade Uploads', folder_name: 'BB' }, 'Beyblade Uploads - Beyblade'],
+        [{ title: null, uploader: null, folder_name: 'BB Folder' }, 'BB Folder - Beyblade'],
+        [{ title: null, uploader: null, folder_name: null }, 'Beyblade'],
+      ])('takes the channel\'s name as its own show carries it (%p)', async (names, expected) => {
+        planner.planChannel.mockResolvedValue(plan(false));
+        const { drafts: normalized } = await saver.prepare({ channel: { ...channel, ...names }, rawShows });
+        expect(normalized[0].folderName).toBe(expected);
+      });
+
+      it.each([undefined, ''])('keeps an existing show\'s stored folder when its draft has no folder name (%p), so nothing moves', async (folderName) => {
+        store.folderNamesOf.mockResolvedValue(new Map([[3, 'Beyblade Classic']]));
+        planner.planChannel.mockResolvedValue(plan(false));
+        await saver.prepare({ channel, rawShows: [{ ...showThree[0], folderName }] });
+        expect(store.folderNamesOf).toHaveBeenCalledWith({ channelId: CHANNEL_ID, ids: [3] });
+        expect(planner.planChannel.mock.calls[0][0].drafts[0].folderName).toBe('Beyblade Classic');
+      });
+
+      it('reads no stored folder for drafts that type theirs', async () => {
+        planner.planChannel.mockResolvedValue(plan(false));
+        await saver.prepare({ channel, rawShows: [{ ...showThree[0], folderName: 'Beyblade Classic' }] });
+        expect(store.folderNamesOf).not.toHaveBeenCalled();
+      });
     });
 
     it('refuses a channel that is not a TV show before reading its shows', async () => {

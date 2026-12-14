@@ -287,6 +287,10 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
    *                     existing:
    *                       type: boolean
    *                       description: true when the channel row already existed in the database
+   *                     start_tv_folder:
+   *                       type: string
+   *                       nullable: true
+   *                       description: The TV shows folder the Add channel dialog preselects (the newChannelTvFolder setting), or null. Set only for an unsubscribed channel that made no folder choice of its own, saves no MP3 and has no downloads.
    *       400:
    *         description: URL is missing or is not a YouTube URL
    *       403:
@@ -311,7 +315,7 @@ module.exports = function createChannelRoutes({ verifyToken, channelModule, arch
 
     try {
       req.log.info({ url }, 'Adding channel info');
-      let channelInfo = await channelModule.getChannelInfo(url, false);
+      let channelInfo = await channelModule.getChannelInfo(url, false, false, {}, { withStartTvFolder: true });
       channelInfo.channel_id = channelInfo.id;
       logger.info('addchannelinfo returning result');
       res.json({ status: 'success', channelInfo: channelInfo });

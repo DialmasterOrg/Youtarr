@@ -107,7 +107,7 @@ A channel saved as a TV show is a show folder inside a TV shows folder, with a s
     |   `-- Season 2026/
     |       |-- S2026E09281530 - Title [id].mp4    # Season = upload year, episode = upload month, day, hour, minute (UTC)
     |       `-- S2026E09281530 - Title [id].nfo    # Episode metadata
-    `-- Hermitcraft/                               # A show inside the Grian channel
+    `-- Grian - Hermitcraft/                       # A show inside the Grian channel
         |-- tvshow.nfo                             # Show metadata and season names
         |-- poster.jpg                             # Made from an episode's thumbnail
         |-- Season 10/
@@ -120,6 +120,7 @@ A channel saved as a TV show is a show folder inside a TV shows folder, with a s
 
 - Episodes sit directly in their season folder, as `SNNENN - <title> [id].<ext>`, with season and episode numbers of at least two digits (`S01E05`, `S01E100`; `Season 00` for season 0). A show numbered by upload year or upload time uses the year as its season (`Season 2026`) and, for upload-time episodes, the same eight-digit episode numbers as the channel's own show.
 - The title in an episode's file name is the episode title the show's pattern takes from the video title, else the whole video title, cut to 64 bytes.
+- A show inside a channel gets the folder `<channel> - <show>` unless you type a folder name for it (see [Add a show](USAGE_GUIDE.md#add-a-show)).
 - `season.nfo` is written only for a season you named; the names are also in the show's `tvshow.nfo`.
 - Videos that no show takes stay in the channel's own show.
 

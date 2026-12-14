@@ -20,7 +20,7 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    * /api/subfolders:
    *   get:
    *     summary: List subfolders with usage
-   *     description: Returns every known subfolder with where it is used (subscribed channels, followed playlists, global default, Plex mapping, files on disk) and whether it can be deleted.
+   *     description: Returns every known subfolder with where it is used (subscribed channels, followed playlists, global default, the TV shows folder new channels start in, Plex mapping, files on disk) and whether it can be deleted.
    *     tags: [Subfolders]
    *     responses:
    *       200: { description: List of subfolders with usage metadata and layout (videos or tv) }
@@ -105,7 +105,8 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    *     summary: Delete a subfolder
    *     description: >
    *       Deletes a subfolder only when no subscribed channel or followed playlist uses it, it is not the
-   *       global default, and it holds no files on disk and no videos on record. Unsubscribed channels and
+   *       global default nor the TV shows folder new channels start in (newChannelTvFolder), and it holds
+   *       no files on disk and no videos on record. Unsubscribed channels and
    *       unfollowed playlists that use it are set back to the default folder (their active TV shows in it
    *       are retired) in the same transaction as the removal, and its Plex library mapping is removed.
    *       A folder known only from a Plex mapping is deleted the same way (there is no registry row to remove).
@@ -155,7 +156,7 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    *       400: { description: Invalid name }
    *       404: { description: "Not found: not registered, not in a Plex mapping, and not the default folder" }
    *       409:
-   *         description: "Blocked, also when a channel or playlist started using the folder during the delete (nothing is changed), and always while a move of downloaded files runs (then the body is error and code REORGANIZE_RUNNING, with no blockers). error is the first reason; blockers names every one (code channels, playlists, default or files; channels and playlists list at most 20 items, files lists the first-level folders of the videos on record and the untracked entries on disk)"
+   *         description: "Blocked, also when a channel or playlist started using the folder during the delete (nothing is changed), and always while a move of downloaded files runs (then the body is error and code REORGANIZE_RUNNING, with no blockers). error is the first reason; blockers names every one (code channels, playlists, default, newChannels or files; channels and playlists list at most 20 items, files lists the first-level folders of the videos on record and the untracked entries on disk)"
    *         content:
    *           application/json:
    *             schema:
@@ -167,7 +168,7 @@ function createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts })
    *                   items:
    *                     type: object
    *                     properties:
-   *                       code: { type: string, enum: [channels, playlists, default, files] }
+   *                       code: { type: string, enum: [channels, playlists, default, newChannels, files] }
    *                       count: { type: integer }
    *                       items: { type: array, items: { type: object } }
    *                       untracked: { type: array, items: { type: string } }

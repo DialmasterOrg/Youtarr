@@ -38,6 +38,11 @@ describe('folderText', () => {
     expect(deleteReasons(f('A', { deleteBlockers: [{ code: 'files' }] }))).toEqual(['it still holds files on disk']);
   });
 
+  test('delete reasons name the folder new channels start in, after the default folder', () => {
+    expect(deleteReasons(f('A', { deleteBlockers: [{ code: 'default' }, { code: 'newChannels' }] })))
+      .toEqual(["it's the default folder", 'new channels start in it']);
+  });
+
   test('counts a TV channel\'s shows, and says nothing for none', () => {
     expect(showsCount(1)).toBe('1 show');
     expect(showsCount(2)).toBe('2 shows');

@@ -37,6 +37,39 @@ describe('useTitleShowPreview', () => {
     );
   });
 
+  test('asks for every unmatched title only when told', async () => {
+    renderHook(() => useTitleShowPreview('UC1', 'token', SHOWS, { suggestionTitles: true }));
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+      '/api/channels/UC1/tv/preview', { shows: SHOWS, overrides: [], suggestionTitles: true }, { headers: { 'x-access-token': 'token' } }
+    ));
+  });
+
+  test('asks again when the ask for the titles changes, and the older preview is not current', async () => {
+    const { result, rerender } = renderHook(({ titles }: { titles: boolean }) => useTitleShowPreview('UC1', 'token', SHOWS, { suggestionTitles: titles }), {
+      initialProps: { titles: true },
+    });
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await waitFor(() => expect(result.current.current).toBe(true));
+    rerender({ titles: false });
+    expect(result.current.current).toBe(false);
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await waitFor(() => expect(result.current.current).toBe(true));
+    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(axios.post.mock.calls[1][1]).toEqual({ shows: SHOWS, overrides: [] });
+  });
+
+  test('asks nothing again while the drafts and the ask for the titles stay the same', async () => {
+    const { result, rerender } = renderHook(({ shows }: { shows: TitleShowDraft[] }) => useTitleShowPreview('UC1', 'token', shows, { suggestionTitles: true }), {
+      initialProps: { shows: SHOWS },
+    });
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await waitFor(() => expect(result.current.current).toBe(true));
+    rerender({ shows: JSON.parse(JSON.stringify(SHOWS)) });
+    act(() => { jest.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
   test('waits for the drafts to settle before asking again', async () => {
     const { result, rerender } = renderHook(({ shows }: { shows: TitleShowDraft[] }) => useTitleShowPreview('UC1', 'token', shows), {
       initialProps: { shows: SHOWS },

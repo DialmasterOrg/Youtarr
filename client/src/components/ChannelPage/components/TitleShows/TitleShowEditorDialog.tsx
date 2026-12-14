@@ -26,7 +26,7 @@ import SeriesSuggestionChips from './SeriesSuggestionChips';
 import TitleShowMoreOptions from './TitleShowMoreOptions';
 import TitleShowPreviewTabs from './TitleShowPreviewTabs';
 import { usePatternInsert } from './usePatternInsert';
-import { useSeriesSuggestions } from './useSeriesSuggestions';
+import { suggestionTitlesOf, useSeriesPick, useSeriesSuggestions } from './useSeriesSuggestions';
 import { EMPTY_PATTERN, posterNeedsEpisode, TitleShowForm, useTitleShowForm } from './useTitleShowForm';
 
 const PATTERNS_HEADING = 'Title patterns';
@@ -36,6 +36,8 @@ const ADD_PATTERN = 'Add another pattern';
 const ADD_PATTERN_INFO = 'For a series whose titles are written in more than one way. Each pattern has its own Season and '
   + 'Episode settings, and they are tried in order. To add another show, save this one first.';
 const SAVE_FAILED_MESSAGE = 'Failed to save the show';
+const NEW_FOLDER_PLACEHOLDER = 'The channel\'s name, then the show\'s name';
+const NEW_FOLDER_HELPER = 'Starts with the channel\'s name, so shows of two channels never share a folder.';
 
 export interface TitleShowEditorDialogProps {
   open: boolean;
@@ -103,16 +105,17 @@ function TitleShowEditorDialog({
     : [...drafts, previewDraft]), [drafts, previewDraft, show]);
   // A new show's series suggestions read the titles the other shows leave, until its own preview can say it;
   // the other shows' preview only while it is for them as they are (a show just saved took its titles).
-  const others = useTitleShowPreview(channelId, token, drafts, { enabled: open && !show });
-  const { preview, loading, error, current } = useTitleShowPreview(channelId, token, previewShows, { enabled: open && classifiable });
+  // Both ask for every unmatched title (not only the 500 listed), the show's own only while the suggestions
+  // can show: the ask is part of a request that happens anyway, so it adds none.
+  const seriesPick = useSeriesPick(form, update, setPattern);
+  const others = useTitleShowPreview(channelId, token, drafts, { enabled: open && !show, suggestionTitles: !show });
+  const { preview, loading, error, current } = useTitleShowPreview(channelId, token, previewShows, {
+    enabled: open && classifiable, suggestionTitles: !show && seriesPick.untouched,
+  });
   const titlesFrom = show ? null : (classifiable && preview) || (others.current ? others.preview : null);
-  // The server lists at most 500 of the titles no show takes: past that, counts are lower bounds.
-  const titles = useMemo(() => (titlesFrom ? {
-    titles: titlesFrom.unmatched.videos.map((video) => video.title),
-    cut: titlesFrom.unmatched.count > titlesFrom.unmatched.videos.length,
-  } : null), [titlesFrom]);
+  const titles = useMemo(() => (titlesFrom ? suggestionTitlesOf(titlesFrom.unmatched) : null), [titlesFrom]);
   const showNames = useMemo(() => drafts.map((entry) => entry.name), [drafts]);
-  const series = useSeriesSuggestions(titles, showNames, form, update, setPattern);
+  const series = useSeriesSuggestions(titles, showNames, seriesPick);
   const insertion = usePatternInsert(open, form.patterns, setPattern);
   // Reading lines come from the last preview, dimmed while the next is on its way, but none after a refusal
   // (the hook keeps its error until a preview succeeds) and none after a pattern was removed or moved
@@ -121,9 +124,13 @@ function TitleShowEditorDialog({
   if (reordered && current) setReordered(false);
   const readingPreview = error || (reordered && !current) ? null : preview;
   const compiled = preview?.compiled.find((entry) => entry.key === showKey)?.patterns ?? [];
-  // The server's own folder name for this draft (it replaces characters a folder can't hold), else the typed one.
+  // The server's own folder name for this draft (it replaces characters a folder can't hold, and gives a new
+  // show without a typed name its default), else the typed one, else an existing show's stored one. A new
+  // show's default comes only from a current preview: the naming rule is the server's.
   const previewFolder = current ? preview?.shows.find((entry) => entry.key === showKey)?.folderName : undefined;
-  const folderName = previewFolder || form.folderName.trim() || form.name.trim();
+  const typedFolder = form.folderName.trim();
+  const folderName = previewFolder || typedFolder || show?.folderName || '';
+  const folderPlaceholder = show ? show.folderName : previewFolder || NEW_FOLDER_PLACEHOLDER;
 
   const movePattern = (from: number, to: number) => {
     const patterns = [...form.patterns];
@@ -177,9 +184,10 @@ function TitleShowEditorDialog({
               />
               <TextField
                 label="Folder name" size="small" shrinkLabel className="min-w-[220px] flex-1" value={form.folderName}
-                placeholder="Same as the name" onChange={(event) => update({ folderName: event.target.value })}
+                placeholder={folderPlaceholder} onChange={(event) => update({ folderName: event.target.value })}
               />
             </Box>
+            {!show && !typedFolder && <Typography variant="caption" color="text.secondary">{NEW_FOLDER_HELPER}</Typography>}
             {folderName && (
               <Typography variant="caption" color="text.secondary">{`Episodes are saved in __${tvFolder}/${folderName}/.`}</Typography>
             )}

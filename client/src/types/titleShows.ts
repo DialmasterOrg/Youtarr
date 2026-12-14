@@ -174,7 +174,12 @@ export interface TitleShowPreview {
   duplicates: PreviewDuplicate[];
   gaps: PreviewGap[];
   unsupported: PreviewUnsupported[];
-  unmatched: { count: number; videos: Array<{ youtubeId: string; title: string; downloaded: boolean }> };
+  unmatched: {
+    count: number;
+    videos: Array<{ youtubeId: string; title: string; downloaded: boolean }>;
+    /** Every unmatched video's title (up to 20000), only when the preview asked for suggestionTitles */
+    titles?: string[];
+  };
   changes: PreviewChange[];
   changeCount: number;
   /** Downloads outside the downloads folder: their files stay where they are */

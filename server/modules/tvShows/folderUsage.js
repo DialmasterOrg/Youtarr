@@ -14,6 +14,7 @@ const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('../filesystem/consta
 const { resolveEffectiveSubfolder } = require('../filesystem/pathBuilder');
 const { readMappings, mappingOf } = require('../mediaServers/plexMappingEntries');
 const { folderKey } = require('./constants');
+const { isNewChannelStartFolder } = require('./folderChoice');
 const { countVideosByFolder } = require('./folderVideos');
 
 /**
@@ -61,6 +62,7 @@ function usageFields(folder, data) {
       channels: channelsChosen,
       playlists: data.playlists.filter((playlist) => choosesFolder(playlist.default_sub_folder, key)).length,
       isDefault: folder.isDefault,
+      isNewChannelStart: isNewChannelStartFolder(folder.name),
       hasFiles: folder.hasFiles,
       fileCount: data.videoCounts.get(key) || 0,
     })

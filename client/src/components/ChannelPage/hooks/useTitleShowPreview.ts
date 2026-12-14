@@ -27,15 +27,21 @@ export function useTitleShowPreview(
   channelId: string | undefined,
   token: string | null,
   shows: TitleShowDraft[],
-  { enabled = true, overrides = NO_OVERRIDES }: { enabled?: boolean; overrides?: EpisodeOverride[] } = {}
+  {
+    enabled = true, overrides = NO_OVERRIDES, suggestionTitles = false,
+  }: { enabled?: boolean; overrides?: EpisodeOverride[]; suggestionTitles?: boolean } = {}
 ): UseTitleShowPreviewResult {
   const [preview, setPreview] = useState<TitleShowPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewedBody, setPreviewedBody] = useState<string | null>(null);
   const requestSeq = useRef(0);
-  // The drafts as a value, so a new array with the same content asks nothing.
-  const body = useMemo(() => JSON.stringify({ shows, overrides }), [shows, overrides]);
+  // The drafts as a value, so a new array with the same content asks nothing. The ask for every unmatched
+  // title (series suggestions) is part of it, so an answer without them is not current for an ask with them.
+  const body = useMemo(
+    () => JSON.stringify(suggestionTitles ? { shows, overrides, suggestionTitles } : { shows, overrides }),
+    [shows, overrides, suggestionTitles],
+  );
 
   useEffect(() => {
     if (!enabled || !token || !channelId) {

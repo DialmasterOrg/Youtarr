@@ -350,6 +350,22 @@ describe('title show routes', () => {
       expect(titleShowService.preview).toHaveBeenCalledWith(channel, { shows, overrides: [] });
     });
 
+    test('passes the ask for the suggestion titles on', async () => {
+      await api('post', `/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: [], suggestionTitles: true });
+      expect(titleShowService.preview).toHaveBeenCalledWith(channel, { shows: [], overrides: [], suggestionTitles: true });
+    });
+
+    test('passes nothing for the suggestion titles when not asked', async () => {
+      await api('post', `/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: [], suggestionTitles: false });
+      expect(titleShowService.preview.mock.calls[0][1]).toStrictEqual({ shows: [], overrides: [] });
+    });
+
+    test.each(['yes', 1, null])('refuses suggestionTitles %j', async (suggestionTitles) => {
+      const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/preview`).send({ shows: [], suggestionTitles });
+      expect([res.status, res.body]).toEqual([400, { error: 'suggestionTitles must be true or false' }]);
+      expect(titleShowService.preview).not.toHaveBeenCalled();
+    });
+
     test.each([[{ shows: 'x' }], [{ shows: [], overrides: {} }], [{}]])('refuses %j', async (body) => {
       const res = await api('post', `/api/channels/${CHANNEL_ID}/tv/preview`).send(body);
       expect([res.status, res.body]).toEqual([400, { error: 'shows and overrides must be lists' }]);

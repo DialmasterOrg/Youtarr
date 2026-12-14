@@ -5,27 +5,30 @@
  * subscribed channels and followed playlists count; the delete resets the
  * others to the default folder.
  *
- * @typedef {{channels: number, playlists: number, isDefault: boolean, hasFiles: boolean,
- *   fileCount: number}} FolderUsage
+ * @typedef {{channels: number, playlists: number, isDefault: boolean, isNewChannelStart?: boolean,
+ *   hasFiles: boolean, fileCount: number}} FolderUsage
  */
 
 const BLOCK_REASONS = {
   channels: (usage) => `Subfolder is in use by ${usage.channels} channel(s)`,
   playlists: (usage) => `Subfolder is in use by ${usage.playlists} playlist(s)`,
   default: () => 'Subfolder is the global default and cannot be deleted',
+  newChannels: () => 'Subfolder is where new channels start as TV shows and cannot be deleted',
   files: () => 'Subfolder still contains downloaded files and cannot be deleted',
 };
 
 /**
  * @param {FolderUsage} usage - fileCount is the videos on record in the folder;
- *   hasFiles is what the directory holds, which reads empty on an unmounted share
- * @returns {Array<{code: 'channels'|'playlists'|'default'|'files', count?: number}>}
+ *   hasFiles is what the directory holds, which reads empty on an unmounted share;
+ *   isNewChannelStart: the newChannelTvFolder setting names this folder
+ * @returns {Array<{code: 'channels'|'playlists'|'default'|'newChannels'|'files', count?: number}>}
  */
-function deletionBlockers({ channels, playlists, isDefault, hasFiles, fileCount }) {
+function deletionBlockers({ channels, playlists, isDefault, isNewChannelStart, hasFiles, fileCount }) {
   const blockers = [];
   if (channels > 0) blockers.push({ code: 'channels', count: channels });
   if (playlists > 0) blockers.push({ code: 'playlists', count: playlists });
   if (isDefault) blockers.push({ code: 'default' });
+  if (isNewChannelStart) blockers.push({ code: 'newChannels' });
   if (hasFiles || fileCount > 0) blockers.push({ code: 'files', count: fileCount || 0 });
   return blockers;
 }

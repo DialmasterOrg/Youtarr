@@ -39,6 +39,7 @@ function deleteSummary(name: string, result: DeleteFolderResult): string {
 function usageChips(usage: SubfolderUsage): Array<{ label: string; color: ChipColor }> {
   const chips: Array<{ label: string; color: ChipColor }> = [];
   if (usage.isDefault) chips.push({ label: 'Default', color: 'primary' });
+  if (usage.isNewChannelStart) chips.push({ label: 'New channels start here', color: 'primary' });
   if (usage.plexMapped) chips.push({ label: 'Plex library', color: 'info' });
   if (usage.channels > 0) {
     chips.push({ label: `${usage.channels} channel${usage.channels === 1 ? '' : 's'}`, color: 'default' });

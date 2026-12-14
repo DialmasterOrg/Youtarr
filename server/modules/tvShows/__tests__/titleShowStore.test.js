@@ -476,9 +476,64 @@ describe('titleShowStore', () => {
       await expect(store.assertFolderNamesFree({ channelTitle: 'x', channelId: CHANNEL_ID, drafts })).rejects.toMatchObject({ status: 409 });
     });
 
+    it('suggests the name with the channel id when the show\'s name already starts with the channel\'s', async () => {
+      models.TvShow.findAll.mockResolvedValue([{ id: 2, name: 'Grian', folder_name: 'Grian', library_folder: 'TV Shows', channel_id: CHANNEL_ID, kind: 'channel', retired_at: null }]);
+      const drafts = [draft('new:0', { name: 'Grian', folderName: 'Grian' })];
+      await expect(store.assertFolderNamesFree({ channelTitle: 'Grian', channelId: CHANNEL_ID, drafts }))
+        .rejects.toMatchObject({ status: 409, details: { suggestion: `Grian (${CHANNEL_ID})` } });
+    });
+
+    it('suggests the name with the channel when the channel\'s name only starts a longer word of it', async () => {
+      models.TvShow.findAll.mockResolvedValue([{ id: 2, name: 'Grianland', folder_name: 'Grianland', library_folder: 'TV Shows', channel_id: 'UCother', kind: 'title', retired_at: null }]);
+      const drafts = [draft('new:0', { name: 'Grianland', folderName: 'Grianland' })];
+      await expect(store.assertFolderNamesFree({ channelTitle: 'Grian', channelId: CHANNEL_ID, drafts }))
+        .rejects.toMatchObject({ status: 409, details: { suggestion: 'Grianland (Grian)' } });
+    });
+
+    it('suggests the name with the channel id when the name with the channel is taken too', async () => {
+      models.TvShow.findAll.mockResolvedValue([
+        { id: 2, name: 'Hermitcraft', folder_name: 'Grian - Hermitcraft', library_folder: 'TV Shows', channel_id: 'UCother', kind: 'title', retired_at: null },
+        { id: 5, name: 'Hermitcraft', folder_name: 'hermitcraft (grian)', library_folder: 'TV Shows', channel_id: 'UCthird', kind: 'title', retired_at: null },
+      ]);
+      const drafts = [draft('new:0', { name: 'Hermitcraft', folderName: 'Grian - Hermitcraft' })];
+      await expect(store.assertFolderNamesFree({ channelTitle: 'Grian', channelId: CHANNEL_ID, drafts }))
+        .rejects.toMatchObject({ status: 409, details: { suggestion: `Hermitcraft (${CHANNEL_ID})` } });
+    });
+
+    it('suggests the name with the channel for a default folder another channel of that name uses', async () => {
+      models.TvShow.findAll.mockResolvedValue([{ id: 2, name: 'Hermitcraft', folder_name: 'Grian - Hermitcraft', library_folder: 'TV Shows', channel_id: 'UCother', kind: 'title', retired_at: null }]);
+      const drafts = [draft('new:0', { name: 'Hermitcraft', folderName: 'Grian - Hermitcraft' })];
+      await expect(store.assertFolderNamesFree({ channelTitle: 'Grian', channelId: CHANNEL_ID, drafts }))
+        .rejects.toMatchObject({ status: 409, details: { suggestion: 'Hermitcraft (Grian)' } });
+    });
+
+    it('lets two channels each add a show of one name', async () => {
+      const { normalizeDrafts } = require('../titleShowDrafts');
+      const raw = [{ name: 'Hermitcraft', patterns: [{ text: 'Hermitcraft {episode}', kind: 'simple', seasonSource: 'fixed', seasonFixed: 1, episodeSource: 'title' }] }];
+      const [grian] = normalizeDrafts(raw, { libraryFolder: 'TV Shows', channelName: 'Grian' });
+      models.TvShow.findAll.mockResolvedValue([{ id: 2, name: 'Hermitcraft', folder_name: grian.folderName, library_folder: 'TV Shows', channel_id: 'UCgrian', kind: 'title', retired_at: null }]);
+      const mumbo = normalizeDrafts(raw, { libraryFolder: 'TV Shows', channelName: 'Mumbo Jumbo' });
+      await expect(store.assertFolderNamesFree({ channelTitle: 'Mumbo Jumbo', channelId: CHANNEL_ID, drafts: mumbo })).resolves.toBeUndefined();
+    });
+
     it('lets a show keep its own folder', async () => {
       models.TvShow.findAll.mockResolvedValue([{ id: 3, name: 'Beyblade', folder_name: 'Beyblade', library_folder: 'TV Shows', channel_id: CHANNEL_ID, kind: 'title', retired_at: null }]);
       await expect(store.assertFolderNamesFree({ channelTitle: 'x', channelId: CHANNEL_ID, drafts: [draft('title:3')] })).resolves.toBeUndefined();
+    });
+  });
+
+  describe('folderNamesOf', () => {
+    it('reads the stored folders of the channel\'s title shows, retired ones included', async () => {
+      models.TvShow.findAll.mockResolvedValue([{ id: 4, folder_name: 'Beyblade Classic' }]);
+      await expect(store.folderNamesOf({ channelId: CHANNEL_ID, ids: [4, 9] })).resolves.toEqual(new Map([[4, 'Beyblade Classic']]));
+      expect(models.TvShow.findAll).toHaveBeenCalledWith({
+        where: { channel_id: CHANNEL_ID, kind: 'title', id: [4, 9] }, attributes: ['id', 'folder_name'],
+      });
+    });
+
+    it('reads nothing without ids', async () => {
+      await expect(store.folderNamesOf({ channelId: CHANNEL_ID, ids: [] })).resolves.toEqual(new Map());
+      expect(models.TvShow.findAll).not.toHaveBeenCalled();
     });
   });
 

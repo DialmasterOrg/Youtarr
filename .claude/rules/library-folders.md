@@ -70,6 +70,10 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - `create` refuses a TV folder while `downloadsFolderBlock` reports the downloads folder unavailable: an unmounted share lists as empty, and a `__folder` on its bare mount point would hide that from the wrong-mount guards.
 - `create` uses `downloadsFolderBlock`, not `checkLibraryAvailable`, which fails new installs and every empty `__folder`: it would block the first TV folder on every install.
 - A new install over an empty downloads folder defaults to `Videos`; `config.example.json` keeps `""` because `mergeWithTemplate` copies missing keys into existing configs.
+- "New channels start as" (`newChannelTvFolder`) is only a preselect the server decides (`newChannelStart`) and the Add channel dialog shows; nothing applies it on the server, because a channel with downloads would be refused on subscribe.
+- It runs no query while the setting is off, names no TV shows folder, or none exists: `folderChoice.newChannelStartFolder` reads the layout cache, and only then `channelHasDownloads` asks the database.
+- A stored `newChannelTvFolder` naming no TV shows folder (deleted, hand-edited) counts as off everywhere, so a deleted folder never turns into a preselect or a delete blocker.
+- A failing start-folder lookup answers `start_tv_folder: null` with a warning instead of failing `/addchannelinfo`: losing a preselect must never cost the channel lookup.
 - Route files get tvShows modules by injection or the submodule file, never the aggregator: wiring tests mock modules by hand. `server.js` requires the aggregator, mocked through `mockTvShowsModules()` in `testUtils.js`.
 - `SubfolderAutocomplete` shows an unavailable option disabled with its reason, never hides it. The reason stays out of the closed picker through `Select`'s `renderValue`, because Radix copies the selected item's content into the trigger.
 
@@ -92,7 +96,7 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - The Plex TV row asks for Use season titles because Plex (1.43.4, Plex NFO Series agent) shows Youtarr's season names only with it on, and for a show it knows only after Refresh Metadata; Jellyfin and Emby need nothing.
 - A Videos folder's directory is created by its first download, not by the page: the orphan sweep removes an empty one.
 - `GET /api/subfolders` (`getUsage`) never scans videos, so its `deletable` can be optimistic; the delete itself decides.
-- Delete blockers: subscribed channels, followed playlists, the default folder, and files (on disk, or videos on record, since an unmounted share reads empty).
+- Delete blockers: subscribed channels, followed playlists, the default folder, the TV shows folder new channels start in (`newChannels`), and files (on disk, or videos on record, since an unmounted share reads empty).
 - A delete resets unsubscribed channels and unfollowed playlists to the default folder and retires those channels' own shows, in one transaction with the row's removal. Their title shows stay active: resting, they place nothing.
 - The delete re-counts channels and playlists naming the folder inside its transaction and rolls back with 409 when any remain.
 - A Plex mapping never blocks a folder's delete: the delete removes the folder's mapping entry.

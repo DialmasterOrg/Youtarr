@@ -10,6 +10,10 @@ const { computeGaps } = require('./titleNumbering');
 const { STATUS: ROW_STATUS, SOURCE } = require('./constants');
 
 const DEFAULT_LIST_LIMIT = 500;
+// The editor's series suggestions read the title of every unmatched video, not
+// only the listed ones (a channel's series can sit anywhere in its list). The
+// cap bounds the answer for a channel of huge size: 20000 titles are about 1 MB.
+const MAX_SUGGESTION_TITLES = 20000;
 const DOWNLOAD_STATE = Object.freeze({ DOWNLOADED: 'downloaded', QUEUED: 'queued', NOT_DOWNLOADED: 'not_downloaded' });
 
 function codeOf(row) {
@@ -28,8 +32,10 @@ function sameOutcome(a, b) {
  * @param {Array<Object>} options.videos - Every known video of the channel (loadChannelState)
  * @param {(youtubeId: string) => boolean} [options.isQueued]
  * @param {number} [options.listLimit] - Longest list per tab; counts stay complete
+ * @param {boolean} [options.suggestionTitles] - Also answer unmatched.titles: every unmatched video's title,
+ *   up to MAX_SUGGESTION_TITLES
  */
-function summarizePlan(plan, { videos, isQueued = () => false, listLimit = DEFAULT_LIST_LIMIT }) {
+function summarizePlan(plan, { videos, isQueued = () => false, listLimit = DEFAULT_LIST_LIMIT, suggestionTitles = false }) {
   const titles = new Map(videos.map((video) => [video.youtubeId, video.title]));
   const downloaded = new Set(videos.filter((video) => video.downloaded).map((video) => video.youtubeId));
   const draftsByKey = new Map(plan.drafts.map((draft) => [draft.key, draft]));
@@ -136,6 +142,7 @@ function summarizePlan(plan, { videos, isQueued = () => false, listLimit = DEFAU
     unmatched: {
       count: unmatched.length,
       videos: unmatched.slice(0, listLimit).map((video) => ({ youtubeId: video.youtubeId, title: video.title, downloaded: video.downloaded })),
+      ...(suggestionTitles ? { titles: unmatched.slice(0, MAX_SUGGESTION_TITLES).map((video) => video.title || '') } : {}),
     },
     changes: changes.slice(0, listLimit),
     changeCount: changes.length,
@@ -149,5 +156,6 @@ function summarizePlan(plan, { videos, isQueued = () => false, listLimit = DEFAU
 
 module.exports = {
   DOWNLOAD_STATE,
+  MAX_SUGGESTION_TITLES,
   summarizePlan
 };

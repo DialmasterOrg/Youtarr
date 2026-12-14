@@ -15,6 +15,7 @@ paths:
   - "server/modules/tvShows/titleEpisodeAssigner.js"
   - "server/modules/tvShows/titleShowService.js"
   - "server/modules/tvShows/titleShowQueries.js"
+  - "server/modules/tvShows/showFolderNames.js"
   - "server/modules/tvShows/showPoster.js"
   - "server/modules/tvShows/posterChoice.js"
   - "server/modules/tvShows/posterEpisodes.js"
@@ -48,6 +49,9 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - Only a channel whose own folder is a TV shows folder may change its title shows (409 `NOT_A_TV_CHANNEL`, before drafts are normalized): a show's folder is the channel's TV shows folder, and a Videos channel would write `library_folder: ''`.
 - Drafts ignore their own `libraryFolder`, and `followChannel` repoints the channel's title shows, retired ones included, when the channel takes another TV shows folder, so a show never sits outside its channel's library.
 - `followChannel` also rewrites a `library_folder` that differs from the target only in case or accents: the database folds both, but on a case-sensitive filesystem the old spelling is a second directory.
+- A new title show without a typed folder gets `<channel> - <show>` from `defaultShowFolderName`, decided only on the server (the client shows the preview's answer): two channels' series of one name collided in one folder.
+- A draft with an id and no typed folder keeps its stored folder (`folderNamesOf`), so clearing the field never renames the show or moves its files.
+- The default must stay a fixed point of the typed path (trim, then `sanitizeShowFolderName`): otherwise the next save, which sends the folder as typed, would rename the show and move its files.
 - A restored show goes back to its stored `position` (capped at the list's end), not last: order decides which show takes a title, and a removal keeps the position on the retired row.
 - A channel saved as Videos keeps its title shows resting: placement, the show-only switch, `classifyNew` and planned episodes all check `channelTvFolder` first, so they place, filter and classify nothing, and the numbers survive a return to TV.
 - Every title show hook checks `hasTvFolders()`, `channelTvFolder` or `hasActiveShows` before any query or Python (the `/getchannels` and folder detail counts ask only for channels `hasActiveShows` names), so an install without title shows pays only the next bullet's reads.
@@ -66,7 +70,9 @@ A title show (`tv_shows.kind = 'title'`) is a series inside one TV channel, numb
 - The video dialog's owner for a video with no classification or stored owner is its uploader's `channels` row, else the one `channels` row listing it; with two listers it answers none, as moves do.
 - A classification error stores no text, and the API answers `message: null`: Python's message can carry container paths. The client shows its own fixed sentence.
 - A new show's editor asks one extra preview, of the channel's other shows, per opening and once after each Save and add another, never for an edit: it counts against the classification limiter, so it must never follow typing.
-- Series suggestions read only the unmatched titles of that preview, or of the new show's own preview, so a title another show takes is never offered; a series named like an existing show is dropped, since its folder is taken.
+- Series suggestions read only the unmatched titles of that preview, or of the new show's own preview, so a title another show takes is never offered; a series named like one of the channel's shows is dropped, since the channel has that show. A folder taken elsewhere only the server knows: the preview and the save refuse it.
+- Suggestions read `unmatched.titles`, which the preview sends only when asked (`suggestionTitles`, up to 20000), and only a new show's editor asks, its own preview only until a hand edit hides the chips: the listed 500 missed whole series on big channels, and typing must not fetch every title.
+- Series named first are detected first, unchanged; the series-named-last pass reads only titles no suggestion took and loses a name clash, so adding it never changes an existing suggestion and a title joins at most one.
 - A pattern's reading counts only listed episodes carrying its own `patternIndex` (hand-assigned ones have -1; duplicates and unsupported titles are no episodes), and only from a preview without an error, else a refused pattern keeps a stale count.
 - A show keeps at least one pattern: the server refuses an empty list, so the client never removes a show's last pattern.
 

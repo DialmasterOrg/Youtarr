@@ -335,20 +335,24 @@ function createTvTitleShowRoutes({ verifyToken, titleShowService, models }) {
    *             properties:
    *               shows: { type: array, maxItems: 50, items: { type: object }, description: 'Draft shows as for adding one; existing shows carry their id. A poster choice is checked but changes nothing in the preview' }
    *               overrides: { type: array, maxItems: 100, items: { type: object } }
+   *               suggestionTitles: { type: boolean, description: 'When true, unmatched also carries titles: the title of every unmatched video as a string, in the list''s order, up to 20000 (unmatched.videos stays capped). For series suggestions' }
    *     responses:
    *       200: { description: The preview }
-   *       400: { description: 'Invalid show or pattern, or a pattern check that took too long' }
+   *       400: { description: 'Invalid show or pattern, a pattern check that took too long, or a suggestionTitles that is not a boolean' }
    *       404: { description: Channel not found }
    *       409: { description: 'A show''s folder is taken, or the channel is not a TV show (code NOT_A_TV_CHANNEL)' }
    *       429: { description: Too many requests }
    *       500: { description: Failed to preview the shows }
    */
   router.post('/api/channels/:channelId/tv/preview', verifyToken, previewLimiter, withChannel('Failed to preview the shows', async (channel, req, res) => {
-    const { shows, overrides = [] } = req.body || {};
+    const { shows, overrides = [], suggestionTitles } = req.body || {};
     if (!Array.isArray(shows) || !Array.isArray(overrides)) {
       return res.status(400).json({ error: 'shows and overrides must be lists' });
     }
-    return res.json(await titleShowService.preview(channel, { shows, overrides }));
+    if (suggestionTitles !== undefined && typeof suggestionTitles !== 'boolean') {
+      return res.status(400).json({ error: 'suggestionTitles must be true or false' });
+    }
+    return res.json(await titleShowService.preview(channel, suggestionTitles ? { shows, overrides, suggestionTitles } : { shows, overrides }));
   }));
 
   /**

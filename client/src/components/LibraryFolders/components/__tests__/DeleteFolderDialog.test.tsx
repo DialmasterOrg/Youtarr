@@ -32,6 +32,7 @@ const allBlockers: FolderDeletionBlocker[] = [
   { code: 'channels', count: 2, items: [{ channelId: 'c1', name: 'Ann' }, { channelId: 'c2', name: 'Bob' }], more: 0 },
   { code: 'playlists', count: 1, items: [{ playlistId: 'p1', name: 'Best of' }], more: 0 },
   { code: 'default' },
+  { code: 'newChannels' },
   {
     code: 'files', count: 3, more: 0, untracked: ['notes.txt'],
     items: [
@@ -248,7 +249,11 @@ describe('DeleteFolderDialog', () => {
     expect(screen.getByRole('link', { name: 'Best of' })).toHaveAttribute('href', '/playlist/p1');
     expect(screen.getByText("Change the folder in each playlist's settings first.")).toBeInTheDocument();
     expect(screen.getByText('It is the default folder. Choose another one in Core settings first.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Core settings' })).toHaveAttribute('href', '/settings/core#folders');
+    expect(screen.getByText('New channels start as TV shows in this folder. Choose another one in Core settings first.'))
+      .toBeInTheDocument();
+    const coreLinks = screen.getAllByRole('link', { name: 'Open Core settings' });
+    expect(coreLinks).toHaveLength(2);
+    coreLinks.forEach((link) => expect(link).toHaveAttribute('href', '/settings/core#folders'));
     expect(screen.getByText('It still holds 3 downloaded videos:')).toBeInTheDocument();
     expect(screen.getByText('Comedy Central (2) - Comedy Central, not subscribed')).toBeInTheDocument();
     expect(screen.getByText('Ann (1)')).toBeInTheDocument();
@@ -264,7 +269,7 @@ describe('DeleteFolderDialog', () => {
   });
 
   test('blockers come in the server order', async () => {
-    serveDetail(detailOf(deletion({ deletable: false, blockers: [allBlockers[3], allBlockers[0]] })));
+    serveDetail(detailOf(deletion({ deletable: false, blockers: [allBlockers[4], allBlockers[0]] })));
     renderDialog();
     const files = await screen.findByText('It still holds 3 downloaded videos:');
     const channels = screen.getByText('2 channels are saved here:');

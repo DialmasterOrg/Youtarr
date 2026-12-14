@@ -66,6 +66,14 @@ function BlockerBlock({ blocker, folder }: { blocker: FolderDeletionBlocker; fol
       </div>
     );
   }
+  if (blocker.code === 'newChannels') {
+    return (
+      <div className="flex flex-col gap-1">
+        <p>New channels start as TV shows in this folder. Choose another one in Core settings first.</p>
+        <Link to="/settings/core#folders" className={linkClass}>Open Core settings</Link>
+      </div>
+    );
+  }
   // Only files with no video on record: there is no count or list to give.
   if (blocker.count === 0) {
     return (

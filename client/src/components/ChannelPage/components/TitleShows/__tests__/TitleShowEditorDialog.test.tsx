@@ -106,7 +106,7 @@ describe('TitleShowEditorDialog', () => {
 
   test('previews only a show that can be saved', () => {
     renderEditor();
-    expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: false });
+    expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: false, suggestionTitles: true });
     expect(screen.getByText('Name the show and write a pattern to preview it.')).toBeInTheDocument();
   });
 
@@ -151,15 +151,57 @@ describe('TitleShowEditorDialog', () => {
     expect(screen.getByText('Episodes are saved in __TV Shows/Beyblade Metal/.')).toBeInTheDocument();
   });
 
-  test('uses the show name while the folder name is empty', () => {
-    renderEditor();
-    fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Beyblade' } });
-    expect(screen.getByText('Episodes are saved in __TV Shows/Beyblade/.')).toBeInTheDocument();
-  });
+  describe('a new show\'s folder', () => {
+    const DEFAULT_PLACEHOLDER = 'The channel\'s name, then the show\'s name';
+    const PREFIX_HELPER = 'Starts with the channel\'s name, so shows of two channels never share a folder.';
+    const previewWithFolder = (current: boolean) => ({
+      preview: {
+        compiled: [], unmatched: { count: 0, videos: [] },
+        shows: [{ key: 'new:1', folderName: 'Beyblade Official - Beyblade', episodes: [], truncated: false }],
+      },
+      loading: false, error: null, current,
+    });
 
-  test('says nothing about the folder before the show has a name', () => {
-    renderEditor();
-    expect(screen.queryByText(/Episodes are saved in/)).not.toBeInTheDocument();
+    test('says nothing about the folder before the preview answers it', () => {
+      renderEditor();
+      fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Beyblade' } });
+      expect(screen.queryByText(/Episodes are saved in/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', DEFAULT_PLACEHOLDER);
+      expect(screen.getByText(PREFIX_HELPER)).toBeInTheDocument();
+    });
+
+    test('shows the folder the server gives it', () => {
+      mockPreviewHook.mockReturnValue(previewWithFolder(true));
+      renderEditor();
+      fillNewShow();
+      expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', 'Beyblade Official - Beyblade');
+      expect(screen.getByText('Episodes are saved in __TV Shows/Beyblade Official - Beyblade/.')).toBeInTheDocument();
+      expect(screen.getByText(PREFIX_HELPER)).toBeInTheDocument();
+    });
+
+    test('shows no folder from a preview that is out of date', () => {
+      mockPreviewHook.mockReturnValue(previewWithFolder(false));
+      renderEditor();
+      fillNewShow();
+      expect(screen.queryByText(/Episodes are saved in/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', DEFAULT_PLACEHOLDER);
+    });
+
+    test('uses a typed folder name as typed, without the helper', () => {
+      renderEditor();
+      fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Beyblade' } });
+      fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'Beyblade Metal' } });
+      expect(screen.getByText('Episodes are saved in __TV Shows/Beyblade Metal/.')).toBeInTheDocument();
+      expect(screen.queryByText(PREFIX_HELPER)).not.toBeInTheDocument();
+    });
+
+    test('keeps an existing show\'s stored folder when its field is emptied', () => {
+      renderEditor({ show: { ...SHOW, folderName: 'Beyblade Classic' } });
+      fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: '' } });
+      expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', 'Beyblade Classic');
+      expect(screen.getByText('Episodes are saved in __TV Shows/Beyblade Classic/.')).toBeInTheDocument();
+      expect(screen.queryByText(PREFIX_HELPER)).not.toBeInTheDocument();
+    });
   });
 
   test('needs a name before saving, and says so', () => {
@@ -439,14 +481,49 @@ describe('TitleShowEditorDialog', () => {
 
     test('are read from a preview of the other shows alone', () => {
       renderEditor();
-      expect(mockPreviewHook).toHaveBeenCalledWith('UC1', 'token', [OTHER], { enabled: true });
+      expect(mockPreviewHook).toHaveBeenCalledWith('UC1', 'token', [OTHER], { enabled: true, suggestionTitles: true });
+    });
+
+    test('are read from every title the server lists for them, past the first 500', () => {
+      const filler = Array.from({ length: 598 }, (_, index) => `Random upload ${index}`);
+      const others = previewOf(filler.slice(0, 500));
+      mockPreviews({ ...others, unmatched: { ...others.unmatched, count: 600, titles: [...filler, ...BUILD_BATTLE] } });
+      renderEditor();
+      expect(screen.getByRole('button', { name: 'Use Build Battle, 2 videos' })).toHaveTextContent('Build Battle (2)');
+    });
+
+    test('mark their counts as lower bounds when the server sent fewer titles than it counts', () => {
+      const others = previewOf(FINAL_LIFE);
+      mockPreviews({ ...others, unmatched: { ...others.unmatched, count: 30000, titles: FINAL_LIFE } });
+      renderEditor();
+      expect(screen.getByRole('button', { name: 'Use Final Life, at least 2 videos' })).toBeInTheDocument();
+    });
+
+    test('ask the other shows\' preview for the titles with the same request while the new show is typed', () => {
+      renderEditor();
+      fillNewShow();
+      fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Beyblade X' } });
+      const othersCalls = mockPreviewHook.mock.calls.filter(([, , shows]) => JSON.stringify(shows) === JSON.stringify([OTHER]));
+      expect(new Set(othersCalls.map(([, , shows, options]) => JSON.stringify([shows, options])))).toEqual(new Set([
+        JSON.stringify([[OTHER], { enabled: true, suggestionTitles: true }]),
+      ]));
+    });
+
+    test('ask the show\'s own preview for the titles only while they can be offered', () => {
+      mockPreviews(previewOf(FINAL_LIFE));
+      renderEditor();
+      const ownOptions = () => mockPreviewHook.mock.calls.filter(([, , shows]) => shows.length === 2).pop()?.[3];
+      fireEvent.click(screen.getByRole('button', { name: 'Use Final Life, 2 videos' }));
+      expect(ownOptions()).toEqual({ enabled: true, suggestionTitles: true });
+      fireEvent.change(screen.getByLabelText('Show name'), { target: { value: 'Final Life Season' } });
+      expect(ownOptions()).toEqual({ enabled: true, suggestionTitles: false });
     });
 
     test('are not offered, nor read, for an existing show', () => {
       mockPreviews(previewOf(FINAL_LIFE));
       renderEditor({ show: SHOW, drafts: [{ id: 3, name: 'Beyblade', patterns: [] }] });
       expect(screen.queryByRole('button', { name: /^Use / })).not.toBeInTheDocument();
-      expect(mockPreviewHook).toHaveBeenCalledWith('UC1', 'token', [{ id: 3, name: 'Beyblade', patterns: [] }], { enabled: false });
+      expect(mockPreviewHook).toHaveBeenCalledWith('UC1', 'token', [{ id: 3, name: 'Beyblade', patterns: [] }], { enabled: false, suggestionTitles: false });
     });
 
     test('are never offered while editing an existing show, even with its name and pattern cleared', () => {
@@ -496,6 +573,15 @@ describe('TitleShowEditorDialog', () => {
       renderEditor();
       fireEvent.click(screen.getByRole('button', { name: 'Use Hermitcraft, 2 videos' }));
       expect(screen.getByLabelText('Pattern 1')).toHaveValue('^Hermitcraft {season}: Episode {episode} - {title}');
+      expect(screen.queryByLabelText('Season number')).not.toBeInTheDocument();
+    });
+
+    test('take the season from the title for a series named after each episode\'s title', () => {
+      mockPreviews(previewOf(['Son Swap - Blark and Son (Season 2, Ep. 4)', 'Date Night - Blark and Son (Season 2, Ep. 3)']));
+      renderEditor();
+      fireEvent.click(screen.getByRole('button', { name: 'Use Blark and Son, 2 videos' }));
+      expect(screen.getByLabelText('Show name')).toHaveValue('Blark and Son');
+      expect(screen.getByLabelText('Pattern 1')).toHaveValue('^{title} - Blark and Son (Season {season}, Ep. {episode})');
       expect(screen.queryByLabelText('Season number')).not.toBeInTheDocument();
     });
 
@@ -860,7 +946,7 @@ describe('TitleShowEditorDialog', () => {
     test('keeps the preview going while it waits for an episode', async () => {
       renderEditor({ show: SHOW });
       await chooseSource('An episode\'s thumbnail');
-      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true });
+      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true, suggestionTitles: false });
       expect(screen.getByTestId('preview-tabs')).toBeInTheDocument();
     });
 
@@ -886,7 +972,7 @@ describe('TitleShowEditorDialog', () => {
       mockPreviewHook.mockReturnValue({ preview, loading: false, error: null, current: true });
       renderEditor({ show: SHOW });
       await chooseSource('An episode\'s thumbnail');
-      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true });
+      expect(mockPreviewHook).toHaveBeenLastCalledWith('UC1', 'token', expect.any(Array), { enabled: true, suggestionTitles: false });
       expect(screen.getByRole('button', { name: 'Save show' })).toHaveAccessibleDescription('Choose an episode for the poster.');
       expect(screen.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true');
       // The pattern row has its own Episode select; the poster's comes after it.
@@ -942,7 +1028,7 @@ describe('TitleShowEditorDialog', () => {
     renderEditor();
     expect(screen.getByLabelText('Show name')).not.toHaveClass('placeholder-transparent');
     expect(screen.getByLabelText('Folder name')).not.toHaveClass('placeholder-transparent');
-    expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', 'Same as the name');
+    expect(screen.getByLabelText('Folder name')).toHaveAttribute('placeholder', 'The channel\'s name, then the show\'s name');
   });
 
   test('cancels', () => {

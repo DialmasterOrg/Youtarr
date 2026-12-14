@@ -1,6 +1,7 @@
 const libraryLayouts = require('./libraryLayouts');
 const configModule = require('../configModule');
 const { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } = require('../filesystem/constants');
+const { folderKey } = require('./constants');
 
 const TV_FOLDER_PER_CHANNEL_MESSAGE = 'TV shows folders are set per channel, in Channel Settings.';
 const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
@@ -51,9 +52,32 @@ function channelFolderProblem(value) {
   return videosFolderProblem(value, { emptyMeans: 'main' });
 }
 
+/**
+ * The TV shows folder new channels start in (newChannelTvFolder), in its
+ * registered spelling, or null. A value that names no TV shows folder (a hand
+ * edit, a deleted folder) is off.
+ * @returns {string|null}
+ */
+function newChannelStartFolder() {
+  const value = (configModule.getConfig() || {}).newChannelTvFolder;
+  if (typeof value !== 'string' || !value.trim()) return null;
+  return libraryLayouts.tvFolderName(value);
+}
+
+/**
+ * @param {string} name - Library folder name
+ * @returns {boolean} Whether new channels start in this folder
+ */
+function isNewChannelStartFolder(name) {
+  const folder = newChannelStartFolder();
+  return folder !== null && folderKey(folder) === folderKey(name);
+}
+
 module.exports = {
   TV_FOLDER_PER_CHANNEL_MESSAGE,
   MAIN_FOLDER_UNAVAILABLE_MESSAGE,
   videosFolderProblem,
   channelFolderProblem,
+  newChannelStartFolder,
+  isNewChannelStartFolder,
 };

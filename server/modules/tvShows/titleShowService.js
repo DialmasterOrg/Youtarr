@@ -200,11 +200,13 @@ class TitleShowService {
 
   /**
    * What a set of draft shows would do, without saving anything.
+   * suggestionTitles: also answer the title of every unmatched video (unmatched.titles).
    */
-  async preview(channel, { shows, overrides = [] }) {
+  async preview(channel, { shows, overrides = [], suggestionTitles = false }) {
     const { drafts, plan } = await titleShowSaver.prepare({ channel, rawShows: shows, rawOverrides: overrides });
+    const options = { videos: plan.videos, isQueued: (id) => videoActivity.isActive(id) };
     return {
-      ...summarizePlan(plan, { videos: plan.videos, isQueued: (id) => videoActivity.isActive(id) }),
+      ...summarizePlan(plan, suggestionTitles ? { ...options, suggestionTitles: true } : options),
       compiled: drafts.map((draft) => ({ key: draft.key, patterns: draft.patterns.map((pattern) => pattern.compiledRegex) })),
     };
   }
