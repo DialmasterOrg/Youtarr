@@ -13,7 +13,7 @@ const BLOCK_REASONS = {
   channels: (usage) => `Subfolder is in use by ${usage.channels} channel(s)`,
   playlists: (usage) => `Subfolder is in use by ${usage.playlists} playlist(s)`,
   default: () => 'Subfolder is the global default and cannot be deleted',
-  newChannels: () => 'Subfolder is where new channels start as TV shows and cannot be deleted',
+  newChannels: () => 'New channels start as TV shows in this subfolder, so it cannot be deleted',
   files: () => 'Subfolder still contains downloaded files and cannot be deleted',
 };
 

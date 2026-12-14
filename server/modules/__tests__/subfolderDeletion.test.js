@@ -56,7 +56,7 @@ describe('deletionBlockReason', () => {
 
   test('names the folder new channels start in before files', () => {
     expect(deletionBlockReason({ ...unused, isNewChannelStart: true, hasFiles: true }))
-      .toBe('Subfolder is where new channels start as TV shows and cannot be deleted');
+      .toBe('New channels start as TV shows in this subfolder, so it cannot be deleted');
   });
 
   test('names the files last', () => {

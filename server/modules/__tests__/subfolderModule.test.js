@@ -573,7 +573,7 @@ describe('delete', () => {
 
     await expect(subfolderModule.delete('tv shows')).rejects.toMatchObject({
       status: 409,
-      message: 'Subfolder is where new channels start as TV shows and cannot be deleted',
+      message: 'New channels start as TV shows in this subfolder, so it cannot be deleted',
       blockers: [{ code: 'newChannels' }],
     });
     expect(sequelize.transaction).not.toHaveBeenCalled();
