@@ -6,6 +6,7 @@ const mockModels = {
   Video: { count: jest.fn(), update: jest.fn(), findAll: jest.fn(), destroy: jest.fn() },
   JobVideo: { findAll: jest.fn(), destroy: jest.fn() },
   VideoWatchStatus: { destroy: jest.fn() },
+  WatchStatusHold: { destroy: jest.fn() },
   PlaylistVideo: { update: jest.fn() },
 };
 
@@ -24,7 +25,7 @@ jest.mock('../archiveModule', () => ({ removeVideosFromArchive: jest.fn() }));
 jest.mock('fs', () => ({ promises: { unlink: jest.fn() } }));
 jest.mock('../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { Video, JobVideo, VideoWatchStatus, PlaylistVideo } = require('../../models');
+const { Video, JobVideo, VideoWatchStatus, WatchStatusHold, PlaylistVideo } = require('../../models');
 const { sequelize } = require('../../db.js');
 const { checkLibraryAvailable } = require('../libraryRootCheck');
 const messageEmitter = require('../messageEmitter');
@@ -302,6 +303,13 @@ describe('purgeRemoved', () => {
     const order = [VideoWatchStatus.destroy, JobVideo.destroy, Video.destroy].map((fn) => fn.mock.invocationCallOrder[0]);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(result).toEqual({ purged: 2, archiveEntriesRemoved: 0, jobIds: ['job-1', 'job-2'] });
+  });
+
+  test('forgets the watch state holds of the rows with their watch status rows', async () => {
+    await videoTrashModule.purgeRemoved({ states: ['deleted'], removeFromArchive: false });
+
+    expect(WatchStatusHold.destroy).toHaveBeenCalledWith({ where: { video_id: [1, 2] }, transaction: 'tx' });
+    expect(WatchStatusHold.destroy.mock.invocationCallOrder[0]).toBeLessThan(Video.destroy.mock.invocationCallOrder[0]);
   });
 
   test('re-reads the chunk under lock inside the transaction before touching anything', async () => {

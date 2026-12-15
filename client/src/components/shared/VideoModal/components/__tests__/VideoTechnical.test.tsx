@@ -143,6 +143,29 @@ describe('VideoTechnical', () => {
       expect(screen.queryByText('Aspect Ratio')).not.toBeInTheDocument();
     });
 
+    test('shows the show name and episode code for a TV episode', () => {
+      renderTech({}, {
+        ...baseMetadata,
+        episode: { showName: 'Mark Rober', season: 2024, episode: 3151200, code: 'S2024E03151200' },
+      });
+      expect(screen.getByText('TV episode')).toBeInTheDocument();
+      expect(screen.getByText('Mark Rober, S2024E03151200')).toBeInTheDocument();
+    });
+
+    test('shows only the episode code when the show name is unknown', () => {
+      renderTech({}, {
+        ...baseMetadata,
+        episode: { showName: null, season: 1, episode: 20, code: 'S01E20' },
+      });
+      expect(screen.getByText('TV episode')).toBeInTheDocument();
+      expect(screen.getByText('S01E20')).toBeInTheDocument();
+    });
+
+    test('omits the TV episode row for a video that is not an episode', () => {
+      renderTech({}, { ...baseMetadata, episode: null });
+      expect(screen.queryByText('TV episode')).not.toBeInTheDocument();
+    });
+
     test('hides metadata-derived rows while loading', () => {
       renderTech(
         {},

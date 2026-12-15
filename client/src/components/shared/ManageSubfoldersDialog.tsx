@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -10,6 +10,7 @@ import {
 } from '../ui';
 import { Trash2 as DeleteIcon } from '../../lib/icons';
 import { useSubfolders } from '../../hooks/useSubfolders';
+import type { DeleteFolderResult } from '../../types/tvShows';
 import { useSubfolderUsage, SubfolderUsage } from '../../hooks/useSubfolderUsage';
 
 interface ManageSubfoldersDialogProps {
@@ -20,9 +21,25 @@ interface ManageSubfoldersDialogProps {
 
 type ChipColor = 'default' | 'primary' | 'info' | 'warning';
 
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+function deleteSummary(name: string, result: DeleteFolderResult): string {
+  const parts = [`Deleted ${name}.`];
+  const { channels, playlists } = result.resets;
+  if (channels.length > 0) {
+    parts.push(`${plural(channels.length, 'unsubscribed channel', 'unsubscribed channels')} went back to the default folder.`);
+  }
+  if (playlists.length > 0) {
+    parts.push(`${plural(playlists.length, 'unfollowed playlist', 'unfollowed playlists')} went back to the default folder.`);
+  }
+  if (result.removedPlexMapping) parts.push('Its Plex mapping was removed.');
+  return parts.join(' ');
+}
+
 function usageChips(usage: SubfolderUsage): Array<{ label: string; color: ChipColor }> {
   const chips: Array<{ label: string; color: ChipColor }> = [];
   if (usage.isDefault) chips.push({ label: 'Default', color: 'primary' });
+  if (usage.isNewChannelStart) chips.push({ label: 'New channels start here', color: 'primary' });
   if (usage.plexMapped) chips.push({ label: 'Plex library', color: 'info' });
   if (usage.channels > 0) {
     chips.push({ label: `${usage.channels} channel${usage.channels === 1 ? '' : 's'}`, color: 'default' });
@@ -41,12 +58,21 @@ export function ManageSubfoldersDialog({ open, onClose, token }: ManageSubfolder
   const { deleteSubfolder } = useSubfolders(activeToken);
   const [errorByName, setErrorByName] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [deletedNote, setDeletedNote] = useState<string | null>(null);
+
+  // The dialog stays mounted in Core settings: a closed dialog forgets its last result.
+  useEffect(() => {
+    if (!open) setDeletedNote(null);
+  }, [open]);
 
   const handleDelete = async (name: string) => {
     setBusy(name);
     setErrorByName((prev) => ({ ...prev, [name]: '' }));
+    setDeletedNote(null);
     try {
-      await deleteSubfolder(name);
+      const result = await deleteSubfolder(name);
+      const displayName = items.find((item) => item.name === name)?.displayName ?? name;
+      setDeletedNote(deleteSummary(displayName, result));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to delete subfolder';
       setErrorByName((prev) => ({ ...prev, [name]: message }));
@@ -105,6 +131,11 @@ export function ManageSubfoldersDialog({ open, onClose, token }: ManageSubfolder
             );
           })}
         </ul>
+        {deletedNote && (
+          <Typography variant="caption" className="mt-2 block text-muted-foreground" role="status">
+            {deletedNote}
+          </Typography>
+        )}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>

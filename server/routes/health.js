@@ -266,7 +266,7 @@ module.exports = function createHealthRoutes({
    *       403:
    *         description: yt-dlp is managed by the hosting platform
    *       409:
-   *         description: An update is already running
+   *         description: An update is already running, or a move of downloaded files is running
    *       503:
    *         description: The task is not registered yet (server still starting or database unavailable)
    *       500:

@@ -5,6 +5,10 @@ jest.mock('../../models', () => ({
   Channel: { findOne: jest.fn() },
 }));
 jest.mock('../downloadModule', () => ({ doSpecificDownloads: jest.fn() }));
+jest.mock('../tvShows/titleShowQueries', () => ({ showEpisodeIds: jest.fn() }));
+jest.mock('../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn((channel) => (channel && channel.sub_folder === 'TV Shows' ? 'TV Shows' : null)),
+}));
 jest.mock('../archiveOnlyIds', () => ({ findArchiveOnlyIds: jest.fn() }));
 jest.mock('../../logger', () => ({
   info: jest.fn(),
@@ -137,6 +141,69 @@ describe('getDownloadableVideos', () => {
 
     expect(result).toEqual([]);
     expect(Video.findAll).not.toHaveBeenCalled();
+  });
+});
+
+describe('channels downloading only their title shows', () => {
+  const titleShowQueries = require('../tvShows/titleShowQueries');
+  const showOnly = { ...channelRow, sub_folder: 'TV Shows', tv_show_only_downloads: true };
+
+  beforeEach(() => {
+    ChannelVideo.findAll.mockResolvedValue([cv('ep1'), cv('loose')]);
+  });
+
+  it('keeps only videos classified into a title show', async () => {
+    titleShowQueries.showEpisodeIds.mockResolvedValue(new Set(['ep1']));
+    const videos = await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos', showOnly);
+    expect(videos.map((video) => video.youtube_id)).toEqual(['ep1']);
+  });
+
+  it('asks which of the downloadable videos are title show episodes', async () => {
+    titleShowQueries.showEpisodeIds.mockResolvedValue(new Set(['ep1']));
+    await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos', showOnly);
+    expect(titleShowQueries.showEpisodeIds).toHaveBeenCalledWith(CHANNEL_ID, ['ep1', 'loose']);
+  });
+
+  it('keeps every video while the channel has no title show', async () => {
+    titleShowQueries.showEpisodeIds.mockResolvedValue(null);
+    const videos = await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos', showOnly);
+    expect(videos).toHaveLength(2);
+  });
+
+  it('keeps every video of a channel with the switch off', async () => {
+    const videos = await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos', { ...showOnly, tv_show_only_downloads: false });
+    expect(videos).toHaveLength(2);
+    expect(titleShowQueries.showEpisodeIds).not.toHaveBeenCalled();
+  });
+
+  it('keeps every video of a channel resting as Videos with the switch on', async () => {
+    const videos = await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos', { ...showOnly, sub_folder: 'Tech' });
+    expect(videos).toHaveLength(2);
+    expect(titleShowQueries.showEpisodeIds).not.toHaveBeenCalled();
+  });
+
+  it('keeps every video when no channel row is given', async () => {
+    const videos = await channelDownloadAllModule.getDownloadableVideos(CHANNEL_ID, 'videos');
+    expect(videos).toHaveLength(2);
+    expect(titleShowQueries.showEpisodeIds).not.toHaveBeenCalled();
+  });
+
+  it('previews only the title show episodes from the channel row it loaded', async () => {
+    Channel.findOne.mockResolvedValue(showOnly);
+    titleShowQueries.showEpisodeIds.mockResolvedValue(new Set(['ep1']));
+    expect((await channelDownloadAllModule.getPreview(CHANNEL_ID, 'videos')).count).toBe(1);
+    expect(Channel.findOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues only the title show episodes from the channel row it loaded', async () => {
+    Channel.findOne.mockResolvedValue(showOnly);
+    titleShowQueries.showEpisodeIds.mockResolvedValue(new Set(['ep1']));
+    const result = await channelDownloadAllModule.startDownloadAll(CHANNEL_ID, 'videos', {});
+    expect(result).toEqual({ queued: 1 });
+    expect(downloadModule.doSpecificDownloads).toHaveBeenCalledWith({
+      body: expect.objectContaining({ urls: ['https://www.youtube.com/watch?v=ep1'] }),
+    });
+    expect(Channel.findOne).toHaveBeenCalledTimes(1);
   });
 });
 

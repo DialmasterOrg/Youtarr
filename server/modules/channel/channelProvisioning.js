@@ -9,6 +9,7 @@ const channelThumbnails = require('./channelThumbnails');
 const tabManager = require('./tabManager');
 const tabVideoCounts = require('./tabVideoCounts');
 const { toYoutubeUrl } = require('../youtubeUrlParser');
+const newChannelStart = require('../tvShows/newChannelStart');
 
 // What YouTube uses in channel ids and handles. The id is later built into
 // file paths and URLs, so nothing else is stored.
@@ -105,9 +106,27 @@ class ChannelProvisioning {
    * @param {boolean} emitMessage - Whether to emit WebSocket update message
    * @param {boolean} enableChannel - Whether to enable the channel if it's new (default: false)
    * @param {object} initialSettings - Optional per-channel settings (video_quality, sub_folder, default_rating) passed to upsertChannel
+   * @param {object} [options]
+   * @param {boolean} [options.skipTabDetection]
+   * @param {boolean} [options.withStartTvFolder] - Add start_tv_folder: the TV shows folder the Add channel
+   *   dialog preselects for this channel (newChannelStart), or null
    * @returns {Promise<Object>} - Channel information object
    */
-  async getChannelInfo(channelUrlOrId, emitMessage = true, enableChannel = false, initialSettings = {}, { skipTabDetection = false } = {}) {
+  async getChannelInfo(
+    channelUrlOrId, emitMessage = true, enableChannel = false, initialSettings = {},
+    { skipTabDetection = false, withStartTvFolder = false } = {}
+  ) {
+    const withStart = async (info, row) => {
+      if (!withStartTvFolder) return info;
+      // Only a preselect: a failed lookup must not fail the channel lookup.
+      let startTvFolder = null;
+      try {
+        startTvFolder = await newChannelStart.newChannelTvFolder(row);
+      } catch (err) {
+        logger.warn({ err, channelId: row && row.channel_id }, 'Could not work out the folder a new channel starts in');
+      }
+      return { ...info, start_tv_folder: startTvFolder };
+    };
     const { foundChannel, channelUrl: requestedUrl } = await channelIdentity.findChannelByUrlOrId(channelUrlOrId);
 
     if (foundChannel) {
@@ -126,7 +145,7 @@ class ChannelProvisioning {
           { text: 'Channel Updated' }
         );
       }
-      return { ...channelMappers.mapChannelToResponse(foundChannel), existing: true };
+      return withStart({ ...channelMappers.mapChannelToResponse(foundChannel), existing: true }, foundChannel);
     }
 
     // yt-dlp fetches whatever URL it is given, so only YouTube reaches it, and
@@ -219,7 +238,7 @@ class ChannelProvisioning {
       );
     }
 
-    return {
+    return withStart({
       id: properChannelId,
       uploader: channelData.uploader,
       uploader_id: channelData.uploader_id || properChannelId,
@@ -233,7 +252,7 @@ class ChannelProvisioning {
       available_tabs: tabResult?.availableTabs?.join(',') || null,
       sub_folder: GLOBAL_DEFAULT_SENTINEL,
       video_quality: null,
-    };
+    }, savedChannel);
   }
 
   // Counts arrive a few seconds after the channel is added; the Subscriptions

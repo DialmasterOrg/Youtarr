@@ -367,6 +367,35 @@ describe('jobRecovery', () => {
       }));
     });
 
+    test.each([
+      ['keeps the owner the info.json carries', 'UCartist', 'UCartist'],
+      ['writes no owner when the info.json has none', undefined, null],
+    ])('%s', async (_label, stamped, expected) => {
+      JobVideoDownload.findAll.mockResolvedValue([
+        { job_id: 'job-1', youtube_id: 'video-1', status: 'completed' }
+      ]);
+      fsPromises.readFile.mockResolvedValue(JSON.stringify({
+        id: 'video-1',
+        uploader: 'Artist VEVO',
+        title: 'Song',
+        upload_date: '20240103',
+        channel_id: 'UCvevo',
+        _owner_channel_id: stamped,
+        _actual_filepath: '/data/Artist/Song [video-1].mp4'
+      }));
+      fsPromises.access.mockResolvedValue();
+      fsPromises.stat.mockResolvedValue({ size: 1 });
+      Job.findOne.mockResolvedValue({ id: 'job-1' });
+      Video.findOne.mockResolvedValue(null);
+
+      await jobRecovery.recoverCompletedVideos('job-1');
+
+      expect(Video.create).toHaveBeenCalledWith(expect.objectContaining({
+        channel_id: 'UCvevo',
+        owner_channel_id: expected
+      }));
+    });
+
     test('should return 0 when no completed videos found', async () => {
       JobVideoDownload.findAll.mockResolvedValue([]);
 

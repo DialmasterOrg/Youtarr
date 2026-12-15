@@ -11,6 +11,8 @@ const {
   WatchStateFetchError,
 } = require('./adapters/baseAdapter');
 const { Video, VideoWatchStatus, MediaServerUser, WatchStatusSyncCursor } = require('../../models');
+const watchStatusHolds = require('./watchStatusHolds');
+const watchStatusPushBack = require('./watchStatusPushBack');
 
 // Rows per bulk upsert statement; keeps a 10k-video library from producing one
 // giant INSERT.
@@ -145,7 +147,10 @@ class WatchStatusSync {
           const { entries, users, historyCursor, completeUserIds } = await adapter.fetchWatchStates(opts);
           const listed = this._matchVideos(videos, entries, { requireCurrentCopy: !!completeUserIds });
           const cleared = await this._clearedMatches(serverType, completeUserIds, videos, listed);
-          const matches = listed.concat(cleared);
+          // Rows a move protects are not lowered while the servers catch up.
+          const matches = watchStatusHolds.hasHolds()
+            ? await watchStatusHolds.applyHolds(serverType, listed.concat(cleared))
+            : listed.concat(cleared);
           const { rowsWritten, changedVideoIds } = await this._persist(serverType, matches);
           // Advance the durable cursor only after rows persisted, and only
           // when the adapter reports a safely-scanned-through time (null means
@@ -183,6 +188,7 @@ class WatchStatusSync {
         }
       }
       summary.totals = { changed: changedIds.size };
+      await this._settleHolds();
       return summary;
     } catch (err) {
       const logErr = err && err.isAxiosError ? describeHttpError(err) : err;
@@ -320,6 +326,19 @@ class WatchStatusSync {
         video: videosById.get(row.video_id),
         entry: { ...CLEARED_WATCH_STATE, serverUserId: row.server_user_id },
       }));
+  }
+
+  // After the servers were read: end holds unrestored for too long and retry
+  // pushing held state the servers still lack. Skipped while no hold exists;
+  // never throws.
+  async _settleHolds() {
+    if (!watchStatusHolds.hasHolds()) return;
+    try {
+      await watchStatusHolds.expireHolds();
+      await watchStatusPushBack.pushPendingHolds();
+    } catch (err) {
+      logger.warn({ err: err && err.isAxiosError ? describeHttpError(err) : err }, 'Could not settle watch-state holds after the sync');
+    }
   }
 
   // Returns the ids of videos with at least one new or changed row. Every row

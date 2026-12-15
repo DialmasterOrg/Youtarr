@@ -3,6 +3,7 @@ jest.mock('../configModule', () => ({
   getConfig: jest.fn(() => ({})),
   getCookiesPath: jest.fn(() => null),
   getYtdlpCacheDir: jest.fn(() => '/config/.yt-dlp-cache'),
+  getDefaultSubfolder: jest.fn(() => 'Videos'),
 }));
 jest.mock('../download/tempPathManager', () => ({ getTempBasePath: jest.fn(() => '/tmp/youtarr') }));
 jest.mock('../archiveModule', () => ({ getArchivePath: jest.fn(() => '/config/complete.list') }));
@@ -42,6 +43,11 @@ jest.mock('../youtubeApi', () => ({
   isAvailable: jest.fn(() => false),
   getApiKey: jest.fn(() => null),
   client: { getVideoMetadata: jest.fn() },
+}));
+// No TV folders unless a test says so.
+jest.mock('../tvShows/libraryLayouts', () => ({
+  hasTvFolders: jest.fn(() => false),
+  isTvFolder: jest.fn(() => false),
 }));
 
 const { EventEmitter } = require('events');
@@ -1716,6 +1722,37 @@ describe('playlistModule', () => {
         null,
         expect.objectContaining({ sub_folder: 'Learning' })
       );
+    });
+
+    describe('while a TV folder exists', () => {
+      const { GLOBAL_DEFAULT_SENTINEL } = require('../filesystem/constants');
+      const seededSubFolder = () => channelModule.upsertChannel.mock.calls[0][3].sub_folder;
+
+      beforeEach(() => {
+        const libraryLayouts = require('../tvShows/libraryLayouts');
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        libraryLayouts.isTvFolder.mockImplementation((name) => name === 'TV Shows');
+        channelModule.upsertChannel.mockResolvedValue({ id: 9, channel_id: 'UCabc' });
+      });
+
+      // A TV folder would make the hidden row a TV channel the user never added.
+      test('seeds the default folder when the playlist default is a TV folder', async () => {
+        await playlistModule.ensureSourceChannel({ channel_id: 'UCabc' }, { default_sub_folder: 'TV Shows' });
+
+        expect(seededSubFolder()).toBe(GLOBAL_DEFAULT_SENTINEL);
+      });
+
+      test('seeds a Videos folder default as it is', async () => {
+        await playlistModule.ensureSourceChannel({ channel_id: 'UCabc' }, { default_sub_folder: 'Learning' });
+
+        expect(seededSubFolder()).toBe('Learning');
+      });
+
+      test('seeds the default folder when the playlist default is the main folder', async () => {
+        await playlistModule.ensureSourceChannel({ channel_id: 'UCabc' }, { default_sub_folder: null });
+
+        expect(seededSubFolder()).toBe(GLOBAL_DEFAULT_SENTINEL);
+      });
     });
   });
 

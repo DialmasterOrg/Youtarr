@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { Card, CardContent, Grid, Typography, Box, Tooltip, Chip, Popover, Dialog, DialogTitle, DialogContent, Button } from './ui';
 import { Settings as SettingsIcon, Clock as AccessTimeIcon, Filter as FilterAltIcon } from 'lucide-react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { Channel } from '../types/Channel';
+import { LibraryLayout } from '../types/tvShows';
 import RatingBadge from './shared/RatingBadge';
 import ChannelVideos from './ChannelPage/ChannelVideos';
 import ChannelSettingsDialog from './ChannelPage/ChannelSettingsDialog';
@@ -17,6 +18,10 @@ import QualityChip from './Subscriptions/components/chips/QualityChip';
 import AutoDownloadTabToggles from './ChannelPage/components/AutoDownloadTabToggles';
 import { useAutoDownloadTabToggle } from './ChannelPage/hooks/useAutoDownloadTabToggle';
 import { SHARED_CHANNEL_META_CHIP_STYLE, SHARED_CHANNEL_META_DEFAULT_SURFACE_STYLE } from './shared/chipStyles';
+import ShowsChip from './Subscriptions/components/chips/ShowsChip';
+import { useTitleShows } from './ChannelPage/hooks/useTitleShows';
+
+const NO_TITLE_SHOWS: Array<{ id: number; name: string }> = [];
 
 interface ChannelPageProps {
   token: string | null;
@@ -37,6 +42,17 @@ function ChannelPage({ token }: ChannelPageProps) {
   const { channel_id } = useParams();
   const { config, loading: configLoading } = useConfig(token);
   const globalPreferredResolution = config.preferredResolution || '1080';
+  // Shows are read only for a TV channel whose page has loaded (never for a channel saved as Videos).
+  const tvChannel = channel?.layout === 'tv' && loadedChannelId === (channel_id ?? null);
+  const { data: titleShowsData, refetch: refetchTitleShows } = useTitleShows(channel_id, token, tvChannel);
+  // Closing Channel Settings reloads the list: show edits change planned episodes.
+  const [videosRefreshKey, setVideosRefreshKey] = useState(0);
+  const activeTitleShows = useMemo(
+    () => (tvChannel && titleShowsData
+      ? titleShowsData.shows.filter((show) => !show.retired).map(({ id, name }) => ({ id, name }))
+      : NO_TITLE_SHOWS),
+    [tvChannel, titleShowsData]
+  );
 
   const handleSettingsSaved = (updated: {
     sub_folder: string | null;
@@ -49,13 +65,22 @@ function ChannelPage({ token }: ChannelPageProps) {
     auto_download_enabled_tabs: string | null;
     hidden_tabs?: string[];
     availableTabs?: string[];
+    // The layout of the saved folder, so the page follows a switch without a reload
+    layout?: LibraryLayout;
   }) => {
+    // A switch between Videos and TV show changes which listed videos carry a planned episode, and the
+    // dialog may close through a handler from before the switch: reload the list here, in either direction.
+    const layoutBefore: LibraryLayout = channel?.layout === 'tv' ? 'tv' : 'videos';
+    if (channel && updated.layout !== undefined && updated.layout !== layoutBefore) {
+      setVideosRefreshKey((key) => key + 1);
+    }
     setChannel((prev) => {
       if (!prev) {
         return prev;
       }
       const next: Channel = {
         ...prev,
+        layout: updated.layout ?? prev.layout,
         sub_folder: updated.sub_folder,
         video_quality: updated.video_quality,
         audio_format: updated.audio_format,
@@ -229,7 +254,15 @@ function ChannelPage({ token }: ChannelPageProps) {
     if (!channel) {
       return null;
     }
-    return <SubFolderChip subFolder={channel.sub_folder} />;
+    if (activeTitleShows.length === 0) {
+      return <SubFolderChip subFolder={channel.sub_folder} />;
+    }
+    return (
+      <Box className="flex flex-wrap items-center gap-1">
+        <SubFolderChip subFolder={channel.sub_folder} />
+        <ShowsChip count={activeTitleShows.length} />
+      </Box>
+    );
   };
 
   const handleAutoDownloadTabsChange = useCallback((enabledTabs: string, savedChannelId: string) => {
@@ -663,13 +696,23 @@ function ChannelPage({ token }: ChannelPageProps) {
         channelVideoQuality={channel?.video_quality || null}
         channelAudioFormat={channel?.audio_format || null}
         channelAvailableTabs={channel?.available_tabs ?? null}
+        tvShowName={tvChannel && channel ? channel.uploader : null}
         onVideosLoaded={handleVideosLoaded}
+        titleShows={activeTitleShows}
+        refreshKey={videosRefreshKey}
       />
 
       {channel && channel_id && (
         <ChannelSettingsDialog
           open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            // Show edits change the shows and the planned episodes of a TV channel's list.
+            if (tvChannel) {
+              void refetchTitleShows();
+              setVideosRefreshKey((key) => key + 1);
+            }
+          }}
           channelId={channel_id}
           channelName={channel.uploader}
           token={token}

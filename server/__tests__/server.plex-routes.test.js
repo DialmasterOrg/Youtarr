@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandler, runRouteHandlers } = require('./testUtils');
+const { findRouteHandler, runRouteHandlers, mockTvShowsModules, mockReorganizeModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   params: {},
@@ -138,7 +138,8 @@ const setupServer = async ({ authEnabled = 'false', passwordHash = null } = {}) 
     getRunningJobs: jest.fn(() => []),
     getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([]),
     onJobAbandoned: jest.fn(),
-    onJobEnded: jest.fn()
+    onJobEnded: jest.fn(),
+    onBeforeNextJob: jest.fn()
   }));
   jest.doMock('../modules/videosModule', () => ({
     getVideos: jest.fn().mockResolvedValue([])
@@ -148,6 +149,8 @@ const setupServer = async ({ authEnabled = 'false', passwordHash = null } = {}) 
     updateChannelSettings: jest.fn(),
     getAllSubFolders: jest.fn()
   }));
+  mockTvShowsModules();
+  mockReorganizeModules();
   jest.doMock('../modules/subfolderModule', () => ({
     getAll: jest.fn().mockResolvedValue([]),
     register: jest.fn().mockResolvedValue(undefined),
@@ -185,6 +188,9 @@ const setupServer = async ({ authEnabled = 'false', passwordHash = null } = {}) 
 
   jest.doMock('node-cron', () => ({ schedule: jest.fn() }));
   jest.doMock('../modules/mediaServers/watchStatusScheduler', () => ({ scheduleTask: jest.fn(), subscribe: jest.fn() }));
+  jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
+  jest.doMock('../modules/mediaServers/watchStatusHolds', () => ({ hasHolds: jest.fn(() => false), loadHasHolds: jest.fn().mockResolvedValue(false), applyHolds: jest.fn(async (serverType, matches) => matches), expireHolds: jest.fn().mockResolvedValue(0) }));
+  jest.doMock('../modules/mediaServers/watchStatusPushBack', () => ({ pushPendingHolds: jest.fn().mockResolvedValue({}), recordServerPaths: jest.fn().mockResolvedValue(), scheduleFollowUps: jest.fn() }));
   jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
   jest.doMock('../modules/channel/tabVideoCounts', () => ({ setRunHistory: jest.fn(), setDownloadActivityCheck: jest.fn(), refreshAtStartup: jest.fn().mockResolvedValue({}) }));
   jest.doMock('../modules/channel/autoDownloadScheduler', () => ({ setRunTracker: jest.fn() }));

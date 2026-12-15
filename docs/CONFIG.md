@@ -149,14 +149,23 @@ Youtarr must be running at the scheduled time; missed occurrences are not replay
 - **Default**: `""` (empty - downloads to root directory)
 - **Description**: Default download location for untracked channels and channels set to use "Default Subfolder"
 - **Note**: Subfolders are prefixed with `__` on the filesystem (e.g., setting `Sports` creates `__Sports/`)
+- **New installs**: A brand-new install whose downloads folder is empty (it holds nothing but `__` folders, hidden entries, and entries a disk or NAS creates on its own: `lost+found`, `#recycle`, `@eaDir` and `.@__thumb`) starts with `Videos`, so downloads save into `__Videos/`. Existing installs are never changed.
 - **Channel Subfolder Semantics**:
-  - **"Default Subfolder"** (NULL in database): Channel uses this global default setting
-  - **"No Subfolder"** (special value): Channel explicitly downloads to root directory, ignoring the global default
+  - **"Default Subfolder"** (`##USE_GLOBAL_DEFAULT##` in database): Channel uses this global default setting
+  - **"No Subfolder"** (NULL in database): Channel explicitly downloads to root directory, ignoring the global default (once a TV shows folder exists, this option can no longer be chosen, and such a channel saves to the default folder)
   - **Specific subfolder**: Channel downloads to that specific subfolder
 - **Use Cases**:
   - Organize untracked manual downloads into a specific folder
   - Set a default location while allowing individual channels to override
   - Explicitly place specific channels in the root directory using "No Subfolder"
+
+### New Channels Start As
+- **Config Key**: `newChannelTvFolder`
+- **Type**: `string`
+- **Default**: `""` (Videos)
+- **Description**: The TV shows folder a channel you add starts in, by its name without `__` (for example `TV Shows`); `""` starts new channels as Videos. The **Add channel** dialog opens with that TV shows folder as the channel's **Subfolder**, and you can still change it there. Set in Settings -> Core -> **Folders** ("New channels start as"), shown once a TV shows folder exists.
+- **Not affected**: channels you already have, playlists, imported subscriptions, channels added through the External API, and manual downloads.
+- **Note**: A value that names no TV shows folder (a deleted folder, a hand edit) counts as Videos. Saving refuses anything but `""` or an existing TV shows folder ("Choose Videos or a TV shows folder for new channels."), and stores the folder's own spelling. While it names a TV shows folder, that folder cannot be deleted.
 
 ### Flat File Structure Default
 - **Config Key**: `defaultSkipVideoFolder`
@@ -343,7 +352,7 @@ These fields work like the Jellyfin fields above, with `emby*` names. They're re
 | `embyWatchStatusAllUsers` | `boolean` | `true` | Sync watch status for every Emby user. When `false`, only the configured `embyUserId`. |
 | `watchStatusWatchedRule` | `string` | `"any"` | When a video counts as "Watched" in listings: `"any"` (any synced user watched it) or `"primary"` (only the Plex owner / configured Jellyfin/Emby user). |
 
-Sync is one-way (server -> Youtarr). Non-owner Plex users come from the server's play history, which records plays but not in-progress positions: any play marks the video watched for that user. User names are stored in the `media_server_users` table so the video modal can show who watched what. The history pull is incremental via a durable cursor in the `watch_status_sync_cursors` table; deleting that table's `plex` row forces a full history re-scan on the next sync (useful after repairing a path mismatch that had prevented videos from matching).
+Sync reads from the servers (server -> Youtarr); Youtarr writes watch state back only to restore it after a move of your downloads (see [Watch state after a move](USAGE_GUIDE.md#watch-state-after-a-move)). Non-owner Plex users come from the server's play history, which records plays but not in-progress positions: any play marks the video watched for that user. User names are stored in the `media_server_users` table so the video modal can show who watched what. The history pull is incremental via a durable cursor in the `watch_status_sync_cursors` table; deleting that table's `plex` row forces a full history re-scan on the next sync (useful after repairing a path mismatch that had prevented videos from matching).
 
 ## YouTube Data API (Optional)
 
@@ -409,7 +418,7 @@ Sync is one-way (server -> Youtarr). Non-owner Plex users come from the server's
 - **Type**: `boolean`
 - **Default**: `true`
 - **Description**: Generate channel poster images for media servers
-- **Note**: Creates poster.jpg in each channel directory
+- **Note**: Creates poster.jpg in each channel directory. It also gates the posters of shows inside a channel, which are made from an episode's thumbnail (see [The show's poster](USAGE_GUIDE.md#the-shows-poster)).
 
 ### Write Video NFO Files
 - **Config Key**: `writeVideoNfoFiles`

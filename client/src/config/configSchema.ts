@@ -39,6 +39,8 @@ export const CONFIG_FIELDS = {
   preferredResolution: { default: '1080', trackChanges: true },
   videoCodec: { default: 'default', trackChanges: true },
   defaultSubfolder: { default: '', trackChanges: true },
+  // '' = Videos; else the TV shows folder the Add channel dialog preselects
+  newChannelTvFolder: { default: '', trackChanges: true },
   defaultSkipVideoFolder: { default: false, trackChanges: true },
   protectManualDownloads: { default: false, trackChanges: true },
   videoFilenamePrefix: {
@@ -262,6 +264,7 @@ export const DEFAULT_CONFIG: ConfigState = {
   preferredResolution: CONFIG_FIELDS.preferredResolution.default,
   videoCodec: CONFIG_FIELDS.videoCodec.default,
   defaultSubfolder: CONFIG_FIELDS.defaultSubfolder.default,
+  newChannelTvFolder: CONFIG_FIELDS.newChannelTvFolder.default,
   defaultSkipVideoFolder: CONFIG_FIELDS.defaultSkipVideoFolder.default,
   protectManualDownloads: CONFIG_FIELDS.protectManualDownloads.default,
   videoFilenamePrefix: CONFIG_FIELDS.videoFilenamePrefix.default,

@@ -139,6 +139,7 @@ describe('VideoMetadataProcessor', () => {
         description: 'Test video description',
         originalDate: '20240101',
         channel_id: 'UC123456',
+        owner_channel_id: null,
         media_type: 'video',
         content_rating: null,
         age_limit: null,
@@ -158,6 +159,17 @@ describe('VideoMetadataProcessor', () => {
       expect(fs.existsSync).toHaveBeenCalledWith(
         path.join(mockJobsPath, 'info/abc123.info.json')
       );
+    });
+
+    it('copies the owner the post-processor stamped into the info.json', async () => {
+      fs.existsSync.mockReturnValue(true);
+      fs.readFileSync.mockReturnValue(JSON.stringify({ ...mockVideoData, _owner_channel_id: 'UCartist' }));
+      fs.promises.stat.mockResolvedValue({ size: 1024000 });
+
+      const [video] = await VideoMetadataProcessor.processVideoMetadata(['https://youtu.be/abc123']);
+
+      expect(video.owner_channel_id).toBe('UCartist');
+      expect(video.channel_id).toBe('UC123456');
     });
 
     it('should use actual filepath from yt-dlp when available', async () => {
@@ -426,6 +438,7 @@ describe('VideoMetadataProcessor', () => {
         description: undefined,
         originalDate: undefined,
         channel_id: undefined,
+        owner_channel_id: null,
         media_type: 'video',
         content_rating: null,
         age_limit: null,

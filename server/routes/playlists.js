@@ -3,6 +3,7 @@ const { MAX_PLAYLIST_VIDEOS, MAX_SELECTED_DOWNLOAD_IDS, DEFAULT_PREVIEW_COUNT, F
 const { buildVideoThumbnailUrl } = require('../modules/constants/youtube');
 const { createOverrideSettingsValidator } = require('./overrideSettingsValidator');
 const { createSubscribeSettingsValidator } = require('./playlistSubscribeSettings');
+const reorganizeLock = require('../modules/reorganize/reorganizeLock');
 
 // Saved settings the Add Playlist dialog shows when a removed playlist is restored.
 const RESTORE_PREVIEW_SETTING_KEYS = ['auto_download', 'default_sub_folder', 'video_quality', 'audio_format'];
@@ -17,7 +18,7 @@ const SIGN_IN_DEMANDED_WITH_COOKIES = 'YouTube asked for a sign-in even though c
 
 const playlistNotFoundMessage = (err) => (err.usedCookies ? NOT_FOUND_WITH_COOKIES : NOT_FOUND_WITHOUT_COOKIES);
 
-function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, membersAccess = null }) {
+function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, folderChoice, membersAccess = null }) {
   const router = express.Router();
   const { Playlist, PlaylistVideo, Video } = models;
   const downloadDeps = { PlaylistVideo, Video, playlistModule, downloadModule, storageGuard };
@@ -62,14 +63,25 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
   const validateOverrideSettings = createOverrideSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
   const validateSubscribeSettings = createSubscribeSettingsValidator({
     channelSettingsModule,
     ratingMapper,
+    folderChoice,
   });
 
   const logBgFailure = (req, playlistId, op) => (err) => {
     req.log.error({ err, playlist_id: playlistId }, `background ${op} failed`);
+  };
+
+  // The main folder move switches playlists that save to the main folder, so
+  // while it runs no playlist's folder is written and none is unfollowed.
+  // Answers the refusal and returns true while that move runs.
+  const refusedWhileMovingEverything = (res) => {
+    if (!reorganizeLock.coversEverything()) return false;
+    res.status(409).json({ error: reorganizeLock.MOVING_MESSAGE, code: reorganizeLock.REORGANIZE_RUNNING_CODE });
+    return true;
   };
 
   // Soft-deleted playlists (enabled: false) 404 on every id-addressed route.
@@ -260,6 +272,8 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *         description: YouTube demanded a sign-in. Nothing is saved.
    *       404:
    *         description: YouTube reports that the playlist does not exist, which is also its answer for a private playlist without valid cookies. Nothing is saved.
+   *       409:
+   *         description: The main folder move is running (code REORGANIZE_RUNNING). Nothing is saved.
    *       503:
    *         description: Unable to reach YouTube. Nothing is saved.
    *       500:
@@ -268,6 +282,7 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
   router.post('/api/playlists', verifyToken, async (req, res) => {
     const { url } = req.body;
     if (!url) return res.status(400).json({ error: 'url is required' });
+    if (refusedWhileMovingEverything(res)) return;
     try {
       const validated = validateSubscribeSettings(req.body.settings);
       if (!validated.ok) return res.status(400).json({ error: validated.error });
@@ -323,10 +338,13 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *         description: Playlist disabled
    *       404:
    *         description: Playlist not found
+   *       409:
+   *         description: The main folder move is running (code REORGANIZE_RUNNING)
    *       500:
    *         description: Internal server error
    */
   router.delete('/api/playlists/:playlistId', verifyToken, async (req, res) => {
+    if (refusedWhileMovingEverything(res)) return;
     try {
       const p = await Playlist.findOne({ where: { playlist_id: req.params.playlistId } });
       if (!p) return res.status(404).json({ error: 'Playlist not found' });
@@ -360,7 +378,7 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *       404:
    *         description: Playlist not found
    *       409:
-   *         description: A playlist refresh is already in progress
+   *         description: A playlist refresh is already in progress, or enabled is false while the main folder move is running (code REORGANIZE_RUNNING)
    *       422:
    *         description: Playlist exceeds the 5000-entry automatic following limit
    *       503:
@@ -375,6 +393,7 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
     if ('auto_download' in updates && typeof updates.auto_download !== 'boolean') {
       return res.status(400).json({ error: 'auto_download must be a boolean' });
     }
+    if ('enabled' in updates && !updates.enabled && refusedWhileMovingEverything(res)) return;
     try {
       const p = await findEnabledPlaylist(req.params.playlistId);
       if (!p) return res.status(404).json({ error: 'Playlist not found' });
@@ -449,9 +468,11 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
    *       200:
    *         description: Applied settings
    *       400:
-   *         description: Invalid default_sub_folder, sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
+   *         description: Invalid default_sub_folder (including a TV shows folder, or the main folder while TV shows folders exist), sort_order, durations (non-negative integers up to 24 hours, minimum below maximum), or title_filter_regex (must be a string or null and compile as a Python regular expression)
    *       404:
    *         description: Playlist not found
+   *       409:
+   *         description: default_sub_folder is sent while the main folder move is running (code REORGANIZE_RUNNING); nothing is saved
    *       500:
    *         description: Internal server error
    */
@@ -459,9 +480,12 @@ function createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3u
     const allowed = ['default_sub_folder', 'video_quality', 'min_duration', 'max_duration', 'title_filter_regex', 'audio_format', 'default_rating', 'sort_order'];
     const updates = {};
     for (const k of allowed) if (k in req.body) updates[k] = req.body[k];
+    if ('default_sub_folder' in updates && refusedWhileMovingEverything(res)) return;
     if (defaultSubFolderInvalid(updates.default_sub_folder)) {
       return res.status(400).json({ error: 'Invalid default_sub_folder' });
     }
+    const folderProblem = folderChoice.videosFolderProblem(updates.default_sub_folder, { emptyMeans: 'main' });
+    if (folderProblem) return res.status(400).json({ error: folderProblem });
     if ('sort_order' in updates && !VALID_SORT_ORDERS.has(updates.sort_order)) {
       return res.status(400).json({ error: 'Invalid sort_order; expected default or reversed' });
     }

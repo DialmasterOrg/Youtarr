@@ -3,13 +3,15 @@ const fs = require('fs').promises;
 const path = require('path');
 const logger = require('../logger');
 const configModule = require('./configModule');
-const { isVideoDirectoryFor, isFileForVideo, cleanupEmptyChannelDirectory, cleanupEmptyParents, isSubfolderDir, listSubdirectories, removeDirectoryResilient, removeEmptyVideoDirectory } = require('./filesystem');
+const { isVideoDirectoryFor, isFileForVideo, cleanupEmptyChannelDirectory, cleanupEmptyParents, isSubfolderDir, listSubdirectories, removeDirectoryResilient, removeEmptyVideoDirectory, resolveLibraryFolder, locateEpisodeFolders, cleanupEmptyShowFolders, cleanupOrphanShowFolder } = require('./filesystem');
 const { ARR_STAGING_DIR_NAME } = require('./filesystem/constants');
+const { isTvFolderDirectory } = require('./tvShows/channelFolders');
 const m3uGenerator = require('./m3uGenerator');
 const playlistOutputRefresh = require('./playlistOutputRefresh');
 const storageUsage = require('./storageUsage');
 const { STORED_BYTES_SQL } = storageUsage;
 const storageGuard = require('./storageGuard');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const { REMOVAL_REASONS, removedColumns } = require('./videoRemovalState');
 const { checkLibraryAvailable, isUnderLibraryCheckPath, libraryCheckCoversRows, folderHoldsPresentVideos } = require('./libraryRootCheck');
 
@@ -83,12 +85,21 @@ class VideoDeletionModule {
     try {
       const baseDir = configModule.directoryPath;
 
+      if (flat && await this._tryCleanupShowFolders(filePath, baseDir)) {
+        return;
+      }
+
       // Derive channel directory:
       //   Nested: grandparent of filePath (filePath -> videoDir -> channelDir)
       //   Flat: parent of filePath (filePath -> channelDir)
       const channelDir = flat
         ? path.dirname(filePath)
         : path.dirname(path.dirname(filePath));
+
+      // The TV folder itself is never a channel folder: a media server library points at it.
+      if (isTvFolderDirectory(channelDir)) {
+        return;
+      }
 
       // Same rule as the sweep: an empty folder that present videos are still
       // on record in stays (see folderHoldsPresentVideos).
@@ -100,13 +111,38 @@ class VideoDeletionModule {
 
       // With anyDepth the folders above are the user's own layout, not ones
       // Youtarr created, so they stay even when empty.
-      if (removed && !anyDepth) {
+      // A TV folder's own directory stays: a media server library points at it.
+      if (removed && !anyDepth && !isTvFolderDirectory(path.dirname(channelDir))) {
         // Clean up empty subfolder parent (e.g., /base/__subfolder/ now empty)
         await cleanupEmptyParents(path.dirname(channelDir), baseDir);
       }
     } catch (error) {
       logger.warn({ err: error, filePath }, 'Error during channel directory cleanup (non-fatal)');
     }
+  }
+
+  /**
+   * For an episode in a TV folder, remove its season folder and then its show
+   * folder once only metadata and art remain. The TV folder's own directory is
+   * never removed.
+   * @param {string} filePath - The deleted episode's file path
+   * @param {string} baseDir - The downloads root
+   * @returns {Promise<boolean>} - True if the file was an episode in a TV folder
+   * @private
+   */
+  async _tryCleanupShowFolders(filePath, baseDir) {
+    const library = resolveLibraryFolder(filePath, baseDir);
+    if (!library || !isTvFolderDirectory(library.libraryRoot)) {
+      return false;
+    }
+    const folders = locateEpisodeFolders(filePath, library.libraryRoot);
+    if (!folders) {
+      return false;
+    }
+    await cleanupEmptyShowFolders(folders, {
+      keepShowIf: (dir) => folderHoldsPresentVideos(dir, Video)
+    });
+    return true;
   }
 
   /**
@@ -120,6 +156,10 @@ class VideoDeletionModule {
    * @returns {Promise<{success: boolean, videoId: number, error?: string}>}
    */
   async deleteVideoById(videoId, removal = USER_DELETED_REMOVAL, { libraryCheck = null } = {}) {
+    // Its files may be half way to their new place.
+    if (reorganizeLock.coversAnyVideo({ ids: [videoId] })) {
+      return { success: false, videoId, error: reorganizeLock.VIDEO_MESSAGE };
+    }
     try {
       // Fetch video from database
       const video = await Video.findByPk(videoId);
@@ -568,9 +608,15 @@ ${excludeClause}        ORDER BY timeCreated ASC
 
         if (isSubfolderDir(dirName)) {
           // Subfolder directory (e.g., __Music) — check its children as channel dirs
+          // (or show dirs, for a TV folder)
           try {
             const channelDirs = await listSubdirectories(dir);
+            const isTv = isTvFolderDirectory(dir);
             for (const channelDir of channelDirs) {
+              if (isTv) {
+                removed.push(...await cleanupOrphanShowFolder(channelDir, { keepShowIf: keepIf }));
+                continue;
+              }
               const wasRemoved = await cleanupEmptyChannelDirectory(channelDir, baseDir, {
                 includeIgnorableFiles: true,
                 keepIf
@@ -579,8 +625,10 @@ ${excludeClause}        ORDER BY timeCreated ASC
                 removed.push(channelDir);
               }
             }
-            // Clean up the subfolder itself if it's now empty
-            await cleanupEmptyParents(dir, baseDir);
+            // Clean up the subfolder itself if it's now empty; a TV folder's directory stays
+            if (!isTv) {
+              await cleanupEmptyParents(dir, baseDir);
+            }
           } catch (dirError) {
             logger.warn({ err: dirError, dir }, '[Orphan Cleanup] Error processing subfolder directory');
             errors.push(dirError.message);

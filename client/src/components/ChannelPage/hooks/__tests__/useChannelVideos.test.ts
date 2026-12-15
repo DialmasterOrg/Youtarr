@@ -263,6 +263,44 @@ describe('useChannelVideos', () => {
       expect(mockFetch.mock.calls[1][0]).not.toContain('watchedFilter');
     });
 
+    test('sends the chosen show and omits it for every video', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue(mockResponse),
+      });
+
+      renderHook(() => useChannelVideos({ ...defaultParams, showId: 7 }));
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(mockFetch.mock.calls[0][0]).toContain('showId=7');
+
+      renderHook(() => useChannelVideos({ ...defaultParams, showId: null }));
+
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+      });
+      expect(mockFetch.mock.calls[1][0]).not.toContain('showId');
+    });
+
+    test('loads again when another show is chosen', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue(mockResponse),
+      });
+
+      const { rerender } = renderHook(({ showId }: { showId: number | null }) => useChannelVideos({ ...defaultParams, showId }), {
+        initialProps: { showId: null as number | null },
+      });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+      rerender({ showId: 4 });
+
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+      expect(mockFetch.mock.calls[1][0]).toContain('showId=4');
+    });
+
     test('includes correct authentication header', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,

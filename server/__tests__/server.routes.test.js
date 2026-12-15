@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const loggerMock = require('../__mocks__/logger');
-const { findRouteHandlers } = require('./testUtils');
+const { findRouteHandlers, mockTvShowsModules, mockReorganizeModules } = require('./testUtils');
 
 const createMockRequest = (overrides = {}) => ({
   method: 'GET',
@@ -223,6 +223,7 @@ const createServerModule = ({
         const jobModuleMock = {
           onJobAbandoned: jest.fn(),
           onJobEnded: jest.fn(),
+          onBeforeNextJob: jest.fn(),
           getJob: jest.fn((jobId) => {
             if (jobId === 'existing-job') {
               return { id: jobId, status: 'In Progress' };
@@ -230,7 +231,8 @@ const createServerModule = ({
             return null;
           }),
           getRunningJobs: jest.fn(() => []),
-          getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([])
+          getRunningJobsWithFreshVideos: jest.fn().mockResolvedValue([]),
+          getInProgressJobId: jest.fn(() => null)
         };
 
         const videosModuleMock = {
@@ -416,6 +418,8 @@ const createServerModule = ({
         jest.doMock('../models/channelvideo', () => ({
           update: jest.fn().mockResolvedValue([1])
         }));
+        mockTvShowsModules();
+        mockReorganizeModules();
         jest.doMock('../modules/subfolderModule', () => ({
           getAll: jest.fn().mockResolvedValue([]),
           register: jest.fn().mockResolvedValue(undefined),
@@ -424,6 +428,9 @@ const createServerModule = ({
         jest.doMock('../modules/webSocketServer.js', () => jest.fn());
         jest.doMock('node-cron', () => cronMock);
         jest.doMock('../modules/mediaServers/watchStatusScheduler', () => ({ scheduleTask: jest.fn(), subscribe: jest.fn() }));
+        jest.doMock('../modules/mediaServers/libraryCheck', () => ({ check: jest.fn(), applyPlexMapping: jest.fn() }));
+        jest.doMock('../modules/mediaServers/watchStatusHolds', () => ({ hasHolds: jest.fn(() => false), loadHasHolds: jest.fn().mockResolvedValue(false), applyHolds: jest.fn(async (serverType, matches) => matches), expireHolds: jest.fn().mockResolvedValue(0) }));
+        jest.doMock('../modules/mediaServers/watchStatusPushBack', () => ({ pushPendingHolds: jest.fn().mockResolvedValue({}), recordServerPaths: jest.fn().mockResolvedValue(), scheduleFollowUps: jest.fn() }));
         jest.doMock('../modules/channel/channelBackdropBackfill', () => ({ subscribe: jest.fn() }));
         jest.doMock('../modules/channel/tabVideoCounts', () => ({ setRunHistory: jest.fn(), setDownloadActivityCheck: jest.fn(), refreshAtStartup: jest.fn().mockResolvedValue({}) }));
         jest.doMock('../modules/channel/autoDownloadScheduler', () => ({ setRunTracker: jest.fn() }));
@@ -1262,6 +1269,38 @@ describe('server routes - channels', () => {
       expect(channelModuleMock.getChannelVideos).not.toHaveBeenCalled();
     });
 
+    test('passes a showId to channel module as the last argument', async () => {
+      const { app, channelModuleMock } = await createServerModule();
+
+      const handlers = findRouteHandlers(app, 'get', '/getchannelvideos/:channelId');
+      const getVideosHandler = handlers[handlers.length - 1];
+
+      const req = createMockRequest({ params: { channelId: 'channel-1' }, query: { showId: '7', deletedFilter: 'exclude' } });
+      const res = createMockResponse();
+
+      await getVideosHandler(req, res);
+
+      const args = channelModuleMock.getChannelVideos.mock.calls[0];
+      expect([args.length, args[17], args[18]]).toEqual([19, 'exclude', 7]);
+      expect(res.statusCode).toBe(200);
+    });
+
+    test.each(['abc', '0', '-2', '1.5'])('rejects the showId %s with 400', async (showId) => {
+      const { app, channelModuleMock } = await createServerModule();
+
+      const handlers = findRouteHandlers(app, 'get', '/getchannelvideos/:channelId');
+      const getVideosHandler = handlers[handlers.length - 1];
+
+      const req = createMockRequest({ params: { channelId: 'channel-1' }, query: { showId } });
+      const res = createMockResponse();
+
+      await getVideosHandler(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({ error: 'Invalid showId' });
+      expect(channelModuleMock.getChannelVideos).not.toHaveBeenCalled();
+    });
+
     test('answers 404 for an unknown channel', async () => {
       const { app, channelModuleMock } = await createServerModule();
       channelModuleMock.getChannelVideos.mockRejectedValueOnce(
@@ -1468,7 +1507,7 @@ describe('server routes - channels', () => {
       expect(channelModuleMock.updateChannelsByDelta).toHaveBeenCalledWith({
         enableUrls: ['https://youtube.com/@new'],
         disableUrls: ['https://youtube.com/@old'],
-        channelSettingsModule: expect.any(Object)
+        channelSettingsModule: expect.any(Object),
       });
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ status: 'success' });
@@ -1499,7 +1538,7 @@ describe('server routes - channels', () => {
           { url: 'https://youtube.com/@channel2', channel_id: 'UC456' }
         ],
         disableUrls: [],
-        channelSettingsModule: expect.any(Object)
+        channelSettingsModule: expect.any(Object),
       });
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ status: 'success' });
@@ -1545,6 +1584,55 @@ describe('server routes - channels', () => {
       expect(res.body).toEqual({
         error: 'Cannot change subfolder while downloads are in progress for this channel'
       });
+    });
+
+    test('passes no running-download check to the channel module', async () => {
+      const { app, channelModuleMock } = await createServerModule();
+
+      const handlers = findRouteHandlers(app, 'post', '/updatechannels');
+      const updateHandler = handlers[handlers.length - 1];
+
+      await updateHandler(createMockRequest({ body: { add: ['https://youtube.com/@new'] } }), createMockResponse());
+
+      expect(channelModuleMock.updateChannelsByDelta.mock.calls[0][0]).not.toHaveProperty('isDownloadRunning');
+    });
+
+    test.each([
+      [409, 'This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.'],
+      [409, 'This channel\'s downloads are being moved. Try again when that finishes.'],
+      [400, 'TV shows are video-only. Change this channel\'s download type to Video Only first.'],
+    ])('returns a layout guard refusal as %i with its message', async (status, message) => {
+      const { app, channelModuleMock } = await createServerModule();
+      channelModuleMock.updateChannelsByDelta.mockRejectedValueOnce(Object.assign(new Error(message), { status }));
+
+      const handlers = findRouteHandlers(app, 'post', '/updatechannels');
+      const updateHandler = handlers[handlers.length - 1];
+
+      const req = createMockRequest({
+        body: { add: [{ url: 'https://youtube.com/@tv', settings: { sub_folder: 'TV Shows' } }] }
+      });
+      const res = createMockResponse();
+
+      await updateHandler(req, res);
+
+      expect(res.statusCode).toBe(status);
+      expect(res.body).toEqual({ error: message });
+    });
+
+    test('returns 500 for an error carrying another status', async () => {
+      const { app, channelModuleMock } = await createServerModule();
+      channelModuleMock.updateChannelsByDelta.mockRejectedValueOnce(
+        Object.assign(new Error('Request failed with status code 401'), { status: 401 })
+      );
+
+      const handlers = findRouteHandlers(app, 'post', '/updatechannels');
+      const updateHandler = handlers[handlers.length - 1];
+
+      const res = createMockResponse();
+      await updateHandler(createMockRequest({ body: { add: ['https://youtube.com/@new'] } }), res);
+
+      expect(res.statusCode).toBe(500);
+      expect(res.body).toEqual({ status: 'error', message: 'Failed to update channels' });
     });
 
     test('returns 400 when delta payload has no changes', async () => {

@@ -28,6 +28,10 @@ export interface VideoListContainerProps<IdType extends string | number> {
   toolbarRightActions?: React.ReactNode;
   tabsSlot?: React.ReactNode;
   customFilters?: React.ReactNode;
+  /** A custom filter is narrowing the list, so the panel's Clear All is offered for it too */
+  customFiltersActive?: boolean;
+  /** Clear All's reset of the custom filters */
+  onClearCustomFilters?: () => void;
 
   itemCount: number;
   isLoading: boolean;
@@ -57,6 +61,8 @@ function VideoListContainer<IdType extends string | number>({
   toolbarRightActions,
   tabsSlot,
   customFilters,
+  customFiltersActive,
+  onClearCustomFilters,
   itemCount,
   isLoading,
   isError,
@@ -117,6 +123,8 @@ function VideoListContainer<IdType extends string | number>({
           else state.setFilterPanelOpen(false);
         }}
         customFilters={customFilters}
+        customFiltersActive={customFiltersActive}
+        onClearCustomFilters={onClearCustomFilters}
       />
 
       {showSummaryChips && (

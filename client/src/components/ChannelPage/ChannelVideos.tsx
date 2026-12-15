@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Card } from '../ui';
 import {
   Download as DownloadIcon,
@@ -23,6 +23,8 @@ import ChannelVideosLoadingSkeleton from './components/ChannelVideosLoadingSkele
 import ChannelVideosSelectButtons from './components/ChannelVideosSelectButtons';
 import ChannelVideosTabs from './components/ChannelVideosTabs';
 import InfiniteScrollSentinel from './components/InfiniteScrollSentinel';
+import ChannelShowFilter from './components/TitleShows/ChannelShowFilter';
+import MissingEpisodesDialog from './components/TitleShows/MissingEpisodesDialog';
 import { channelVideoToModalData } from './channelVideoModalData';
 import { useChannelSelectionPill } from './hooks/useChannelVideoSelection';
 import { useChannelVideosController } from './hooks/useChannelVideosController';
@@ -36,8 +38,16 @@ interface ChannelVideosProps {
   channelVideoQuality?: string | null;
   channelAudioFormat?: string | null;
   channelAvailableTabs?: string | null;
+  /** Set for a channel saved as a TV show: the download dialogs say where a download goes */
+  tvShowName?: string | null;
   onVideosLoaded?: (channelId: string) => void;
+  /** The channel's active title shows, for the show filter */
+  titleShows?: Array<{ id: number; name: string }>;
+  /** A new value reloads the list */
+  refreshKey?: number;
 }
+
+const NO_SHOWS: Array<{ id: number; name: string }> = [];
 
 const VIEW_MODE_STORAGE_KEY = 'youtarr:channelVideosViewMode';
 const MOBILE_VIEW_MODES: VideoListViewMode[] = ['grid', 'list'];
@@ -47,6 +57,8 @@ function ChannelVideos({
   token,
   channelAutoDownloadTabs,
   channelName = '',
+  tvShowName = null,
+  titleShows = NO_SHOWS,
   ...channelProps
 }: ChannelVideosProps) {
   const isMobile = useMediaQuery('(max-width: 767px)');
@@ -58,6 +70,9 @@ function ChannelVideos({
 
   const [mobileTooltip, setMobileTooltip] = useState<string | null>(null);
   const [modalVideo, setModalVideo] = useState<ChannelVideo | null>(null);
+  const [missingShowId, setMissingShowId] = useState<number | null>(null);
+  const titleShowIds = useMemo(() => titleShows.map((show) => show.id), [titleShows]);
+  const tvHasShows = tvShowName !== null && titleShows.length > 0;
 
   const {
     channelId,
@@ -89,7 +104,7 @@ function ChannelVideos({
     errorMessage,
     clearSuccessMessage,
     clearErrorMessage,
-  } = useChannelVideosController({ token, ...channelProps, search: listState.search });
+  } = useChannelVideosController({ token, ...channelProps, search: listState.search, titleShowIds });
 
   const downloadActions: SelectionAction<string>[] = [
     {
@@ -156,6 +171,16 @@ function ChannelVideos({
           selection={activeSelection}
           viewModes={availableViewModes}
           filters={query.filterConfigs}
+          customFilters={titleShows.length > 0 ? (
+            <ChannelShowFilter
+              shows={titleShows}
+              value={query.showFilter}
+              onChange={query.setShowFilter}
+              onShowMissing={setMissingShowId}
+            />
+          ) : undefined}
+          customFiltersActive={query.showFilter !== null}
+          onClearCustomFilters={() => query.setShowFilter(null)}
           searchPlaceholder="Search videos..."
           headerSlot={
             <ChannelVideosHeader
@@ -255,6 +280,8 @@ function ChannelVideos({
         missingVideoCount={selection.missingVideoCount}
         selectedForDeletion={selection.selectedForDeletion.length}
         {...downloadDefaults}
+        tvShowName={tvShowName}
+        tvHasShows={tvHasShows}
         selectedTab={selectedTab || 'videos'}
         tabLabel={tabLabel}
         tabStats={selectedTabStats}
@@ -278,6 +305,8 @@ function ChannelVideos({
         tabType={selectedTab || 'videos'}
         tabLabel={tabLabel}
         {...downloadDefaults}
+        tvShowName={tvShowName}
+        tvHasShows={tvHasShows}
         runMetadataFetch={listing.runMetadataFetch}
         onStarted={listing.onDownloadAllStarted}
       />
@@ -298,6 +327,19 @@ function ChannelVideos({
           onRatingChanged={() => refetchVideos()}
           onAvailabilityDetected={overrides.setAvailability}
           onPublishedDateDetected={overrides.setPublishedAt}
+          // The server can assign an episode only for a TV channel with an active show: ask nothing otherwise.
+          tvChannel={tvShowName !== null && titleShows.length > 0}
+          onEpisodeChanged={() => refetchVideos()}
+        />
+      )}
+
+      {channelId && (
+        <MissingEpisodesDialog
+          open={missingShowId !== null}
+          token={token}
+          channelId={channelId}
+          showId={missingShowId}
+          onClose={() => setMissingShowId(null)}
         />
       )}
     </>

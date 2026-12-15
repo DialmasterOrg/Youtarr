@@ -37,6 +37,8 @@ https://github.com/user-attachments/assets/a80548fc-bcf9-4ad0-889c-dbd5aac250ee
 ### Your library
 
 - **Organized by Channel**: Each channel gets its own folder, and you can group channels into subfolders (e.g., `__kids`, `__music`, `__news`) to create separate media server libraries
+- **Channels as TV Shows**: Save a channel in a TV shows folder and it becomes a TV show for Plex, Jellyfin, Emby, and Kodi, with a season folder per upload year and an NFO file for every episode. When a channel switches, Youtarr moves the videos it already downloaded, after you review the move ([guide](docs/USAGE_GUIDE.md#moving-existing-downloads))
+- **Shows Inside a Channel**: Turn a series a channel uploads between its other videos into a TV show of its own, matched and numbered by its video titles ([guide](docs/USAGE_GUIDE.md#shows-inside-a-channel))
 - **Custom Filenames**: Choose how your video files are named with a template, with a live preview and ready-made presets ([details](docs/CONFIG.md#video-filename-template))
 - **Metadata**: NFO files, poster images, and embedded MP4 metadata for all media servers, plus content ratings (`G`, `PG`, `PG-13`, `R`, and so on) per video or per channel and extra tags per channel
 - **Browse and Play**: Search and filter every video from your channels, with tabs for Videos, Shorts, and Streams. Click a thumbnail to see its details and play a downloaded video right in your browser; no media server required
@@ -45,7 +47,7 @@ https://github.com/user-attachments/assets/a80548fc-bcf9-4ad0-889c-dbd5aac250ee
 ### Media servers and integrations
 
 - **Library Refresh**: Youtarr refreshes your Plex, Jellyfin, or Emby library after each download, so new videos show up right away
-- **Watch Status Sync**: Pull watched state from Plex, Jellyfin, and Emby for every user on the server, show a Watched chip on listing pages, and filter your library by watched or unwatched. It's one-way; Youtarr never writes back to your servers
+- **Watch Status Sync**: Pull watched state from Plex, Jellyfin, and Emby for every user on the server, show a Watched chip on listing pages, and filter your library by watched or unwatched. Youtarr writes watch state to your servers only to restore it on files it has moved
 - **Sonarr and Radarr**: Add Youtarr to Sonarr or Radarr as an indexer and download client. A search there finds matching YouTube videos, Youtarr downloads the one that gets grabbed, and Sonarr or Radarr imports it into its own library ([guide](docs/SONARR_RADARR.md))
 - **REST API**: Full API with interactive [Swagger/OpenAPI documentation](http://localhost:3087/swagger) for automation and integrations
 - **Dashboards**: Show your library totals and download status in [Homarr](https://homarr.dev) or [LobsterBoard](https://github.com/Curbob/LobsterBoard), or read the same status from any monitoring tool. The key a dashboard stores is read-only and cannot start downloads ([guide](docs/API_INTEGRATION.md#dashboards))

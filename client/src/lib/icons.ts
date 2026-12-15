@@ -75,6 +75,7 @@ export {
   Hash,
   Tag,
   Tags,
+  Tv,
   Clock3 as Timer,
   Gauge,
   Wifi,
@@ -155,4 +156,10 @@ export {
   Pencil,
   Radio,
   ClipboardList,
+  ArrowLeft,
+  ArrowRight,
+  MinusCircle,
+  Film,
+  HelpCircle,
+  Library,
 } from 'lucide-react';

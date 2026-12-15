@@ -6,10 +6,12 @@
 }*/
 
 import type { RemovalReason } from '../utils/videoRemoval';
+import type { EpisodeInfo } from './tvShows';
 
 export interface VideoData {
   id: number;
   youtubeId: string;
+  episode?: EpisodeInfo | null;
   youTubeChannelName: string;
   youTubeVideoName: string;
   timeCreated: string;

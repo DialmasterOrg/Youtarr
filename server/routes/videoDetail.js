@@ -118,6 +118,19 @@ function createVideoDetailRoutes({ verifyToken, videosModule, videoMetadataModul
    *                   type: string
    *                   nullable: true
    *                   description: YouTube availability; `subscriber_only` marks a members-only video
+   *                 episode:
+   *                   type: object
+   *                   nullable: true
+   *                   description: Show and episode code when the downloaded file is a TV episode; null otherwise
+   *                   properties:
+   *                     showName:
+   *                       type: string
+   *                     season:
+   *                       type: integer
+   *                     episode:
+   *                       type: integer
+   *                     code:
+   *                       type: string
    *                 membersAccess:
    *                   type: string
    *                   nullable: true

@@ -1,6 +1,9 @@
 const Channel = require('../models/channel');
 const configModule = require('./configModule');
+const logger = require('../logger');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
+const { tvChannelIdsAmong } = require('./tvShows/channelFolders');
+const { coerceAudioFormat } = require('./tvShows/routing');
 
 /**
  * Buckets playlist videos by their resolved COMMAND settings (resolution,
@@ -8,6 +11,8 @@ const downloadSettingsResolver = require('./download/downloadSettingsResolver');
  * Routing settings (subfolder, rating) are intentionally not resolved here: they
  * are applied per-video at finalize time by the post-processor, which reads the
  * real channel from the downloaded .info.json. See downloadSettingsResolver.
+ * The one exception is TV: an MP3 type is downgraded to video for a video of a
+ * TV channel, since it will be saved as an episode.
  */
 class PlaylistDownloadGrouper {
   async loadChannelMap(channelIds) {
@@ -27,8 +32,12 @@ class PlaylistDownloadGrouper {
   }
 
   async buildGroups(playlist, entries, overrideSettings = {}) {
-    const channelMap = await this.loadChannelMap(entries.map((e) => e.channel_id));
+    const [channelMap, tvOwners] = await Promise.all([
+      this.loadChannelMap(entries.map((e) => e.channel_id)),
+      tvChannelIdsAmong(entries.map((e) => e.channel_id)),
+    ]);
     const groups = new Map();
+    let downgraded = 0;
 
     for (const entry of entries) {
       const channel = entry.channel_id ? channelMap.get(entry.channel_id) || null : null;
@@ -41,9 +50,15 @@ class PlaylistDownloadGrouper {
       // Preserve the executor's audio contract: an explicitly provided
       // audioFormat wins even when it is null (= force video-only). The
       // generic resolver treats null as "no override".
-      const audioFormat = overrideSettings.audioFormat !== undefined
-        ? overrideSettings.audioFormat
-        : resolved.audioFormat;
+      const audio = coerceAudioFormat({
+        audioFormat: overrideSettings.audioFormat !== undefined
+          ? overrideSettings.audioFormat
+          : resolved.audioFormat,
+        hardOverride: overrideSettings.subfolder,
+        ownerIsTvChannel: tvOwners.has(entry.channel_id),
+      });
+      if (audio.downgraded) downgraded += 1;
+      const { audioFormat } = audio;
       const { resolution, skipVideoFolder } = resolved;
 
       const key = JSON.stringify({ resolution, audioFormat, skipVideoFolder });
@@ -53,6 +68,12 @@ class PlaylistDownloadGrouper {
       groups.get(key).youtubeIds.push(entry.youtube_id);
     }
 
+    if (downgraded > 0) {
+      logger.warn(
+        { playlistId: playlist.playlist_id, downgraded },
+        'MP3 download type downgraded to video for videos saved as TV episodes'
+      );
+    }
     return Array.from(groups.values());
   }
 }

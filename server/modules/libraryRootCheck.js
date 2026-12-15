@@ -562,4 +562,5 @@ module.exports = {
   isRowUnderLibraryCheck,
   libraryCheckCoversRows,
   countRowsUnderLibraryCheck,
+  escapeLike,
 };

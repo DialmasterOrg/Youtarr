@@ -591,5 +591,6 @@ module.exports = {
   listDirectory,
   listSubdirectories,
   isMainVideoFile,
-  directoryHasFiles
+  directoryHasFiles,
+  isStrictlyInside
 };

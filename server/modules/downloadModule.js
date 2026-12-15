@@ -8,6 +8,12 @@ const DownloadExecutor = require('./download/downloadExecutor');
 const YtdlpCommandBuilder = require('./download/ytdlpCommandBuilder');
 const tempPathManager = require('./download/tempPathManager');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
+const channelFolders = require('./tvShows/channelFolders');
+const libraryLayouts = require('./tvShows/libraryLayouts');
+const { isMp3Format } = require('./tvShows/constants');
+const { coerceAudioFormat } = require('./tvShows/routing');
+const videoOwner = require('./videoOwner');
+const episodeConflicts = require('./tvShows/episodeConflicts');
 const {
   MANUAL_DOWNLOAD_LABEL, EXTERNAL_REQUEST_JOB_LABEL, playlistJobLabel, playlistRetryJobLabel, autoRetryJobLabel,
   isArrBridgeJob,
@@ -48,6 +54,15 @@ function describeStartError(err) {
 // The shape run summaries and notifications receive.
 function toStoppedGroup(stopped) {
   return { group: stopped.group, reason: stopped.reason, terminated: stopped.status === 'Terminated' };
+}
+
+// Whether resolved groups keep show-only channels to their title shows (a
+// group with show filters, or show-only channels left out of the run), which
+// the single unfiltered channel job would undo.
+function limitsShowOnlyChannels(groups) {
+  if (!groups) return false;
+  if (groups.channelsLeftOut && groups.channelsLeftOut.length > 0) return true;
+  return groups.some((group) => Boolean(group.filterConfig && group.filterConfig.showFilters));
 }
 
 class DownloadModule {
@@ -279,8 +294,16 @@ class DownloadModule {
       }
     }
 
+    let groups = null;
     try {
-      const groups = await channelDownloadGrouper.generateDownloadGroups(overrideResolution);
+      groups = await channelDownloadGrouper.generateDownloadGroups(overrideResolution);
+
+      // Show-only channels the grouper left out (their show filters could not
+      // be read) are kept out only by the grouped path: the single job below
+      // downloads every enabled channel. With no group left it ends at once.
+      if (groups && groups.channelsLeftOut && groups.channelsLeftOut.length > 0) {
+        return await this.doGroupedChannelDownloads(jobData, groups, isNextJob);
+      }
 
       if (!groups || groups.length === 0) {
         // No enabled channels or failed to resolve groups - fall back to single job behavior
@@ -317,6 +340,13 @@ class DownloadModule {
 
       return await this.doSingleChannelDownloadJob(jobDataWithQuality, isNextJob);
     } catch (err) {
+      // The single job downloads every enabled channel unfiltered, so it never
+      // stands in for groups that limit show-only channels: the caller ends
+      // the run and logs the error.
+      if (limitsShowOnlyChannels(groups)) {
+        logger.warn({ channelsLeftOut: groups.channelsLeftOut || [] }, 'Grouped channel download failed; not falling back to the unfiltered single job');
+        throw err;
+      }
       console.error('Error generating channel download groups, falling back to single job:', err);
       return await this.doSingleChannelDownloadJob(jobData, isNextJob);
     }
@@ -784,6 +814,17 @@ class DownloadModule {
     }
   }
 
+  // Whether a video among these URLs already belongs to a TV channel by its
+  // stored owner (videoOwner.storedOwnerIds), so it will be saved as an episode.
+  async storedOwnerIsTvChannel(urls) {
+    const youtubeIds = (urls || []).flatMap((url) => {
+      try { return [normalizeUrlToVideoId(url).id]; } catch { return []; }
+    });
+    const owners = await videoOwner.storedOwnerIds(youtubeIds);
+    if (owners.size === 0) return false;
+    return (await channelFolders.tvChannelIdsAmong([...new Set(owners.values())])).size > 0;
+  }
+
   /**
    * @param {Object} reqOrJobData - request (body) or job data
    * @param {boolean} [isNextJob]
@@ -864,7 +905,7 @@ class DownloadModule {
             const Channel = require('../models/channel');
             channelRecord = await Channel.findOne({
               where: { channel_id: channelId },
-              attributes: ['video_quality', 'audio_format', 'skip_video_folder'],
+              attributes: ['video_quality', 'audio_format', 'skip_video_folder', 'sub_folder'],
             });
 
             if (!effectiveQuality && channelRecord && channelRecord.video_quality) {
@@ -881,9 +922,31 @@ class DownloadModule {
         const subfolderFallback = overrideSettings.subfolderFallback !== undefined ? overrideSettings.subfolderFallback : null;
         const ratingFallback = overrideSettings.ratingFallback !== undefined ? overrideSettings.ratingFallback : null;
         // Use override audioFormat if explicitly provided (even if null), otherwise fall back to channel's audio_format setting
-        const audioFormat = overrideSettings.audioFormat !== undefined
+        const requestedAudioFormat = overrideSettings.audioFormat !== undefined
           ? overrideSettings.audioFormat
           : (channelRecord && channelRecord.audio_format) || null;
+        let ownerIsTvChannel = channelFolders.channelTvFolder(channelRecord) !== null;
+        // A channel id with no channels row (the Videos page sends the
+        // uploader's, untracked for a VEVO upload): the post-processor files
+        // the video under its stored owner, so an MP3 type is predicted from
+        // that owner. Asked only for an MP3 type with a TV shows folder.
+        if (!ownerIsTvChannel && channelId && !channelRecord && !subfolderOverride
+          && isMp3Format(requestedAudioFormat) && libraryLayouts.hasTvFolders()) {
+          try {
+            ownerIsTvChannel = await this.storedOwnerIsTvChannel(urls);
+          } catch (ownerErr) {
+            logger.warn({ err: ownerErr, jobId, channelId }, 'Could not read the stored owners of the videos to download');
+          }
+        }
+        const audio = coerceAudioFormat({
+          audioFormat: requestedAudioFormat,
+          hardOverride: subfolderOverride,
+          ownerIsTvChannel,
+        });
+        if (audio.downgraded) {
+          logger.warn({ jobId, channelId }, 'MP3 download type downgraded to video for videos saved as TV episodes');
+        }
+        const { audioFormat } = audio;
 
         // Persist resolved quality for any subsequent retries of this job
         this.setJobDataValue(jobData, 'effectiveQuality', resolution);
@@ -968,6 +1031,9 @@ class DownloadModule {
                 await archiveModule.removeVideoFromArchive(video.youtube_id);
                 logger.info({ youtubeId: video.youtube_id }, 'Removed ignored video from archive for manual download');
               }
+              // A title-show duplicate Youtarr suppressed gets its line back
+              // after the job unless it downloads.
+              await episodeConflicts.noteArchiveLinesRemoved(ignoredVideos.map((video) => video.youtube_id));
             }
           } catch (err) {
             logger.error({ err }, 'Error removing ignored videos from archive');

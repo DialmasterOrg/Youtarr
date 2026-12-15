@@ -6,6 +6,13 @@ const channelThumbnails = require('./channelThumbnails');
 const channelProvisioning = require('./channelProvisioning');
 const tabDownloadStats = require('./tabDownloadStats');
 const m3uGenerator = require('../m3uGenerator');
+const channelFolders = require('../tvShows/channelFolders');
+const channelLayout = require('../tvShows/channelLayout');
+const libraryLayouts = require('../tvShows/libraryLayouts');
+const titleShowQueries = require('../tvShows/titleShowQueries');
+const titleShowStore = require('../tvShows/titleShowStore');
+const { LAYOUT_TV, LAYOUT_VIDEOS } = require('../tvShows/constants');
+const reorganizeLock = require('../reorganize/reorganizeLock');
 
 const SUB_FOLDER_DEFAULT_KEY = '__default__';
 // The largest page size the client offers (ALLOWED_PAGE_SIZES in
@@ -24,6 +31,21 @@ function withoutUnchangedSubFolder(settings, channel) {
   const rest = { ...settings };
   delete rest.sub_folder;
   return rest;
+}
+
+/**
+ * Refuse an existing channel's add-item settings the way the save would: while
+ * a move covers the channel, or when the change needs a move (throws with .status).
+ */
+async function checkAddSettings(channel, settings) {
+  reorganizeLock.assertChannelFree(channel.channel_id);
+  const saved = withoutUnchangedSubFolder(settings, channel);
+  await channelLayout.checkChannelSettingsChange({
+    channel,
+    newSubFolder: saved.sub_folder === undefined ? undefined : (saved.sub_folder ? saved.sub_folder.trim() : null),
+    newAudioFormat: saved.audio_format,
+    subscribing: true,
+  });
 }
 
 class ChannelCatalog {
@@ -132,7 +154,9 @@ class ChannelCatalog {
    * @param {string} [options.searchTerm=''] - Search term for uploader or URL
    * @param {string} [options.sortBy='name'] - Sort field ('name'|'uploader'|'createdAt')
    * @param {string} [options.sortOrder='asc'] - Sort direction ('asc'|'desc')
-   * @returns {Promise<{channels: Array, total: number, page: number, pageSize: number, totalPages: number}>}
+   * @param {string} [options.layout] - 'tv' or 'videos' to list only channels in that layout; any other value is ignored
+   * @returns {Promise<{channels: Array, total: number, page: number, pageSize: number, totalPages: number, subFolders: Array<string>, hasTvFolders: boolean}>}
+   *   hasTvFolders comes from the layout cache (no query), so the Channels page needs no folder request of its own
    */
   async getChannelsPaginated({
     page = 1,
@@ -141,6 +165,7 @@ class ChannelCatalog {
     sortBy = 'name',
     sortOrder = 'asc',
     subFolder = null,
+    layout = null,
   } = {}) {
     const parsedPage = parseInt(page, 10);
     const parsedPageSize = parseInt(pageSize, 10);
@@ -169,6 +194,14 @@ class ChannelCatalog {
         };
       } else {
         whereClause.sub_folder = normalizedSubFolder;
+      }
+    }
+
+    if (layout === LAYOUT_TV || layout === LAYOUT_VIDEOS) {
+      const layoutCondition = channelFolders.layoutWhere(layout);
+      if (layoutCondition) {
+        // A sub_folder or Op.or from the filters above must not be overwritten.
+        whereClause[Op.and] = [layoutCondition];
       }
     }
 
@@ -204,6 +237,22 @@ class ChannelCatalog {
         return new Map();
       });
 
+      const entries = rows.map((channel) => channelMappers.mapChannelListEntry(channel, statsByChannel.get(channel.channel_id)));
+
+      // The "N shows" chip, decoration as well. Only a TV channel's shows take
+      // videos (a channel resting as Videos keeps them unused), and the cached
+      // hasActiveShows leaves out the rest, so a page with no TV channel that
+      // has a show (any page of an install without a TV shows folder) runs no query.
+      const countedIds = new Set(entries
+        .filter((entry) => entry.layout === LAYOUT_TV && titleShowStore.hasActiveShows(entry.channel_id))
+        .map((entry) => entry.channel_id));
+      const titleShowCounts = countedIds.size > 0
+        ? await titleShowQueries.countActiveByChannel([...countedIds]).catch((err) => {
+          logger.warn({ err }, 'Failed to count channel title shows');
+          return new Map();
+        })
+        : new Map();
+
       const totalPages = count > 0 ? Math.ceil(count / safePageSize) : 0;
       const normalizedSubFolders = distinctSubFolders
         .map((entry) => entry.sub_folder)
@@ -216,12 +265,16 @@ class ChannelCatalog {
         });
 
       return {
-        channels: rows.map((channel) => channelMappers.mapChannelListEntry(channel, statsByChannel.get(channel.channel_id))),
+        channels: entries.map((entry) => {
+          const titleShows = countedIds.has(entry.channel_id) ? titleShowCounts.get(entry.channel_id) : undefined;
+          return titleShows ? { ...entry, titleShows } : entry;
+        }),
         total: count,
         page: safePage,
         pageSize: safePageSize,
         totalPages,
         subFolders: normalizedSubFolders,
+        hasTvFolders: libraryLayouts.hasTvFolders(),
       };
     } catch (err) {
       logger.error({ err }, 'Error retrieving paginated channels');
@@ -232,6 +285,7 @@ class ChannelCatalog {
         pageSize: safePageSize,
         totalPages: 0,
         subFolders: [],
+        hasTvFolders: false,
       };
     }
   }
@@ -272,9 +326,11 @@ class ChannelCatalog {
       const toEnable = desiredUrls.filter((url) => existingMap.get(url) !== true);
 
       const desiredSet = new Set(desiredUrls);
-      const toDisable = existing
-        .filter((c) => c.enabled === true && !desiredSet.has(c.url))
-        .map((c) => c.url);
+      const disabling = existing.filter((c) => c.enabled === true && !desiredSet.has(c.url));
+      const toDisable = disabling.map((c) => c.url);
+
+      // Before any write, so a refused list changes nothing.
+      this._assertChangesFree(toEnable.length + toDisable.length, disabling.map((c) => c.channel_id));
 
       for (const url of toEnable) {
         // Pass enableChannel=true when getting channel info for new/disabled channels
@@ -291,8 +347,46 @@ class ChannelCatalog {
         await this._disableChannelsByUrl(toDisable);
       }
     } catch (err) {
+      // A move's refusal reaches the caller; any other failure is only logged.
+      if (err && err.code === reorganizeLock.REORGANIZE_RUNNING_CODE) throw err;
       logger.error({ err }, 'Error updating channels in database');
     }
+  }
+
+  /**
+   * While a move of downloaded files runs, refuse disabling a channel it
+   * covers, or any change while it covers everything. A synchronous lock read.
+   * @param {number} changeCount - Channels the call would enable or disable
+   * @param {string[]} disablingChannelIds - Channels the call would disable
+   * @throws {Error} The lock's 409 (status, code REORGANIZE_RUNNING)
+   */
+  _assertChangesFree(changeCount, disablingChannelIds) {
+    if (reorganizeLock.coversEverything() && changeCount > 0) reorganizeLock.assertInactive();
+    for (const channelId of disablingChannelIds) reorganizeLock.assertChannelFree(channelId);
+  }
+
+  /**
+   * _assertChangesFree for a delta, which names its disables by URL only.
+   * Reads nothing while no move runs.
+   */
+  async _assertDeltaFree(toEnable, toDisable) {
+    if (!reorganizeLock.isActive()) return;
+    const disabling = toDisable.length > 0 && !reorganizeLock.coversEverything()
+      ? await Channel.findAll({ where: { url: toDisable }, attributes: ['channel_id'] })
+      : [];
+    this._assertChangesFree(toEnable.length + toDisable.length, disabling.map((channel) => channel.channel_id));
+  }
+
+  /** The channel row an add item names, by URL and then by channel_id; null when neither is stored. */
+  async _findAddItemChannel({ url, channel_id }) {
+    let foundChannel = null;
+    if (url) {
+      foundChannel = await Channel.findOne({ where: { url } });
+    }
+    if (!foundChannel && channel_id) {
+      foundChannel = await Channel.findOne({ where: { channel_id } });
+    }
+    return foundChannel;
   }
 
   /**
@@ -304,7 +398,9 @@ class ChannelCatalog {
    * @param {Object} [options.channelSettingsModule] - Validates and applies add-item settings; passed at call time
    *   to keep channelSettingsModule (and its model graph) out of the channel module's require chain
    * @returns {Promise<void>}
-   * @throws {Error} code INVALID_CHANNEL_SETTINGS when any add item's settings are invalid; nothing is changed
+   * @throws {Error} code INVALID_CHANNEL_SETTINGS when any add item's settings are invalid; nothing is changed.
+   *   A 409 (status, code) while a move covers a channel of the delta, or when an existing channel's settings
+   *   need a move; nothing is changed
    */
   async updateChannelsByDelta({ enableUrls = [], disableUrls = [], channelSettingsModule } = {}) {
     // Handle both string URLs and objects with url/channel_id/settings
@@ -337,21 +433,19 @@ class ChannelCatalog {
       new Set((disableUrls || []).map((u) => (u || '').trim()).filter(Boolean))
     );
 
+    // Every refusal is found before the first write, so a refused delta
+    // changes nothing.
+    await this._assertDeltaFree(toEnable, toDisable);
+    const resolved = [];
+    for (const item of toEnable) {
+      const foundChannel = await this._findAddItemChannel(item);
+      if (foundChannel && item.settings) await checkAddSettings(foundChannel, item.settings);
+      resolved.push({ ...item, foundChannel });
+    }
+
     try {
-      for (const { url, channel_id, settings } of toEnable) {
-        let foundChannel = null;
-
-        // First try to find by URL
-        if (url) {
-          foundChannel = await Channel.findOne({ where: { url } });
-        }
-
-        // If not found by URL and we have a channel_id, try that
-        if (!foundChannel && channel_id) {
-          foundChannel = await Channel.findOne({ where: { channel_id } });
-        }
-
-        // If still not found, as a last resort fetch from YouTube
+      for (const { url, channel_id, settings, foundChannel } of resolved) {
+        // If not found, as a last resort fetch from YouTube
         // This should rarely happen - only if channel was somehow deleted or never added
         if (!foundChannel) {
           logger.warn({ url, channel_id }, 'Channel not found in database, fetching from YouTube');
@@ -363,7 +457,8 @@ class ChannelCatalog {
               const provisioned = await Channel.findOne({ where: { channel_id: channelInfo.id } });
               await channelSettingsModule.updateChannelSettings(
                 channelInfo.id,
-                withoutUnchangedSubFolder(settings, provisioned)
+                withoutUnchangedSubFolder(settings, provisioned),
+                { subscribing: true }
               );
             }
             await Channel.update({ enabled: true }, { where: { channel_id: channelInfo.id } });
@@ -375,7 +470,8 @@ class ChannelCatalog {
           if (settings) {
             await channelSettingsModule.updateChannelSettings(
               foundChannel.channel_id,
-              withoutUnchangedSubFolder(settings, foundChannel)
+              withoutUnchangedSubFolder(settings, foundChannel),
+              { subscribing: true }
             );
           }
           await foundChannel.update({ enabled: true });

@@ -49,7 +49,7 @@ module.exports = function createPlexRoutes({ verifyToken, plexModule, configModu
    *               items:
    *                 type: object
    *                 properties:
-   *                   key:
+   *                   id:
    *                     type: string
    *                   title:
    *                     type: string

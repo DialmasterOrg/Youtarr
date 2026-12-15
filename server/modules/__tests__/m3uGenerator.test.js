@@ -50,6 +50,9 @@ describe('m3uGenerator', () => {
       directoryPath: '/youtube',
       getDefaultSubfolder: jest.fn().mockReturnValue(null),
     }));
+    jest.doMock('../tvShows/channelFolders', () => ({
+      channelTvFolder: jest.fn().mockReturnValue(null),
+    }));
     jest.doMock('../../logger', () => ({
       info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
     }));
@@ -447,6 +450,20 @@ describe('m3uGenerator', () => {
       expect(contents).toMatch(/#EXTINF:120,Video 1/);
       expect(contents).toMatch(/\nVideo 1\/v1\.mp4/);
       expect(contents).toMatch(/\nVideo 2\/v2\.mp4/);
+    });
+
+    test('writes nothing and no warning for a TV channel', async () => {
+      const logger = require('../../logger');
+      require('../tvShows/channelFolders').channelTvFolder.mockReturnValue('Shows');
+      Channel.findOne.mockResolvedValue({ ...baseChannel, sub_folder: 'Shows' });
+
+      const result = await m3uGenerator.generateChannelM3U('UC1');
+
+      expect(result).toBe(false);
+      expect(Video.findAll).not.toHaveBeenCalled();
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+      expect(fs.renameSync).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     test('newest_first queries originalDate descending', async () => {

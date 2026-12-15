@@ -123,6 +123,43 @@ describe('useChannelMutations', () => {
     expect(response?.channel).toMatchObject({ restored: true, audio_format: 'mp3_only', sub_folder: 'folder' });
   });
 
+  test('preselects the TV shows folder the server says a new channel starts in', async () => {
+    mockedAxios.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        channelInfo: { ...mockChannelInfo, sub_folder: '##USE_GLOBAL_DEFAULT##', start_tv_folder: 'TV Shows' },
+      },
+    });
+    const { result } = renderHook(() => useChannelMutations({ token, onRefresh: jest.fn() }));
+
+    let response: Awaited<ReturnType<typeof result.current.lookupChannel>> | undefined;
+    await act(async () => {
+      response = await result.current.lookupChannel(validUrl);
+    });
+
+    expect(response?.channel?.sub_folder).toBe('TV Shows');
+  });
+
+  test.each([
+    ['null', null],
+    ['absent (an older server)', undefined],
+  ])('keeps the channel folder when the start folder is %s', async (_label, startTvFolder) => {
+    mockedAxios.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        channelInfo: { ...mockChannelInfo, sub_folder: '##USE_GLOBAL_DEFAULT##', start_tv_folder: startTvFolder },
+      },
+    });
+    const { result } = renderHook(() => useChannelMutations({ token, onRefresh: jest.fn() }));
+
+    let response: Awaited<ReturnType<typeof result.current.lookupChannel>> | undefined;
+    await act(async () => {
+      response = await result.current.lookupChannel(validUrl);
+    });
+
+    expect(response?.channel?.sub_folder).toBe('##USE_GLOBAL_DEFAULT##');
+  });
+
   test('returns the pending entry when the channel is already pending', async () => {
     mockedAxios.post.mockResolvedValueOnce({
       data: { status: 'success', channelInfo: mockChannelInfo },
@@ -136,6 +173,30 @@ describe('useChannelMutations', () => {
     });
 
     expect(duplicate).toMatchObject({ success: true, alreadyPending: true, channel: { url: validUrl } });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('a re-lookup of a pending channel keeps the folder the user chose over the preselect', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        channelInfo: { ...mockChannelInfo, sub_folder: '##USE_GLOBAL_DEFAULT##', start_tv_folder: 'TV Shows' },
+      },
+    });
+    const { result } = renderHook(() => useChannelMutations({ token, onRefresh: jest.fn() }));
+    await lookupAndAdd(result);
+    act(() => {
+      result.current.updatePendingChannel(validUrl, {
+        auto_download_enabled_tabs: 'videos', video_quality: null, audio_format: null, sub_folder: 'Kids',
+      });
+    });
+
+    let again: Awaited<ReturnType<typeof result.current.lookupChannel>> | undefined;
+    await act(async () => {
+      again = await result.current.lookupChannel(validUrl);
+    });
+
+    expect(again).toMatchObject({ success: true, alreadyPending: true, channel: { url: validUrl, sub_folder: 'Kids' } });
     expect(mockedAxios.post).toHaveBeenCalledTimes(1);
   });
 

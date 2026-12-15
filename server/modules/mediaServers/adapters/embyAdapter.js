@@ -1,6 +1,6 @@
 const axios = require('axios');
 const MediaBrowserAdapter = require('./mediaBrowserAdapter');
-const { REQUEST_TIMEOUT_MS } = require('./baseAdapter');
+const { REQUEST_TIMEOUT_MS, UnexpectedLibraryListError } = require('./baseAdapter');
 
 class EmbyAdapter extends MediaBrowserAdapter {
   constructor(config) {
@@ -19,6 +19,13 @@ class EmbyAdapter extends MediaBrowserAdapter {
   // List responses trim UserData (LastPlayedDate dropped, PlayCount zeroed)
   // unless the UserData* fields are requested explicitly.
   _watchStateFields() { return 'Path,UserDataLastPlayedDate,UserDataPlayCount'; }
+
+  // The current API lists libraries at /Query; plain /Library/VirtualFolders is only in an old spec.
+  async _listVirtualFolders() {
+    const res = await axios.get(`${this.url}/Library/VirtualFolders/Query`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+    if (!Array.isArray(res.data?.Items)) throw new UnexpectedLibraryListError(this.serverType);
+    return res.data.Items;
+  }
 
   async createPlaylist(name, itemIds, opts = {}) {
     // Emby differs from Jellyfin: it expects query params with Ids as a

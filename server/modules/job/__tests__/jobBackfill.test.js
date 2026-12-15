@@ -24,6 +24,8 @@ describe('jobBackfill', () => {
   let logger;
   let scheduledTaskRuns;
   let videosModule;
+  let libraryLayouts;
+  let episodeConflicts;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -72,6 +74,11 @@ describe('jobBackfill', () => {
       scanForVideoFiles: jest.fn().mockResolvedValue({ fileMap: new Map(), duplicates: new Map(), unreadable: 0 })
     }));
     videosModule = require('../../videosModule');
+
+    jest.doMock('../../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
+    libraryLayouts = require('../../tvShows/libraryLayouts');
+    jest.doMock('../../tvShows/episodeConflicts', () => ({ archiveSuppressedIds: jest.fn().mockResolvedValue(new Set()) }));
+    episodeConflicts = require('../../tvShows/episodeConflicts');
 
     Video = require('../../../models/video');
     ChannelVideo = require('../../../models/channelvideo');
@@ -272,6 +279,67 @@ describe('jobBackfill', () => {
         expect.objectContaining({ missingCount: 2 }),
         'Backfill skipped due to missing info.json'
       );
+    });
+
+    describe('complete.list lines Youtarr wrote for duplicate episodes', () => {
+      beforeEach(() => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) {
+            return 'youtube video-1\nyoutube dup-1\nyoutube video-2\nyoutube dup-2\n';
+          }
+          throw { code: 'ENOENT' };
+        });
+        Video.findAll.mockResolvedValue([]);
+        ChannelVideo.findAll.mockResolvedValue([]);
+      });
+
+      const missingInfoWarnings = () => logger.warn.mock.calls
+        .filter(([, message]) => message === 'Backfill skipped due to missing info.json');
+
+      test('leaves them out of the missing info.json warning and its count', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockResolvedValue(new Set(['dup-1', 'dup-2']));
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 2, missingIds: 'video-2, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
+
+      test('logs no warning when they are the only ids missing an info.json', async () => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) return 'youtube dup-1\nyoutube dup-2\n';
+          throw { code: 'ENOENT' };
+        });
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockResolvedValue(new Set(['dup-1', 'dup-2']));
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(missingInfoWarnings()).toEqual([]);
+      });
+
+      test('runs no lookup on an install without a TV shows folder and names every missing id as before', async () => {
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(episodeConflicts.archiveSuppressedIds).not.toHaveBeenCalled();
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 4, missingIds: 'dup-2, video-2, dup-1, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
+
+      test('names every missing id when the lookup fails, and the repair still completes', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        episodeConflicts.archiveSuppressedIds.mockRejectedValue(new Error('db down'));
+
+        const result = await jobBackfill.backfillFromCompleteList();
+
+        expect(result).toMatchObject({ status: 'success', outcome: 'completed' });
+        expect(missingInfoWarnings()).toEqual([
+          [{ missingCount: 4, missingIds: 'dup-2, video-2, dup-1, video-1' }, 'Backfill skipped due to missing info.json'],
+        ]);
+      });
     });
 
     test('should skip already existing videos', async () => {
@@ -510,6 +578,26 @@ describe('jobBackfill', () => {
         expect(Video.create).toHaveBeenCalledWith(expect.objectContaining({ youtubeId: 'video-1', age_limit: 0 }));
       });
 
+      test.each([
+        ['keeps the owner the info.json carries on a recreated row', { _owner_channel_id: 'UCartist' }, 'UCartist'],
+        ['recreates a row with no owner when the info.json has none', {}, null],
+      ])('%s', async (_label, stamp, expected) => {
+        fsPromises.readFile.mockImplementation(async (path) => {
+          if (path.includes('complete.list')) return 'youtube video-1\n';
+          return JSON.stringify({
+            id: 'video-1', uploader: 'Artist VEVO', title: 'Video 1', channel_id: 'UCvevo', ...stamp,
+          });
+        });
+        Video.findAll.mockResolvedValue([]);
+        Video.findOne.mockResolvedValue(null);
+
+        await jobBackfill.backfillFromCompleteList();
+
+        expect(Video.create).toHaveBeenCalledWith(expect.objectContaining({
+          youtubeId: 'video-1', channel_id: 'UCvevo', owner_channel_id: expected,
+        }));
+      });
+
       test('recreates a lost audio-only row from the audio file found on disk', async () => {
         const mp3Path = '/test/output/Channel 1/Video 1 [video-1].mp3';
         videosModule.scanForVideoFiles.mockResolvedValue({
@@ -698,6 +786,26 @@ describe('jobBackfill', () => {
       await pending;
 
       expect(jobBackfill.isArchiveRepairRunning()).toBe(false);
+    });
+
+    test('skips the repair while downloads are being moved', async () => {
+      const reorganizeLock = require('../../reorganize/reorganizeLock');
+      const token = reorganizeLock.acquire({ label: 'Chan' });
+      const archiveRead = deferArchiveRead();
+
+      try {
+        const result = await jobBackfill.backfillFromCompleteList();
+
+        expect(result).toEqual({
+          status: 'skipped',
+          outcome: 'skipped',
+          message: 'Waiting for the move of Chan to finish.',
+        });
+        expect(archiveRead.readCalls()).toBe(0);
+        expect(jobBackfill.isArchiveRepairRunning()).toBe(false);
+      } finally {
+        reorganizeLock.release(token);
+      }
     });
 
     test('releases the lock when the repair throws', async () => {

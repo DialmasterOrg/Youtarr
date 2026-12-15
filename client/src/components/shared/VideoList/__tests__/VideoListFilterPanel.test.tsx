@@ -69,6 +69,39 @@ describe('VideoListFilterPanel - inline variant', () => {
     expect(onMissing).toHaveBeenCalledWith('off');
   });
 
+  test('shows Clear All for an active custom filter alone and clears it with the configs', async () => {
+    const user = userEvent.setup();
+    const onProtected = jest.fn();
+    const onClearCustomFilters = jest.fn();
+    renderWithProviders(
+      <VideoListFilterPanel
+        filters={statusFilters({ onProtected })}
+        variant="inline"
+        open
+        customFilters={<span>Custom</span>}
+        customFiltersActive
+        onClearCustomFilters={onClearCustomFilters}
+      />
+    );
+    await user.click(screen.getByTestId('video-list-clear-filters'));
+    expect(onProtected).toHaveBeenCalledWith('off');
+    expect(onClearCustomFilters).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not show Clear All for an inactive custom filter', () => {
+    renderWithProviders(
+      <VideoListFilterPanel
+        filters={statusFilters()}
+        variant="inline"
+        open
+        customFilters={<span>Custom</span>}
+        customFiltersActive={false}
+        onClearCustomFilters={jest.fn()}
+      />
+    );
+    expect(screen.queryByTestId('video-list-clear-filters')).not.toBeInTheDocument();
+  });
+
   test('renders customFilters node alongside filter controls', () => {
     renderWithProviders(
       <VideoListFilterPanel
@@ -262,6 +295,43 @@ describe('VideoListFilterPanel - drawer variant', () => {
     expect(clearAll).not.toBeDisabled();
     await user.click(clearAll);
     expect(onProtected).toHaveBeenCalledWith('off');
+  });
+
+  test('Clear All footer button is enabled for an active custom filter alone and clears it with the configs', async () => {
+    const user = userEvent.setup();
+    const onProtected = jest.fn();
+    const onClearCustomFilters = jest.fn();
+    renderWithProviders(
+      <VideoListFilterPanel
+        filters={statusFilters({ onProtected })}
+        variant="drawer"
+        open
+        onClose={jest.fn()}
+        customFilters={<span>Custom</span>}
+        customFiltersActive
+        onClearCustomFilters={onClearCustomFilters}
+      />
+    );
+    const clearAll = screen.getByRole('button', { name: /clear all/i });
+    expect(clearAll).not.toBeDisabled();
+    await user.click(clearAll);
+    expect(onProtected).toHaveBeenCalledWith('off');
+    expect(onClearCustomFilters).toHaveBeenCalledTimes(1);
+  });
+
+  test('Clear All footer button stays disabled for an inactive custom filter', () => {
+    renderWithProviders(
+      <VideoListFilterPanel
+        filters={statusFilters()}
+        variant="drawer"
+        open
+        onClose={jest.fn()}
+        customFilters={<span>Custom</span>}
+        customFiltersActive={false}
+        onClearCustomFilters={jest.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: /clear all/i })).toBeDisabled();
   });
 
   test('renders explanatory text when a date-range filter is hidden with a reason', () => {

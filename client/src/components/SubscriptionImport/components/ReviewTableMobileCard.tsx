@@ -14,13 +14,14 @@ interface ReviewTableMobileCardProps {
   rowState: RowState;
   dispatch: React.Dispatch<ImportFlowAction>;
   subfolders: string[];
+  tvSubfolders?: string[];
   createSubfolder: (name: string) => Promise<void>;
   defaultSubfolderDisplay: string | null;
   globalPreferredResolution: string;
 }
 
 const ReviewTableMobileCard: React.FC<ReviewTableMobileCardProps> = ({
-  channel, rowState, dispatch, subfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
+  channel, rowState, dispatch, subfolders, tvSubfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -79,6 +80,7 @@ const ReviewTableMobileCard: React.FC<ReviewTableMobileCardProps> = ({
         rowState={rowState}
         dispatch={dispatch}
         subfolders={subfolders}
+        tvSubfolders={tvSubfolders}
         createSubfolder={createSubfolder}
         defaultSubfolderDisplay={defaultSubfolderDisplay}
       />

@@ -370,6 +370,40 @@ describe('scheduledTaskManager', () => {
     });
   });
 
+  describe('isTaskRunningById', () => {
+    test('is false for a task that is not registered', () => {
+      expect(manager.isTaskRunningById('unknownTask')).toBe(false);
+    });
+
+    test('reads the manager\'s own run', async () => {
+      let finish;
+      run.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+      manager.updateTask({ id, expression, run });
+      expect(manager.isTaskRunningById(id)).toBe(false);
+
+      const pending = cron.schedule.mock.results[0].value.callback();
+      expect(manager.isTaskRunningById(id)).toBe(true);
+      await new Promise((resolve) => setImmediate(resolve));
+      finish();
+      await pending;
+
+      expect(manager.isTaskRunningById(id)).toBe(false);
+    });
+
+    test('reads the task\'s own probe, also for a task turned off', () => {
+      const isRunning = jest.fn(() => true);
+      manager.updateTask({ id, expression, enabled: false, run, isRunning });
+
+      expect(manager.isTaskRunningById(id)).toBe(true);
+    });
+
+    test('a probe that throws reads as not running', () => {
+      manager.updateTask({ id, expression, run, isRunning: () => { throw new Error('boom'); } });
+
+      expect(manager.isTaskRunningById(id)).toBe(false);
+    });
+  });
+
   function makeRecorder() {
     return {
       start: jest.fn().mockResolvedValue({ id: 7, task_key: id }),
@@ -602,6 +636,76 @@ describe('scheduledTaskManager', () => {
 
       expect(snapshot.status.running).toBe(false);
       expect(snapshot.blocker).toBeNull();
+    });
+  });
+
+  describe('exclusive blocker (a move of downloaded files)', () => {
+    const rescanId = 'videoRescanFrequency';
+    let reorganizeLock;
+    let token;
+    let recorder;
+
+    beforeEach(() => {
+      reorganizeLock = require('../reorganize/reorganizeLock');
+      token = reorganizeLock.acquire({ label: 'Chan' });
+      recorder = {
+        start: jest.fn().mockResolvedValue({ id: 1 }),
+        finish: jest.fn().mockResolvedValue(undefined),
+        record: jest.fn().mockResolvedValue(undefined),
+        recordSkipped: jest.fn().mockResolvedValue(undefined),
+      };
+      manager.setRunRecorder(recorder);
+      manager.setExclusiveBlocker((taskId) => (taskId === rescanId ? reorganizeLock.runBlocker() : null));
+    });
+
+    afterEach(() => {
+      reorganizeLock.release(token);
+    });
+
+    test('refuses a manual run with the move\'s reason and message', async () => {
+      manager.updateTask({ id: rescanId, expression, run });
+
+      const result = await manager.runNow(rescanId);
+
+      expect(result).toMatchObject({
+        started: false,
+        reason: 'moving-downloads',
+        message: 'Waiting for the move of Chan to finish.',
+      });
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    test('skips a scheduled occurrence and records a skipped run', async () => {
+      manager.updateTask({ id: rescanId, expression, run });
+
+      const record = await cron.schedule.mock.calls[0][1]();
+
+      expect(run).not.toHaveBeenCalled();
+      expect(record).toMatchObject({ status: 'skipped', message: 'Waiting for the move of Chan to finish.' });
+      expect(recorder.record).toHaveBeenCalledWith(expect.objectContaining({
+        taskKey: rescanId, trigger: 'scheduled', status: 'skipped', message: 'Waiting for the move of Chan to finish.',
+      }));
+    });
+
+    test('runs a task the blocker answers null for', async () => {
+      manager.updateTask({ id: 'sessionCleanupFrequency', expression, run });
+
+      await cron.schedule.mock.calls[0][1]();
+
+      expect(run).toHaveBeenCalled();
+    });
+
+    test('fails open when the blocker throws', async () => {
+      manager.updateTask({ id: rescanId, expression, run });
+      manager.setExclusiveBlocker(() => { throw new Error('boom'); });
+
+      await expect(manager.getRunBlocker(rescanId)).resolves.toBeNull();
+    });
+
+    test('reports a running task as running before the move', async () => {
+      manager.updateTask({ id: rescanId, expression, run, isRunning: () => true });
+
+      await expect(manager.getRunBlocker(rescanId)).resolves.toMatchObject({ reason: 'running' });
     });
   });
 });

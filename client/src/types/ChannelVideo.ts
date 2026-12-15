@@ -7,6 +7,8 @@
 },*/
 
 import type { RemovalReason } from '../utils/videoRemoval';
+import type { EpisodeInfo } from './tvShows';
+import type { PlannedEpisode } from './titleShows';
 
 // Whether the configured cookies can open a members-only video (server:
 // membersAccess). no_cookies and denied block downloading; unchecked videos
@@ -18,6 +20,10 @@ export interface ChannelVideo {
   id?: number;
   title: string;
   youtube_id: string;
+  episode?: EpisodeInfo | null;
+  // The numbered episode a title show gives the video before it downloads
+  // (channel page listings of a channel with title shows only).
+  plannedEpisode?: PlannedEpisode | null;
   publishedAt: string | null | undefined;
   // Provenance of publishedAt. The server blanks publishedAt for 'estimated'
   // rows (ordering-only placeholders), so UI date displays never see them.

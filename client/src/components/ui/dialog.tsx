@@ -63,6 +63,8 @@ export interface DialogProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 
   PaperProps?: { className?: string };
   BackdropProps?: Record<string, unknown>;
   disableEscapeKeyDown?: boolean;
+  /** Radix's close auto-focus; without a trigger, Radix leaves focus where the browser puts it */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 const Dialog: React.FC<DialogProps> = ({

@@ -1,6 +1,10 @@
 const rateLimit = require('express-rate-limit');
 
 const ONE_MINUTE_MS = 60 * 1000;
+// Routes that can start a Python title classification: the show preview, the
+// per-video episode routes and the move preview.
+const CLASSIFICATION_LIMIT_PER_MINUTE = 60;
+const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests, please try again shortly';
 
 /**
  * Build a rate limiter on the app's defaults: a one minute window, the
@@ -28,4 +32,13 @@ function createRateLimiter({ error, validate, ...options }) {
   });
 }
 
-module.exports = { createRateLimiter };
+/**
+ * A limiter for one route that can start a Python title classification
+ * (60 a minute, answered with `{ error }`). Each call counts on its own.
+ * @returns {Function} Express middleware
+ */
+function createClassificationLimiter() {
+  return createRateLimiter({ max: CLASSIFICATION_LIMIT_PER_MINUTE, error: TOO_MANY_REQUESTS_MESSAGE });
+}
+
+module.exports = { createRateLimiter, createClassificationLimiter };

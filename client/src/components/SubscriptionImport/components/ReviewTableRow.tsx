@@ -14,13 +14,14 @@ interface ReviewTableRowProps {
   rowState: RowState;
   dispatch: React.Dispatch<ImportFlowAction>;
   subfolders: string[];
+  tvSubfolders?: string[];
   createSubfolder: (name: string) => Promise<void>;
   defaultSubfolderDisplay: string | null;
   globalPreferredResolution: string;
 }
 
 const ReviewTableRow: React.FC<ReviewTableRowProps> = ({
-  channel, rowState, dispatch, subfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
+  channel, rowState, dispatch, subfolders, tvSubfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
 }) => {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const popoverOpen = Boolean(anchorEl);
@@ -83,6 +84,7 @@ const ReviewTableRow: React.FC<ReviewTableRowProps> = ({
           rowState={rowState}
           dispatch={dispatch}
           subfolders={subfolders}
+          tvSubfolders={tvSubfolders}
           createSubfolder={createSubfolder}
           defaultSubfolderDisplay={defaultSubfolderDisplay}
         />

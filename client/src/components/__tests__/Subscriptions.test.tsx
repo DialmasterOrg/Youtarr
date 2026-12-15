@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import axios from 'axios';
 import useMediaQuery from '../../hooks/useMediaQuery';
 import Subscriptions from '../Subscriptions';
 import { renderWithProviders, createMockWebSocketContext, deliverSocketMessage } from '../../test-utils';
@@ -84,6 +85,7 @@ jest.mock('../Subscriptions/components/ChannelListRow', () => ({
     );
   },
   CHANNEL_LIST_DESKTOP_TEMPLATE: '2fr 1fr 1fr 1fr auto',
+  CHANNEL_LIST_DESKTOP_TEMPLATE_WITH_TYPE: '2fr 72px 1fr 1fr 1fr auto',
 }));
 
 jest.mock('../Subscriptions/components/AddChannelSettingsDialog', () => ({
@@ -1473,6 +1475,163 @@ describe('Subscriptions Component', () => {
         expect(useChannelList).toHaveBeenCalledWith(
           expect.objectContaining({ subFolder: undefined })
         );
+      });
+    });
+  });
+
+  describe('Type filter', () => {
+    const lastListParams = () => useChannelList.mock.calls[useChannelList.mock.calls.length - 1][0];
+
+    const withChannels = (overrides = {}) => useChannelList.mockReturnValue({
+      channels: mockChannels,
+      total: 2,
+      totalPages: 1,
+      loading: false,
+      error: null,
+      refetch: mockRefetchChannels,
+      subFolders: ['music'],
+      ...overrides,
+    });
+
+    const withTvFolder = (overrides = {}) => withChannels({ hasTvFolders: true, ...overrides });
+
+    const openFolderMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('button', { name: /filter or group by folder|filtering by/i }));
+    };
+
+    let axiosGetSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      // Only the active-import check is expected; 204 means no import is running.
+      axiosGetSpy = jest.spyOn(axios, 'get').mockResolvedValue({ status: 204, data: null });
+    });
+
+    afterEach(() => {
+      axiosGetSpy.mockRestore();
+    });
+
+    test('shows no Type column and no type entries without a TV folder', async () => {
+      const user = userEvent.setup();
+      withChannels({ hasTvFolders: false });
+
+      renderSubscriptions();
+
+      expect(screen.queryByText('Type')).not.toBeInTheDocument();
+      await openFolderMenu(user);
+      expect(await screen.findByRole('menuitem', { name: /all folders/i })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'TV shows only' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'Videos only' })).not.toBeInTheDocument();
+      expect(lastListParams().layout).toBeUndefined();
+    });
+
+    test('makes no folder list or folder layout request of its own', async () => {
+      withChannels({ hasTvFolders: false });
+
+      renderSubscriptions();
+
+      await waitFor(() => {
+        expect(axiosGetSpy).toHaveBeenCalledWith('/api/subscriptions/imports/active', expect.anything());
+      });
+      const requestedUrls = axiosGetSpy.mock.calls.map(([url]) => url);
+      expect(requestedUrls).not.toContain('/api/channels/subfolders');
+      expect(requestedUrls).not.toContain('/api/subfolders/layouts');
+    });
+
+    test('keeps the type entries while a type filter is active', async () => {
+      const user = userEvent.setup();
+      withTvFolder();
+
+      renderSubscriptions();
+      await openFolderMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Videos only' }));
+      withChannels({ hasTvFolders: false });
+      await openFolderMenu(user);
+
+      expect(await screen.findByRole('menuitem', { name: 'Videos only' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /all folders/i })).toBeInTheDocument();
+    });
+
+    test('shows the Type column and the type entries with a TV folder', async () => {
+      const user = userEvent.setup();
+      withTvFolder();
+
+      renderSubscriptions();
+
+      expect(screen.getByText('Type')).toBeInTheDocument();
+      await openFolderMenu(user);
+      expect(await screen.findByRole('menuitem', { name: 'TV shows only' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Videos only' })).toBeInTheDocument();
+    });
+
+    test('choosing TV shows only requests layout=tv and clears the folder filter', async () => {
+      const user = userEvent.setup();
+      withTvFolder();
+
+      renderSubscriptions();
+      await openFolderMenu(user);
+      await user.click(screen.getByText('__music/'));
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ subFolder: 'music' }));
+      });
+
+      await openFolderMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'TV shows only' }));
+
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ layout: 'tv', subFolder: undefined }));
+      });
+      expect(screen.getByRole('button', { name: 'Filtering by TV shows only' })).toBeInTheDocument();
+    });
+
+    test('choosing a folder after a type drops the layout filter', async () => {
+      const user = userEvent.setup();
+      withTvFolder();
+
+      renderSubscriptions();
+      await openFolderMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Videos only' }));
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ layout: 'videos' }));
+      });
+
+      await openFolderMenu(user);
+      await user.click(screen.getByText('__music/'));
+
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ subFolder: 'music', layout: undefined }));
+      });
+    });
+
+    test('lists the type entries in the mobile actions menu', async () => {
+      const user = userEvent.setup();
+      (useMediaQuery as jest.Mock).mockReturnValue(true);
+      withTvFolder();
+
+      renderSubscriptions();
+      await user.click(screen.getByRole('button', { name: /actions/i }));
+      await user.click(await screen.findByRole('menuitem', { name: 'TV shows only' }));
+
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ layout: 'tv' }));
+      });
+    });
+
+    test('choosing a type returns to page 1', async () => {
+      const user = userEvent.setup();
+      withTvFolder({ total: 50, totalPages: 3 });
+
+      renderSubscriptions();
+      const [nextButton] = screen.getAllByRole('button', { name: /go to page 2/i });
+      await user.click(nextButton);
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ page: 2 }));
+      });
+
+      await openFolderMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'TV shows only' }));
+
+      await waitFor(() => {
+        expect(lastListParams()).toEqual(expect.objectContaining({ layout: 'tv', page: 1 }));
       });
     });
   });

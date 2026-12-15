@@ -2,6 +2,7 @@ const axios = require('axios');
 const BaseAdapter = require('./baseAdapter');
 const {
   extractBasename,
+  bestItemMatchesByPath,
   normalizeBaseUrl,
   normalizeLibraryIds,
   LIBRARY_SCAN_PARAMS,
@@ -9,7 +10,9 @@ const {
   isServerUnavailableError,
   describeHttpError,
   MediaServerUnavailableError,
+  UnexpectedLibraryListError,
 } = require('./baseAdapter');
+const { libraryTypeOf, nfoSaverOf, onlineFetchersOf, needsServerDefaults } = require('./libraryOptions');
 const logger = require('../../../logger');
 
 // Jellyfin/Emby report playback position in ticks (100ns units).
@@ -17,6 +20,14 @@ const TICKS_PER_MS = 10000;
 
 const WATCH_STATE_FILTERS = [{ isPlayed: true }, { filters: 'IsResumable' }];
 const WATCH_STATE_PAGE_SIZE = 1000;
+// Statuses meaning an endpoint doesn't exist in this server version.
+const MISSING_ENDPOINT_STATUSES = new Set([404, 405]);
+
+// Video Library IDs are typed by hand: an id pasted in upper case or with
+// dashes is the same library.
+function libraryIdKey(id) {
+  return String(id).replace(/-/g, '').toLowerCase();
+}
 
 /**
  * Shared adapter for Jellyfin and Emby, which both descend from MediaBrowser
@@ -47,6 +58,15 @@ class MediaBrowserAdapter extends BaseAdapter {
   // The `fields` value for the watch-state listing.
   _watchStateFields() { return 'Path'; }
 
+  // Where a user's played flag and resume position are written, as
+  // [path, query] pairs tried in order while the server lacks the endpoint.
+  _watchStateEndpoints(itemId, userId) {
+    return {
+      played: [[`/Users/${userId}/PlayedItems/${itemId}`, {}]],
+      userData: [[`/Users/${userId}/Items/${itemId}/UserData`, {}]],
+    };
+  }
+
   async testConnection() {
     try {
       const res = await axios.get(`${this.url}/System/Info`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
@@ -68,11 +88,13 @@ class MediaBrowserAdapter extends BaseAdapter {
     return (res.data || []).map((u) => ({ id: u.Id, name: u.Name }));
   }
 
-  async triggerLibraryScan() {
+  // strict: reject when the request failed, for callers that report whether it went through.
+  async triggerLibraryScan(subfolder, { strict = false } = {}) {
     try {
       await axios.post(`${this.url}/Library/Refresh`, null, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
     } catch (err) {
       logger.warn({ serverType: this.serverType, ...describeHttpError(err) }, 'Media server library refresh request failed');
+      if (strict) throw err;
     }
   }
 
@@ -242,6 +264,144 @@ class MediaBrowserAdapter extends BaseAdapter {
       percentWatched,
       lastWatchedAt: ud.LastPlayedDate ? new Date(ud.LastPlayedDate) : null,
     };
+  }
+
+  // The raw library list. Emby overrides this: its current API lists libraries
+  // at /Library/VirtualFolders/Query, in an `Items` wrapper.
+  async _listVirtualFolders() {
+    const res = await axios.get(`${this.url}/Library/VirtualFolders`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+    if (!Array.isArray(res.data)) throw new UnexpectedLibraryListError(this.serverType);
+    return res.data;
+  }
+
+  async listLibraries() {
+    const folders = await this._listVirtualFolders();
+    let serverMetadataOptions = null;
+    if (needsServerDefaults(folders)) {
+      try {
+        const config = await axios.get(`${this.url}/System/Configuration`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+        serverMetadataOptions = config.data?.MetadataOptions || null;
+      } catch (err) {
+        logger.debug({ serverType: this.serverType, ...describeHttpError(err) }, 'Could not read the media server metadata defaults');
+      }
+    }
+    const scanListKeys = new Set(this.videoLibraryIds.map(libraryIdKey));
+    return folders.map((folder) => {
+      const id = String(folder.ItemId);
+      const type = libraryTypeOf(folder.CollectionType);
+      return {
+        id,
+        name: folder.Name || id,
+        type,
+        locations: (folder.Locations || []).filter(Boolean),
+        nfoSaver: nfoSaverOf(folder.LibraryOptions, type, serverMetadataOptions),
+        onlineFetchers: onlineFetchersOf(folder.LibraryOptions, type),
+        inScanList: scanListKeys.size === 0 ? null : scanListKeys.has(libraryIdKey(id)),
+      };
+    });
+  }
+
+  async sampleItemPaths(library, limit) {
+    try {
+      const res = await axios.get(`${this.url}/Items`, {
+        headers: this._headers(),
+        params: {
+          userId: this.userId,
+          parentId: library.id,
+          includeItemTypes: 'Video,Movie,Episode,Audio',
+          ...this._itemListParams(),
+          recursive: true,
+          fields: 'Path',
+          limit,
+        },
+        timeout: REQUEST_TIMEOUT_MS,
+      });
+      return (res.data?.Items || []).map((item) => item.Path).filter(Boolean).slice(0, limit);
+    } catch (err) {
+      logger.debug({ serverType: this.serverType, ...describeHttpError(err), libraryId: library.id }, 'Could not sample a media server library');
+      return [];
+    }
+  }
+
+  // Every video item's path, paged, so moved files resolve to the item at
+  // their new path rather than a stale one with the same file name. With a
+  // scope, only the libraries that hold Youtarr's folders are listed. A full
+  // page with nothing new ends a library's listing: the server ignored
+  // startIndex and would repeat it forever.
+  async resolveItemMatchesByPaths(filepaths, { libraryIds = null, excludePaths = null } = {}) {
+    const items = [];
+    try {
+      const parents = libraryIds ? [...libraryIds] : [undefined];
+      for (const parentId of parents) {
+        const seen = new Set();
+        for (let startIndex = 0; ; startIndex += WATCH_STATE_PAGE_SIZE) {
+          const params = {
+            userId: this.userId,
+            parentId,
+            includeItemTypes: 'Video,Movie,Episode',
+            ...this._itemListParams(),
+            recursive: true,
+            fields: 'Path',
+            sortBy: 'SortName',
+            startIndex,
+            limit: WATCH_STATE_PAGE_SIZE,
+          };
+          const res = await axios.get(`${this.url}/Items`, { headers: this._headers(), params, timeout: REQUEST_TIMEOUT_MS });
+          const page = res.data?.Items || [];
+          let added = 0;
+          for (const item of page) {
+            if (seen.has(item.Id)) continue;
+            seen.add(item.Id);
+            added += 1;
+            items.push({ id: item.Id, path: item.Path });
+          }
+          if (page.length !== WATCH_STATE_PAGE_SIZE || added === 0) break;
+        }
+      }
+    } catch (err) {
+      if (isServerUnavailableError(err)) throw new MediaServerUnavailableError(describeHttpError(err));
+      throw err;
+    }
+    return bestItemMatchesByPath(items, filepaths, { excludePaths });
+  }
+
+  // A failed request rejects, so the push never writes without having read.
+  async getWatchState(itemId, serverUserId) {
+    const userId = serverUserId || this.userId;
+    let res;
+    try {
+      res = await axios.get(`${this.url}/Users/${userId}/Items/${itemId}`, { headers: this._headers(), timeout: REQUEST_TIMEOUT_MS });
+    } catch (err) {
+      if (isServerUnavailableError(err)) throw new MediaServerUnavailableError(describeHttpError(err));
+      throw err;
+    }
+    return res.data ? this._itemWatchState(res.data, String(userId)) : null;
+  }
+
+  async setWatchState(itemId, serverUserId, { played, positionMs }) {
+    const userId = serverUserId || this.userId;
+    const endpoints = this._watchStateEndpoints(itemId, userId);
+    if (played) {
+      await this._postFirstAvailable(endpoints.played, null);
+      return;
+    }
+    await this._postFirstAvailable(
+      endpoints.userData,
+      { PlaybackPositionTicks: Math.round((positionMs || 0) * TICKS_PER_MS), Played: false }
+    );
+  }
+
+  async _postFirstAvailable(endpoints, body) {
+    for (let i = 0; i < endpoints.length; i += 1) {
+      const [path, params] = endpoints[i];
+      try {
+        await axios.post(`${this.url}${path}`, body, { headers: this._headers(), params, timeout: REQUEST_TIMEOUT_MS });
+        return;
+      } catch (err) {
+        const last = i === endpoints.length - 1;
+        if (last || !MISSING_ENDPOINT_STATUSES.has(err.response?.status)) throw err;
+      }
+    }
   }
 
   async replacePlaylistItems(playlistId, itemIds, opts = {}) {

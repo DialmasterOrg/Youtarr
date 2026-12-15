@@ -4,7 +4,7 @@ import { Avatar, Card, CardActionArea, CardContent, Chip, Tooltip, Typography } 
 import { Delete as DeleteIcon, Edit as EditIcon, Image as ImageIcon, Folder as FolderIcon } from '../../../lib/icons';
 import { Channel } from '../../../types/Channel';
 import { isUsingDefaultSubfolder } from '../../../utils/channelHelpers';
-import { QualityChip, AutoDownloadChips, DurationFilterChip, TitleFilterChip, DownloadFormatConfigIndicator, TerminatedChip, ProtectedChip } from './chips';
+import { QualityChip, AutoDownloadChips, DurationFilterChip, TitleFilterChip, DownloadFormatConfigIndicator, TerminatedChip, ProtectedChip, TvChip, ShowsChip } from './chips';
 
 const THUMBNAIL_ASPECT_PADDING = '56.25%';
 
@@ -142,6 +142,8 @@ const ChannelCard: React.FC<ChannelCardProps> = ({
                                         ? 'global default'
                                         : channel.sub_folder ? `/${channel.sub_folder}` : 'Default Folder'}
                                 </Typography>
+                                {channel.layout === 'tv' && <TvChip />}
+                                <ShowsChip count={channel.titleShows ?? 0} />
                             </div>
                         </div>
                         {isPendingAddition && <Chip label="Pending" size="small" color="warning" />}

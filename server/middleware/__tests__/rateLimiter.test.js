@@ -1,7 +1,7 @@
 /* eslint-env jest */
 const express = require('express');
 const request = require('supertest');
-const { createRateLimiter } = require('../rateLimiter');
+const { createRateLimiter, createClassificationLimiter } = require('../rateLimiter');
 
 function appWith(limiter) {
   const app = express();
@@ -50,6 +50,27 @@ describe('createRateLimiter', () => {
     expect((await get('a')).status).toBe(200);
     expect((await get('b')).status).toBe(200);
     expect((await get('a')).status).toBe(429);
+  });
+});
+
+describe('createClassificationLimiter', () => {
+  test('lets 60 requests a minute through and answers the next with the sentence', async () => {
+    const app = appWith(createClassificationLimiter());
+    const statuses = [];
+    for (let i = 0; i < 60; i += 1) statuses.push((await request(app).get('/')).status);
+    const limited = await request(app).get('/');
+
+    expect(statuses.every((status) => status === 200)).toBe(true);
+    expect([limited.status, limited.body]).toEqual([429, { error: 'Too many requests, please try again shortly' }]);
+    expect(limited.headers).toHaveProperty('ratelimit-policy', '60;w=60');
+  });
+
+  test('counts each limiter on its own', async () => {
+    const first = appWith(createClassificationLimiter());
+    const second = appWith(createClassificationLimiter());
+    for (let i = 0; i < 60; i += 1) await request(first).get('/');
+
+    expect((await request(second).get('/')).status).toBe(200);
   });
 });
 

@@ -13,7 +13,15 @@ jest.mock('../../m3uGenerator', () => ({
   generateChannelM3UInBackground: jest.fn(),
   deleteChannelM3UInBackground: jest.fn(),
 }));
+jest.mock('../../tvShows/channelFolders', () => ({
+  channelTvFolder: jest.fn().mockReturnValue(null),
+  layoutWhere: jest.fn(),
+}));
 jest.mock('../tabDownloadStats', () => ({ getForChannels: jest.fn().mockResolvedValue(new Map()) }));
+jest.mock('../../tvShows/libraryLayouts', () => ({ hasTvFolders: jest.fn().mockReturnValue(false) }));
+jest.mock('../../tvShows/channelLayout', () => ({ checkChannelSettingsChange: jest.fn().mockResolvedValue({}) }));
+jest.mock('../../tvShows/titleShowQueries', () => ({ countActiveByChannel: jest.fn().mockResolvedValue(new Map()) }));
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
 
 describe('channelCatalog', () => {
   let channelCatalog;
@@ -21,6 +29,10 @@ describe('channelCatalog', () => {
   let logger;
   let m3uGenerator;
   let tabDownloadStats;
+  let channelFolders;
+  let libraryLayouts;
+  let titleShowQueries;
+  let titleShowStore;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -32,6 +44,13 @@ describe('channelCatalog', () => {
     logger = require('../../../logger');
     m3uGenerator = require('../../m3uGenerator');
     tabDownloadStats = require('../tabDownloadStats');
+    channelFolders = require('../../tvShows/channelFolders');
+    channelFolders.channelTvFolder.mockReturnValue(null);
+    libraryLayouts = require('../../tvShows/libraryLayouts');
+    libraryLayouts.hasTvFolders.mockReturnValue(false);
+    titleShowQueries = require('../../tvShows/titleShowQueries');
+    titleShowStore = require('../../tvShows/titleShowStore');
+    titleShowStore.hasActiveShows.mockReturnValue(false);
 
     channelCatalog = require('../channelCatalog');
   });
@@ -89,6 +108,7 @@ describe('channelCatalog', () => {
           terminated_at: null,
           auto_removal_protected: false,
           auto_removal_keep_recent_count: null,
+          layout: 'videos',
         },
         {
           url: 'https://youtube.com/@channel2',
@@ -105,6 +125,7 @@ describe('channelCatalog', () => {
           terminated_at: null,
           auto_removal_protected: false,
           auto_removal_keep_recent_count: null,
+          layout: 'videos',
         }
       ]);
     });
@@ -194,14 +215,42 @@ describe('channelCatalog', () => {
             terminated_at: null,
             auto_removal_protected: false,
             auto_removal_keep_recent_count: null,
+            layout: 'videos',
           }
         ],
         total: 25,
         page: 2,
         pageSize: 10,
         totalPages: 3,
-        subFolders: ['__default__', '_Kids']
+        subFolders: ['__default__', '_Kids'],
+        hasTvFolders: false,
       });
+    });
+
+    test('reports hasTvFolders from the layout cache without another query', async () => {
+      libraryLayouts.hasTvFolders.mockReturnValue(true);
+
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result.hasTvFolders).toBe(true);
+      expect(libraryLayouts.hasTvFolders).toHaveBeenCalled();
+      expect(Channel.findAndCountAll).toHaveBeenCalledTimes(1);
+      expect(Channel.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports hasTvFolders false when no TV shows folder exists', async () => {
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result.hasTvFolders).toBe(false);
+    });
+
+    test('answers hasTvFolders false when the list query fails', async () => {
+      libraryLayouts.hasTvFolders.mockReturnValue(true);
+      Channel.findAndCountAll.mockRejectedValueOnce(new Error('db down'));
+
+      const result = await channelCatalog.getChannelsPaginated();
+
+      expect(result).toEqual(expect.objectContaining({ channels: [], total: 0, hasTvFolders: false }));
     });
 
     test('applies search filtering when a term is provided', async () => {
@@ -233,6 +282,43 @@ describe('channelCatalog', () => {
           sub_folder: '_Kids'
         })
       }));
+    });
+
+    test('adds the layout condition when layout is tv', async () => {
+      channelFolders.layoutWhere.mockReturnValue({ sub_folder: { [Op.in]: ['Shows'] } });
+
+      await channelCatalog.getChannelsPaginated({ layout: 'tv' });
+
+      expect(channelFolders.layoutWhere).toHaveBeenCalledWith('tv');
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true, [Op.and]: [{ sub_folder: { [Op.in]: ['Shows'] } }] }
+      }));
+    });
+
+    test('changes nothing when layout is videos and layoutWhere answers null', async () => {
+      channelFolders.layoutWhere.mockReturnValue(null);
+
+      await channelCatalog.getChannelsPaginated({ layout: 'videos' });
+
+      expect(channelFolders.layoutWhere).toHaveBeenCalledWith('videos');
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true }
+      }));
+    });
+
+    test('ignores an unknown layout and calls layoutWhere zero times', async () => {
+      await channelCatalog.getChannelsPaginated({ layout: 'bogus' });
+
+      expect(channelFolders.layoutWhere).not.toHaveBeenCalled();
+      expect(Channel.findAndCountAll).toHaveBeenCalledWith(expect.objectContaining({
+        where: { enabled: true }
+      }));
+    });
+
+    test('calls layoutWhere zero times when no layout is given', async () => {
+      await channelCatalog.getChannelsPaginated();
+
+      expect(channelFolders.layoutWhere).not.toHaveBeenCalled();
     });
 
     test('adds tab download stats to each channel', async () => {
@@ -280,6 +366,97 @@ describe('channelCatalog', () => {
       const result = await channelCatalog.getChannelsPaginated();
 
       expect(result.channels).toHaveLength(1);
+    });
+
+    describe('title show counts', () => {
+      // UC1 is a TV channel; UC2 rests as Videos with its stored shows.
+      const twoChannels = () => Channel.findAndCountAll.mockResolvedValueOnce({
+        rows: [{ channel_id: 'UC1', url: 'u1', sub_folder: 'TV Shows' }, { channel_id: 'UC2', url: 'u2', sub_folder: 'Kids' }],
+        count: 2,
+      });
+      const firstIsTv = () => channelFolders.channelTvFolder.mockImplementation(
+        (channel) => (channel && channel.sub_folder === 'TV Shows' ? 'TV Shows' : null)
+      );
+      const bothTv = () => channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+
+      // Both channels have active shows unless a test says otherwise, so the
+      // layout is what decides.
+      beforeEach(() => {
+        titleShowStore.hasActiveShows.mockReturnValue(true);
+      });
+
+      test('a page of TV channels none of which has an active show makes no count query', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        bothTv();
+        titleShowStore.hasActiveShows.mockReturnValue(false);
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith('UC1');
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('a page with one TV channel that has shows counts only that channel', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        bothTv();
+        titleShowStore.hasActiveShows.mockImplementation((channelId) => channelId === 'UC1');
+        twoChannels();
+        titleShowQueries.countActiveByChannel.mockResolvedValueOnce(new Map([['UC1', 2], ['UC2', 3]]));
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledWith(['UC1']);
+        expect(result.channels.map((channel) => channel.titleShows)).toEqual([2, undefined]);
+        expect(result.channels[1]).not.toHaveProperty('titleShows');
+      });
+
+      test('adds the number of active title shows to a TV channel, and none to a resting one', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        firstIsTv();
+        twoChannels();
+        titleShowQueries.countActiveByChannel.mockResolvedValueOnce(new Map([['UC1', 2], ['UC2', 2]]));
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).toHaveBeenCalledWith(['UC1']);
+        expect(result.channels.map((channel) => [channel.layout, channel.titleShows])).toEqual([['tv', 2], ['videos', undefined]]);
+        expect(result.channels[1]).not.toHaveProperty('titleShows');
+      });
+
+      test('asks nothing when no channel of the page is a TV channel', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('asks nothing without a TV shows folder', async () => {
+        twoChannels();
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(titleShowQueries.countActiveByChannel).not.toHaveBeenCalled();
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+      });
+
+      test('still lists channels when the count fails, and logs it', async () => {
+        libraryLayouts.hasTvFolders.mockReturnValue(true);
+        firstIsTv();
+        twoChannels();
+        const error = new Error('db down');
+        titleShowQueries.countActiveByChannel.mockRejectedValueOnce(error);
+
+        const result = await channelCatalog.getChannelsPaginated();
+
+        expect(result.channels).toHaveLength(2);
+        expect(result.channels.some((channel) => 'titleShows' in channel)).toBe(false);
+        expect(logger.warn).toHaveBeenCalledWith({ err: error }, expect.any(String));
+      });
     });
   });
 
@@ -339,6 +516,78 @@ describe('channelCatalog', () => {
         }),
         'Error updating channels in database'
       );
+    });
+
+    test('reads the channels once and changes them as before when no move runs', async () => {
+      Channel.findAll = jest.fn().mockResolvedValue([
+        { url: 'https://youtube.com/@keep', enabled: true, channel_id: 'UCkeep' },
+        { url: 'https://youtube.com/@old', enabled: true, channel_id: 'UCold' },
+      ]);
+      Channel.update = jest.fn().mockResolvedValue([1]);
+
+      await channelCatalog.writeChannels(['https://youtube.com/@keep']);
+
+      expect(Channel.findAll).toHaveBeenCalledTimes(2);
+      expect(Channel.findAll).toHaveBeenNthCalledWith(1, { attributes: ['url', 'enabled', 'channel_id'] });
+      expect(Channel.update).toHaveBeenCalledWith({ enabled: false }, { where: { url: ['https://youtube.com/@old'] } });
+    });
+
+    describe('while downloads are being moved', () => {
+      let reorganizeLock;
+      let token;
+      let channelProvisioning;
+
+      beforeEach(() => {
+        reorganizeLock = require('../../reorganize/reorganizeLock');
+        token = reorganizeLock.acquire({ label: 'Covered' });
+        Channel.findAll = jest.fn().mockResolvedValue([
+          { url: 'https://youtube.com/@keep', enabled: true, channel_id: 'UCkeep' },
+          { url: 'https://youtube.com/@covered', enabled: true, channel_id: 'UCcovered' },
+        ]);
+        Channel.update = jest.fn().mockResolvedValue([1]);
+        channelProvisioning = require('../channelProvisioning');
+        jest.spyOn(channelProvisioning, 'getChannelInfo').mockResolvedValue({ id: 'UCnew' });
+      });
+
+      afterEach(() => {
+        reorganizeLock.release(token);
+      });
+
+      test('refuses the whole list with nothing written when it would disable a covered channel', async () => {
+        reorganizeLock.setScope(token, { channelIds: ['UCcovered'] });
+
+        await expect(channelCatalog.writeChannels(['https://youtube.com/@keep', 'https://youtube.com/@new']))
+          .rejects.toMatchObject({
+            status: 409,
+            code: 'REORGANIZE_RUNNING',
+            message: 'This channel\'s downloads are being moved. Try again when that finishes.',
+          });
+
+        expect(Channel.findAll).toHaveBeenCalledTimes(1);
+        expect(channelProvisioning.getChannelInfo).not.toHaveBeenCalled();
+        expect(Channel.update).not.toHaveBeenCalled();
+      });
+
+      test('refuses any change while the move covers everything', async () => {
+        reorganizeLock.setScope(token, { everything: true });
+
+        await expect(channelCatalog.writeChannels([
+          'https://youtube.com/@keep', 'https://youtube.com/@covered', 'https://youtube.com/@new',
+        ])).rejects.toMatchObject({
+          status: 409, code: 'REORGANIZE_RUNNING', message: 'Downloads are being moved. Try again when that finishes.',
+        });
+
+        expect(channelProvisioning.getChannelInfo).not.toHaveBeenCalled();
+        expect(Channel.update).not.toHaveBeenCalled();
+      });
+
+      test('applies a list that leaves the covered channel subscribed', async () => {
+        reorganizeLock.setScope(token, { channelIds: ['UCcovered'] });
+
+        await channelCatalog.writeChannels(['https://youtube.com/@covered']);
+
+        expect(Channel.update).toHaveBeenCalledWith({ enabled: false }, { where: { url: ['https://youtube.com/@keep'] } });
+      });
     });
   });
 
@@ -458,9 +707,95 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', settings);
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', settings, { subscribing: true });
         expect(channelSettingsModule.updateChannelSettings.mock.invocationCallOrder[0])
           .toBeLessThan(mockChannel.update.mock.invocationCallOrder[0]);
+      });
+
+      test('checks an existing channel\'s settings change as part of subscribing', async () => {
+        const mockChannel = { channel_id: 'UCpending', sub_folder: null, update: jest.fn().mockResolvedValue(true) };
+        Channel.findOne = jest.fn().mockResolvedValue(mockChannel);
+        const channelLayout = require('../../tvShows/channelLayout');
+
+        await channelCatalog.updateChannelsByDelta({
+          enableUrls: [{ url: 'https://youtube.com/@pending', settings: { sub_folder: ' TV Shows ', audio_format: null } }],
+          channelSettingsModule,
+        });
+
+        expect(channelLayout.checkChannelSettingsChange).toHaveBeenCalledWith({
+          channel: mockChannel, newSubFolder: 'TV Shows', newAudioFormat: null, subscribing: true,
+        });
+      });
+
+      test('tells the settings save of a fetched channel that it comes from subscribing', async () => {
+        Channel.findOne = jest.fn().mockResolvedValue(null);
+        Channel.update = jest.fn().mockResolvedValue([1]);
+        const channelProvisioning = require('../channelProvisioning');
+        jest.spyOn(channelProvisioning, 'getChannelInfo').mockResolvedValue({ id: 'UCfetched' });
+
+        await channelCatalog.updateChannelsByDelta({
+          enableUrls: [{ url: 'https://youtube.com/@fetched', settings }],
+          channelSettingsModule,
+        });
+
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCfetched', settings, { subscribing: true });
+      });
+
+      test('applies no add item when a later item\'s settings change is refused', async () => {
+        const first = { channel_id: 'UCfirst', sub_folder: null, update: jest.fn().mockResolvedValue(true) };
+        const second = { channel_id: 'UCsecond', sub_folder: null, update: jest.fn().mockResolvedValue(true) };
+        Channel.findOne = jest.fn(async ({ where }) => (where.url === 'https://youtube.com/@first' ? first : second));
+        Channel.update = jest.fn().mockResolvedValue([1]);
+        const channelLayout = require('../../tvShows/channelLayout');
+        const refusal = Object.assign(new Error('This channel has downloaded videos. Subscribe to it first, then switch it in Channel Settings > TV Show.'), {
+          status: 409, code: 'REORGANIZE_REQUIRED',
+        });
+        channelLayout.checkChannelSettingsChange
+          .mockResolvedValueOnce({})
+          .mockRejectedValueOnce(refusal);
+
+        await expect(channelCatalog.updateChannelsByDelta({
+          enableUrls: [
+            { url: 'https://youtube.com/@first', settings: { sub_folder: 'Kids' } },
+            { url: 'https://youtube.com/@second', settings: { sub_folder: 'TV Shows' } },
+          ],
+          disableUrls: ['https://youtube.com/@old'],
+          channelSettingsModule,
+        })).rejects.toBe(refusal);
+
+        expect(channelSettingsModule.updateChannelSettings).not.toHaveBeenCalled();
+        expect(first.update).not.toHaveBeenCalled();
+        expect(second.update).not.toHaveBeenCalled();
+        expect(Channel.update).not.toHaveBeenCalled();
+      });
+
+      test('applies no add item when a later item\'s channel is being moved', async () => {
+        const reorganizeLock = require('../../reorganize/reorganizeLock');
+        const token = reorganizeLock.acquire({ label: 'Second' });
+        reorganizeLock.setScope(token, { channelIds: ['UCsecond'] });
+        const first = { channel_id: 'UCfirst', sub_folder: null, update: jest.fn().mockResolvedValue(true) };
+        const second = { channel_id: 'UCsecond', sub_folder: null, update: jest.fn().mockResolvedValue(true) };
+        Channel.findOne = jest.fn(async ({ where }) => (where.url === 'https://youtube.com/@first' ? first : second));
+
+        try {
+          await expect(channelCatalog.updateChannelsByDelta({
+            enableUrls: [
+              { url: 'https://youtube.com/@first', settings },
+              { url: 'https://youtube.com/@second', settings },
+            ],
+            channelSettingsModule,
+          })).rejects.toMatchObject({
+            status: 409,
+            code: 'REORGANIZE_RUNNING',
+            message: 'This channel\'s downloads are being moved. Try again when that finishes.',
+          });
+          expect(channelSettingsModule.updateChannelSettings).not.toHaveBeenCalled();
+          expect(first.update).not.toHaveBeenCalled();
+        } finally {
+          reorganizeLock.release(token);
+        }
       });
 
       test('leaves settings untouched for an add item without settings', async () => {
@@ -486,7 +821,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCfetched', settings);
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCfetched', settings, { subscribing: true });
       });
 
       test('leaves an unchanged subfolder out so active downloads do not block the save', async () => {
@@ -505,7 +841,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', { video_quality: '720' });
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', { video_quality: '720' }, { subscribing: true });
       });
 
       test('passes a changed subfolder through', async () => {
@@ -517,7 +854,8 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         });
 
-        expect(channelSettingsModule.updateChannelSettings).toHaveBeenCalledWith('UCpending', { sub_folder: 'Kids' });
+        expect(channelSettingsModule.updateChannelSettings)
+          .toHaveBeenCalledWith('UCpending', { sub_folder: 'Kids' }, { subscribing: true });
       });
 
       test('provisions a fetched channel disabled and enables it only after applying settings', async () => {
@@ -551,6 +889,76 @@ describe('channelCatalog', () => {
           channelSettingsModule,
         })).rejects.toMatchObject({ code: 'INVALID_CHANNEL_SETTINGS', message: 'Invalid video quality' });
         expect(mockChannel.update).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('while downloads are being moved', () => {
+      let reorganizeLock;
+      let token;
+      let other;
+
+      beforeEach(() => {
+        reorganizeLock = require('../../reorganize/reorganizeLock');
+        token = reorganizeLock.acquire({ label: 'Covered' });
+        other = { channel_id: 'UCother', update: jest.fn().mockResolvedValue(true) };
+        Channel.findOne = jest.fn().mockResolvedValue(other);
+        Channel.findAll = jest.fn().mockResolvedValue([{ channel_id: 'UCcovered' }]);
+        Channel.update = jest.fn().mockResolvedValue([1]);
+      });
+
+      afterEach(() => {
+        reorganizeLock.release(token);
+      });
+
+      test('a delta that disables a covered channel and enables another applies neither', async () => {
+        reorganizeLock.setScope(token, { channelIds: ['UCcovered'] });
+
+        await expect(channelCatalog.updateChannelsByDelta({
+          enableUrls: ['https://youtube.com/@other'],
+          disableUrls: ['https://youtube.com/@covered'],
+        })).rejects.toMatchObject({
+          status: 409,
+          code: 'REORGANIZE_RUNNING',
+          message: 'This channel\'s downloads are being moved. Try again when that finishes.',
+        });
+
+        expect(Channel.findAll).toHaveBeenCalledWith({
+          where: { url: ['https://youtube.com/@covered'] }, attributes: ['channel_id'],
+        });
+        expect(other.update).not.toHaveBeenCalled();
+        expect(Channel.update).not.toHaveBeenCalled();
+      });
+
+      test('disables a channel the move does not cover', async () => {
+        reorganizeLock.setScope(token, { channelIds: ['UCelse'] });
+
+        await channelCatalog.updateChannelsByDelta({ disableUrls: ['https://youtube.com/@covered'] });
+
+        expect(Channel.update).toHaveBeenCalledWith({ enabled: false }, { where: { url: ['https://youtube.com/@covered'] } });
+      });
+
+      test('refuses any channel change while the move covers everything', async () => {
+        reorganizeLock.setScope(token, { everything: true });
+
+        await expect(channelCatalog.updateChannelsByDelta({ enableUrls: ['https://youtube.com/@other'] }))
+          .rejects.toMatchObject({
+            status: 409, code: 'REORGANIZE_RUNNING', message: 'Downloads are being moved. Try again when that finishes.',
+          });
+
+        expect(Channel.findOne).not.toHaveBeenCalled();
+        expect(other.update).not.toHaveBeenCalled();
+      });
+    });
+
+    test('looks up no disabled channel when no move runs', async () => {
+      Channel.findAll = jest.fn().mockResolvedValue([]);
+      Channel.update = jest.fn().mockResolvedValue([1]);
+
+      await channelCatalog.updateChannelsByDelta({ disableUrls: ['https://youtube.com/@old'] });
+
+      expect(Channel.findAll).toHaveBeenCalledTimes(1);
+      expect(Channel.findAll).toHaveBeenCalledWith({
+        where: { url: ['https://youtube.com/@old'], m3u_enabled: true }, attributes: ['channel_id'],
       });
     });
 

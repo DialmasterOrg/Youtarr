@@ -19,6 +19,9 @@ Plex, Jellyfin and Emby: library refresh, native playlist sync, and watch status
 - `libraryRefresh.refreshAfterDownload` scans Jellyfin and Emby once per job that downloaded videos: the `*VideoLibraryIds` libraries when set, else all. It never rejects, and requires `serverRegistry` directly, since downloadModule's tests cannot load the models index.
 - `serverRegistry` + `adapters/` (`plexAdapter`, `jellyfinAdapter`, `embyAdapter`, `baseAdapter`) wrap each server's REST API; `mediaServerSync` decides which adapters apply to a playlist and updates `playlist_sync_state`.
 - `jellyfinAdapter` and `embyAdapter` extend `mediaBrowserAdapter`, which holds everything the two servers share. A subclass keeps only its settings, auth header, `createPlaylist` and query hooks, so a fix for both servers goes in the shared class.
+- The watch state restore after a move uses `resolveItemMatchesByPaths`, `getWatchState` and `setWatchState`, which live in `mediaBrowserAdapter` for both servers; Jellyfin only puts its 10.9+ endpoints ahead of the legacy ones Emby uses (`_watchStateEndpoints`).
+- Only when every named Plex id answers 404 (a recreated library has a new id) does `libraryScanRequest` refresh what a fresh check finds holding the folders, never inside libraries (part of a folder); mixed results stay real failures.
+- `triggerLibraryScan` and plexModule's `refreshLibrary` and `refreshLibrariesForSubfolders` take `strict` (off by default) to reject failed or skipped requests; `libraryScanRequest` uses it for the move and the scan route, so both say truthfully whether a server was asked.
 
 ## Playlist sync
 
@@ -31,6 +34,7 @@ Plex, Jellyfin and Emby: library refresh, native playlist sync, and watch status
 - Plex empties in place when the stored id is visible in its current scope. Otherwise it deletes the stranded copy, then adopts a same-named playlist or, with no items, returns `{ id: null }`.
 - Audio syncs trigger a scan of Plex's music sections before resolving; video sections rely on the post-download refresh; Jellyfin/Emby refresh all libraries in one call.
 - Playlist sync keeps that all-library refresh even when video library ids are set, because audio playlists live in music libraries those ids leave out.
+- A sync asked for while a move of downloads holds its lock is remembered and runs once on release, because the stored paths are mid-move (`.claude/rules/reorganize.md`).
 
 ## Watch status sync
 
@@ -45,4 +49,11 @@ Plex, Jellyfin and Emby: library refresh, native playlist sync, and watch status
 - Per-server all-users toggles (`plexWatchStatusAllUsers`, `jellyfinWatchStatusAllUsers`, `embyWatchStatusAllUsers`) default on. Video files only.
 - `watchStatusQueries` is the stateless read side: `getWatchedByMap()` honors `watchStatusWatchedRule` ('any' default, 'primary' = owner plus configured user); `buildWatchedExistsSql()` is the same rule as a raw-SQL EXISTS fragment for videosModule's paginated listing; `getStatusesForVideo()` shapes the modal rows.
 - `buildWatchedEligibilitySql` feeds auto-removal's watched strategy; a qualifying played row with a NULL `last_watched_at` blocks days-since-watched removal. Listing filters (`watchedFilter` off/only/exclude; the playlist route's `watchedState`) always count unknown and never-synced videos as unwatched.
+- Watch state holds of a move apply only while the cached `watchStatusHolds.hasHolds()` flag is set: matches pass through `applyHolds`, then holds expire and push-back runs after the sync. The rules are in `.claude/rules/reorganize.md`.
 - `watchStatusScheduler` is a config-driven cron (`watchStatusSyncEnabled`, `watchStatusSyncFrequency`, default every 4 hours) that reschedules on config change.
+
+## Library check
+
+- `listLibraries` and `sampleItemPaths` live in the shared Emby/Jellyfin class, with one hook (`_listVirtualFolders`) for the library listing endpoint.
+- `listLibraries` reports `inScanList`: null when the server's Video Library IDs setting is empty, else whether the library is listed. A TV library outside a set list waits for the server's own scan.
+- The library check never writes to a media server; its one config write is the add-only Plex mapping suggestion (`.claude/rules/library-folders.md`).

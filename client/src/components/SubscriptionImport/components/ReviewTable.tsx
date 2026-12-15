@@ -21,6 +21,7 @@ interface ReviewTableProps {
   rowStates: Record<string, RowState>;
   dispatch: React.Dispatch<ImportFlowAction>;
   subfolders: string[];
+  tvSubfolders?: string[];
   createSubfolder: (name: string) => Promise<void>;
   defaultSubfolderDisplay: string | null;
   globalPreferredResolution: string;
@@ -29,7 +30,7 @@ interface ReviewTableProps {
 const ROWS_PER_PAGE = 50;
 
 const ReviewTable: React.FC<ReviewTableProps> = ({
-  channels, rowStates, dispatch, subfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
+  channels, rowStates, dispatch, subfolders, tvSubfolders, createSubfolder, defaultSubfolderDisplay, globalPreferredResolution,
 }) => {
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [page, setPage] = useState(1);
@@ -96,6 +97,7 @@ const ReviewTable: React.FC<ReviewTableProps> = ({
               rowState={rowStates[channel.channelId]}
               dispatch={dispatch}
               subfolders={subfolders}
+              tvSubfolders={tvSubfolders}
               createSubfolder={createSubfolder}
               defaultSubfolderDisplay={defaultSubfolderDisplay}
               globalPreferredResolution={globalPreferredResolution}
@@ -134,6 +136,7 @@ const ReviewTable: React.FC<ReviewTableProps> = ({
               rowState={rowStates[channel.channelId]}
               dispatch={dispatch}
               subfolders={subfolders}
+              tvSubfolders={tvSubfolders}
               createSubfolder={createSubfolder}
               defaultSubfolderDisplay={defaultSubfolderDisplay}
               globalPreferredResolution={globalPreferredResolution}

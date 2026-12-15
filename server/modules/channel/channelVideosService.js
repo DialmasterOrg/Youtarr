@@ -14,6 +14,9 @@ const ratingMapper = require('../ratingMapper');
 const archiveModule = require('../archiveModule');
 const youtubeExistenceCheck = require('../youtubeExistenceCheck');
 const membersAccess = require('../membersAccess');
+const titleShowQueries = require('../tvShows/titleShowQueries');
+const titleShowStore = require('../tvShows/titleShowStore');
+const { channelTvFolder } = require('../tvShows/channelFolders');
 const { toYoutubeUrl } = require('../youtubeUrlParser');
 const { buildChannelUrl } = require('../constants/youtube');
 
@@ -131,6 +134,31 @@ class ChannelVideosService {
   }
 
   /**
+   * Set plannedEpisode on the videos of a built response that are not
+   * downloaded (or missing): the episode a title show gave them, or null. Only
+   * for a TV channel with an active title show: a channel resting as Videos
+   * saves its downloads as regular videos. A failure leaves the field unset.
+   * @param {Object} response - from buildChannelVideosResponse
+   * @param {Object} channel - Channel database record
+   * @returns {Promise<Object>} the same response
+   */
+  async applyPlannedEpisodes(response, channel) {
+    if (!channelTvFolder(channel) || !titleShowStore.hasActiveShows(channel.channel_id)) return response;
+    const isPlannable = (video) => !video.added || video.removed;
+    const ids = response.videos.filter(isPlannable).map((video) => video.youtube_id);
+    if (ids.length === 0) return response;
+    try {
+      const planned = await titleShowQueries.plannedEpisodes(ids);
+      response.videos = response.videos.map((video) => (isPlannable(video)
+        ? { ...video, plannedEpisode: planned.get(video.youtube_id) || null }
+        : video));
+    } catch (err) {
+      logger.warn({ err, channelId: channel.channel_id }, 'Could not read planned episodes for channel videos');
+    }
+    return response;
+  }
+
+  /**
    * Show the rating a download would receive on videos that are not downloaded.
    * yt-dlp's flat channel listings carry no rating metadata, so for these
    * videos that is the channel's default rating, resolved at read time so a
@@ -166,9 +194,10 @@ class ChannelVideosService {
    * @param {number|null} maxDuration - Maximum duration in seconds (default null)
    * @param {string|null} dateFrom - Filter videos from this date (ISO string, default null)
    * @param {string|null} dateTo - Filter videos to this date (ISO string, default null)
+   * @param {number|null} showId - Only the episodes of this title show (default null)
    * @returns {Promise<Object>} - Response object with videos and metadata
    */
-  async getChannelVideos(channelId, page = 1, pageSize = 50, downloadedFilter = 'off', searchQuery = '', sortBy = 'date', sortOrder = 'desc', tabType = TAB_TYPES.VIDEOS, minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', maxRating = null, deletedFilter = 'off') {
+  async getChannelVideos(channelId, page = 1, pageSize = 50, downloadedFilter = 'off', searchQuery = '', sortBy = 'date', sortOrder = 'desc', tabType = TAB_TYPES.VIDEOS, minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', maxRating = null, deletedFilter = 'off', showId = null) {
     const channel = await Channel.findOne({
       where: { channel_id: channelId },
     });
@@ -183,6 +212,7 @@ class ChannelVideosService {
     const mediaType = MEDIA_TAB_TYPE_MAP[tabType] || 'video';
     const autoDownloadsEnabled = channel.auto_download_enabled_tabs.split(',').includes(mediaType);
     const ratingFilter = maxRating ? { maxRating, channelDefaultRating: channel.default_rating } : null;
+    const showFilter = showId ? await titleShowQueries.youtubeIdsForShow(showId) : null;
 
     // Check if the requested tab exists in available_tabs
     // If available_tabs is populated and the requested tab doesn't exist, don't try to fetch from YouTube
@@ -238,7 +268,7 @@ class ChannelVideosService {
 
       // Now fetch the requested page of videos with file checking enabled
       const offset = (page - 1) * pageSize;
-      const paginatedVideos = await channelVideoQuery.fetchNewestVideosFromDb(channelId, pageSize, offset, downloadedFilter, searchQuery, sortBy, sortOrder, true, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter);
+      const paginatedVideos = await channelVideoQuery.fetchNewestVideosFromDb(channelId, pageSize, offset, downloadedFilter, searchQuery, sortBy, sortOrder, true, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter, showFilter);
 
       if (shouldFetchFromYoutube && !mustWait) {
         const hasLiveRows = paginatedVideos.some((video) => LIVE_ROW_STATUSES.has(video.live_status));
@@ -248,9 +278,12 @@ class ChannelVideosService {
       }
 
       // Get stats for the response
-      const stats = await channelVideoQuery.getChannelVideoStats(channelId, downloadedFilter, searchQuery, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter);
+      const stats = await channelVideoQuery.getChannelVideoStats(channelId, downloadedFilter, searchQuery, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter, showFilter);
 
-      const response = await this.applyMembersAccess(this.buildChannelVideosResponse(paginatedVideos, channel, 'cache', stats, autoDownloadsEnabled, mediaType));
+      const response = await this.applyPlannedEpisodes(
+        await this.applyMembersAccess(this.buildChannelVideosResponse(paginatedVideos, channel, 'cache', stats, autoDownloadsEnabled, mediaType)),
+        channel
+      );
 
       // After the response is built: the answer never waits on YouTube, and
       // a removal found here shows on the next load.
@@ -263,9 +296,12 @@ class ChannelVideosService {
     } catch (error) {
       logger.error({ err: error, channelId }, 'Error fetching channel videos');
       const offset = (page - 1) * pageSize;
-      const cachedVideos = await channelVideoQuery.fetchNewestVideosFromDb(channelId, pageSize, offset, downloadedFilter, searchQuery, sortBy, sortOrder, true, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter);
-      const stats = await channelVideoQuery.getChannelVideoStats(channelId, downloadedFilter, searchQuery, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter);
-      const response = await this.applyMembersAccess(this.buildChannelVideosResponse(cachedVideos, channel, 'cache', stats, autoDownloadsEnabled, mediaType));
+      const cachedVideos = await channelVideoQuery.fetchNewestVideosFromDb(channelId, pageSize, offset, downloadedFilter, searchQuery, sortBy, sortOrder, true, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter, showFilter);
+      const stats = await channelVideoQuery.getChannelVideoStats(channelId, downloadedFilter, searchQuery, mediaType, minDuration, maxDuration, dateFrom, dateTo, protectedFilter, missingFilter, ignoredFilter, watchedFilter, ratingFilter, deletedFilter, showFilter);
+      const response = await this.applyPlannedEpisodes(
+        await this.applyMembersAccess(this.buildChannelVideosResponse(cachedVideos, channel, 'cache', stats, autoDownloadsEnabled, mediaType)),
+        channel
+      );
       // Only surface a user-visible error when we have nothing to show.
       // Silent recovery when cached results exist; the filter-aware empty
       // state handles "fetch ok, zero matches" on its own.
@@ -500,7 +536,10 @@ class ChannelVideosService {
           success: true,
           videosFound: result.videos.length,
           elapsedSeconds: elapsedSeconds,
-          ...(await this.applyMembersAccess(this.buildChannelVideosResponse(paginatedVideos, channel, 'yt_dlp_full', stats, false, mediaType)))
+          ...(await this.applyPlannedEpisodes(
+            await this.applyMembersAccess(this.buildChannelVideosResponse(paginatedVideos, channel, 'yt_dlp_full', stats, false, mediaType)),
+            channel
+          ))
         };
 
       } catch (error) {

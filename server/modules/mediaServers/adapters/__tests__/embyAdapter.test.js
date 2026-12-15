@@ -545,4 +545,92 @@ describe('EmbyAdapter', () => {
       await expect(adapter.fetchWatchStates()).rejects.toBeInstanceOf(MediaServerUnavailableError);
     });
   });
+
+  // The lookup and the state read are shared with Jellyfin and tested there.
+  describe('push-back after a reorganize', () => {
+    test('marks an item played for a user', async () => {
+      axios.post.mockResolvedValueOnce({});
+      await new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: true, positionMs: null });
+      expect(axios.post).toHaveBeenCalledWith('http://emby:8096/Users/U2/PlayedItems/ITEM', null, expect.anything());
+    });
+
+    test('sets a resume position in ticks', async () => {
+      axios.post.mockResolvedValueOnce({});
+      await new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: false, positionMs: 2000 });
+      expect(axios.post).toHaveBeenCalledWith('http://emby:8096/Users/U2/Items/ITEM/UserData',
+        { PlaybackPositionTicks: 20000000, Played: false }, expect.anything());
+    });
+
+    test('has no other endpoint to fall back to when the write is refused', async () => {
+      axios.post.mockRejectedValueOnce(Object.assign(new Error('not found'), { response: { status: 404 } }));
+      await expect(new EmbyAdapter(cfg).setWatchState('ITEM', 'U2', { played: true })).rejects.toThrow('not found');
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+
+    test('resolves moved files without the Jellyfin-only collection parameter', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [{ Id: 'HIT', Path: '/m/__TV/Chan/Season 2024/E [id1].mp4' }] } });
+      const matches = await new EmbyAdapter(cfg).resolveItemMatchesByPaths(['/data/__TV/Chan/Season 2024/E [id1].mp4']);
+      expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('collapseBoxSetItems');
+      expect(matches.get('/data/__TV/Chan/Season 2024/E [id1].mp4')).toEqual({ id: 'HIT', score: 4, path: '/m/__TV/Chan/Season 2024/E [id1].mp4', tied: false });
+    });
+  });
+
+  describe('library check', () => {
+    test('lists libraries from /Library/VirtualFolders/Query', async () => {
+      axios.get.mockResolvedValueOnce({
+        data: {
+          Items: [{
+            Name: 'TV', ItemId: '8112', CollectionType: 'tvshows', Locations: ['Q:\\Media\\__TV'],
+            LibraryOptions: { SaveLocalMetadata: true, MetadataSavers: ['Nfo'], TypeOptions: [{ Type: 'Episode', MetadataFetchers: ['TheTVDB'] }] },
+          }],
+        },
+      });
+
+      const libraries = await new EmbyAdapter(cfg).listLibraries();
+
+      expect(axios.get).toHaveBeenCalledWith('http://emby:8096/Library/VirtualFolders/Query', expect.any(Object));
+      expect(libraries).toEqual([{
+        id: '8112', name: 'TV', type: 'tv', locations: ['Q:\\Media\\__TV'], nfoSaver: true, onlineFetchers: true, inScanList: null,
+      }]);
+    });
+
+    test('rejects listing libraries when the server answers 401', async () => {
+      axios.get.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { isAxiosError: true, response: { status: 401 } }));
+
+      await expect(new EmbyAdapter(cfg).listLibraries()).rejects.toThrow('unauthorized');
+    });
+
+    test('reports inScanList against embyVideoLibraryIds', async () => {
+      axios.get.mockResolvedValueOnce({
+        data: { Items: [{ Name: 'A', ItemId: '1', CollectionType: 'movies' }, { Name: 'B', ItemId: '2', CollectionType: 'movies' }] },
+      });
+
+      const libraries = await new EmbyAdapter({ ...cfg, embyVideoLibraryIds: ['2'] }).listLibraries();
+
+      expect(libraries.map((l) => l.inScanList)).toEqual([false, true]);
+    });
+
+    test.each([
+      ['an HTML page', '<html><body>Sign in</body></html>'],
+      ['a JSON error object', { error: 'Unauthorized' }],
+    ])('rejects listing libraries when the server answers %s', async (_label, data) => {
+      axios.get.mockResolvedValueOnce({ data });
+
+      await expect(new EmbyAdapter(cfg).listLibraries()).rejects.toThrow(
+        'Emby answered with something that is not a library list. Check the server address in Youtarr\'s settings.'
+      );
+    });
+
+    test('lists no libraries when the server has none', async () => {
+      axios.get.mockResolvedValueOnce({ data: { Items: [], TotalRecordCount: 0 } });
+
+      expect(await new EmbyAdapter(cfg).listLibraries()).toEqual([]);
+    });
+
+    test('returns no samples when a library cannot be read', async () => {
+      axios.get.mockRejectedValueOnce(new Error('boom'));
+
+      expect(await new EmbyAdapter(cfg).sampleItemPaths({ id: '8112', type: 'tv' }, 10)).toEqual([]);
+    });
+  });
 });
