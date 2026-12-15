@@ -613,9 +613,12 @@ async function movedIntact(checks) {
  * @param {Object} params
  * @param {string} params.fromRoot - The downloads folder, or a library folder inside it
  * @param {function(string): (string|null|undefined)} params.destinationOf - Top-level entry name -> its new path
+ * @param {function(Object, string): void} [params.onRepaired] - Called with each repaired row and the
+ *   top-level entry it was in, as it is written
+ * @param {boolean} [params.write] - false: only name (onRepaired, count) the rows it would repair
  * @returns {Promise<number>} rows repaired
  */
-async function repairMovedRows({ fromRoot, destinationOf }) {
+async function repairMovedRows({ fromRoot, destinationOf, onRepaired = () => {}, write = true }) {
   const root = downloadsRoot();
   const base = path.resolve(fromRoot) === root ? root : insideDownloads(root, fromRoot, 'fromRoot');
   let repaired = 0;
@@ -623,10 +626,12 @@ async function repairMovedRows({ fromRoot, destinationOf }) {
     for (const row of rows) {
       const plan = repairPlan(row, base, root, destinationOf);
       if (!plan || !(await movedIntact(plan.checks))) continue;
-      if (await writeRebasedRow(row, plan.changes, plan.folderMoves)) repaired += 1;
+      if (write && !(await writeRebasedRow(row, plan.changes, plan.folderMoves))) continue;
+      repaired += 1;
+      onRepaired(row, path.basename(plan.folderMoves[0].from));
     }
   }
-  if (repaired > 0) {
+  if (repaired > 0 && write) {
     logger.info({ fromRoot: base, repaired }, 'Updated the stored paths of videos whose folders had already moved');
   }
   return repaired;

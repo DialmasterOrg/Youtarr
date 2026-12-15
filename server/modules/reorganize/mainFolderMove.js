@@ -389,8 +389,8 @@ async function createTvFolder(tvFolder) {
 
 // Rows an earlier run left naming a folder it had already moved (a stop
 // between the rename and the rows' rewrite) point at where the folder went.
-function repairFolderRows(root, resolve) {
-  return repairMovedRows({ fromRoot: root, destinationOf: (name) => destinationPath(root, resolve(name).folder, name) });
+function repairFolderRows(root, resolve, onRepaired, write = true) {
+  return repairMovedRows({ fromRoot: root, destinationOf: (name) => destinationPath(root, resolve(name).folder, name), onRepaired, write });
 }
 
 /**
@@ -402,12 +402,34 @@ function repairFolderRows(root, resolve) {
  * a target that already holds the same files under the same names is taken
  * as the moved copy. Call it under the reorganize lock.
  * @param {string} target - The Videos folder the move puts everything into
- * @returns {Promise<number>} rows repaired
+ * @param {Array<Object>} [repaired] - Filled as rows are written, so a caller still has what was
+ *   repaired when a later write throws
+ * @returns {Promise<Array<{id: number, youtubeId: string, libraryFolder: string}>>} `repaired`: each
+ *   repaired row and the Videos folder it now sits in (the target, or a folder it joined)
  */
-async function repairInterruptedMove(target) {
+async function repairInterruptedMove(target, repaired = []) {
   // The run itself refuses such a target.
-  if (libraryLayouts.isTvFolder(target)) return 0;
-  return repairFolderRows(downloadsRoot(), destinationResolver(await loadChannels(), target, configModule.getDefaultSubfolder()));
+  if (libraryLayouts.isTvFolder(target)) return repaired;
+  const resolve = destinationResolver(await loadChannels(), target, configModule.getDefaultSubfolder());
+  await repairFolderRows(downloadsRoot(), resolve, (row, entry) => {
+    repaired.push({ id: row.id, youtubeId: row.youtubeId, libraryFolder: resolve(entry).folder });
+  });
+  return repaired;
+}
+
+/**
+ * The rows repairInterruptedMove would rewrite, without writing: their file
+ * is gone from its stored place and at the place its folder moved to, so a
+ * stopped run did move it. A failed check names nothing.
+ * @param {string} target - The Videos folder the move puts everything into
+ * @returns {Promise<Set<number>>} Videos.id values
+ */
+async function rowsAlreadyMoved(target) {
+  const ids = new Set();
+  if (libraryLayouts.isTvFolder(target)) return ids;
+  const resolve = destinationResolver(await loadChannels(), target, configModule.getDefaultSubfolder());
+  await repairFolderRows(downloadsRoot(), resolve, (row) => ids.add(row.id), false);
+  return ids;
 }
 
 /**
@@ -421,17 +443,18 @@ async function repairInterruptedMove(target) {
  * @param {string|null} params.tvFolder - The TV shows folder to create at the end; null for none
  * @param {function({ done: number, total: number, failures: Array<{ name: string, reason: string }> })} [params.onProgress] -
  *   Called after each folder or video; `done` counts the failed ones too
+ * @param {boolean} [params.repairFirst] - false when the caller already ran repairInterruptedMove
  * @returns {Promise<{ total: number, moved: number, failed: number, failures: Array<{ name: string, reason: string }>,
  *   stays: string[], tvFolderCreated: boolean, tvFolderError: string|null }>} tvFolderError is why the TV shows
  *   folder was not created after a complete move
  */
-async function runMainFolderMove({ target, tvFolder, onProgress = () => {} }) {
+async function runMainFolderMove({ target, tvFolder, onProgress = () => {}, repairFirst = true }) {
   const root = downloadsRoot();
   const targetDir = libraryFolderPath(root, target);
   if (libraryLayouts.isTvFolder(target)) throw new Error(`${buildSubfolderSegment(target)} is a TV shows folder`);
   const resolve = destinationResolver(await loadChannels(), target, configModule.getDefaultSubfolder());
 
-  await repairFolderRows(root, resolve);
+  if (repairFirst) await repairFolderRows(root, resolve);
   await subfolderModule.register(target);
   await ensureDir(targetDir);
   await switchSettings(target);
@@ -491,5 +514,6 @@ module.exports = {
   chooseTarget,
   planMainFolderMove,
   repairInterruptedMove,
+  rowsAlreadyMoved,
   runMainFolderMove,
 };

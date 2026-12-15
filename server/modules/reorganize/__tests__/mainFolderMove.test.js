@@ -373,7 +373,7 @@ describe('reorganize/mainFolderMove', () => {
 
       const repaired = await mainFolderMove.repairInterruptedMove('Videos');
 
-      expect(repaired).toBe(1);
+      expect(repaired).toEqual([{ id: 1, youtubeId: ID.a, libraryFolder: 'Videos' }]);
       expect(videos[0].filePath).toBe(movedA());
       expect(Video.update).toHaveBeenCalledTimes(1);
       expect(subfolderModule.register).not.toHaveBeenCalled();
@@ -390,7 +390,7 @@ describe('reorganize/mainFolderMove', () => {
 
       const repaired = await mainFolderMove.repairInterruptedMove('Videos');
 
-      expect(repaired).toBe(0);
+      expect(repaired).toEqual([]);
       expect(storedPaths()).toEqual(before);
       expect(Video.update).not.toHaveBeenCalled();
     });
@@ -399,7 +399,7 @@ describe('reorganize/mainFolderMove', () => {
       buildTree();
       const before = storedPaths();
 
-      expect(await mainFolderMove.repairInterruptedMove('Videos')).toBe(0);
+      expect(await mainFolderMove.repairInterruptedMove('Videos')).toEqual([]);
       expect(storedPaths()).toEqual(before);
     });
 
@@ -407,8 +407,50 @@ describe('reorganize/mainFolderMove', () => {
       stoppedAfterRename();
       libraryLayouts.noteFolder('Videos', 'tv');
 
-      expect(await mainFolderMove.repairInterruptedMove('Videos')).toBe(0);
+      expect(await mainFolderMove.repairInterruptedMove('Videos')).toEqual([]);
       expect(Video.update).not.toHaveBeenCalled();
+    });
+
+    it('rowsAlreadyMoved names, without writing, the rows the repair would rewrite', async () => {
+      stoppedAfterRename();
+
+      expect(await mainFolderMove.rowsAlreadyMoved('Videos')).toEqual(new Set([1]));
+      expect(videos[0].filePath).toBe(at('Chan A', `Chan A - a1 - ${ID.a}`, `a1 [${ID.a}].mp4`));
+      expect(Video.update).not.toHaveBeenCalled();
+    });
+
+    it('rowsAlreadyMoved names none while the library is gone from both places', async () => {
+      buildTree();
+      fs.rmSync(at('Chan A'), { recursive: true });
+
+      expect(await mainFolderMove.rowsAlreadyMoved('Videos')).toEqual(new Set());
+    });
+
+    it('names the Videos folder each repaired video now sits in, a joined folder included', async () => {
+      stoppedAfterRename();
+      // Chan B saves to __Kids: its folder was merged into __Kids/Chan B.
+      fs.renameSync(at('Chan B', `b1 [${ID.b}].mp4`), at('__Kids', 'Chan B', `b1 [${ID.b}].mp4`));
+      fs.renameSync(at('Chan B', `b2 [${ID.c}].mp3`), at('__Kids', 'Chan B', `b2 [${ID.c}].mp3`));
+
+      const repaired = await mainFolderMove.repairInterruptedMove('Videos');
+
+      expect(repaired).toEqual([
+        { id: 1, youtubeId: ID.a, libraryFolder: 'Videos' },
+        { id: 2, youtubeId: ID.b, libraryFolder: 'Kids' },
+        { id: 3, youtubeId: ID.c, libraryFolder: 'Kids' },
+      ]);
+    });
+
+    it('leaves what it repaired before a failed write in the list it was given', async () => {
+      stoppedAfterRename();
+      fs.renameSync(at('Chan B', `b1 [${ID.b}].mp4`), at('__Kids', 'Chan B', `b1 [${ID.b}].mp4`));
+      const write = Video.update.getMockImplementation();
+      Video.update.mockImplementationOnce(write).mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+      const repaired = [];
+
+      await expect(mainFolderMove.repairInterruptedMove('Videos', repaired)).rejects.toThrow('ECONNREFUSED');
+
+      expect(repaired).toEqual([{ id: 1, youtubeId: ID.a, libraryFolder: 'Videos' }]);
     });
   });
 
@@ -850,6 +892,18 @@ describe('reorganize/mainFolderMove', () => {
       expect(repaired).toBeLessThan(subfolderModule.register.mock.invocationCallOrder[0]);
       expect(repaired).toBeLessThan(Channel.sequelize.transaction.mock.invocationCallOrder[0]);
       expect(result).toEqual({ total: 2, moved: 2, failed: 0, failures: [], stays: ['Stray'], tvFolderCreated: true, tvFolderError: null });
+    });
+
+    it('leaves that repair to its caller when told the caller made it (repairFirst false)', async () => {
+      buildTree();
+      channels[0].sub_folder = 'Videos';
+      config.defaultSubfolder = 'Videos';
+      fs.mkdirSync(at('__Videos'));
+      fs.renameSync(at('Chan A'), at('__Videos', 'Chan A'));
+
+      await mainFolderMove.runMainFolderMove({ target: 'Videos', tvFolder: 'TV Shows', repairFirst: false });
+
+      expect(videos[0].filePath).toBe(at('Chan A', `Chan A - a1 - ${ID.a}`, `a1 [${ID.a}].mp4`));
     });
 
     const failRenameOf = (source, code) => {

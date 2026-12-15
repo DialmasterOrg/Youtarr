@@ -29,11 +29,13 @@ const meetsCondition = (value, condition) => {
   if (condition !== null && typeof condition === 'object' && !(condition instanceof Date)) {
     if (Op.ne in condition) return value !== condition[Op.ne];
     if (Op.notIn in condition) return !condition[Op.notIn].includes(value);
+    if (Op.gt in condition) return value !== null && value > condition[Op.gt];
     throw new Error('condition not supported by the stand-in table');
   }
   return value === condition;
 };
-const meetsWhere = (row, where) => Object.entries(where).every(([key, condition]) => meetsCondition(row[key], condition));
+const meetsWhere = (row, where) => Object.entries(where).every(([key, condition]) => meetsCondition(row[key], condition))
+  && (!where[Op.or] || where[Op.or].some((alternative) => meetsWhere(row, alternative)));
 const standInTable = (rows) => ({
   rows,
   findAll: async ({ where }) => rows.filter((row) => meetsWhere(row, where)),
@@ -698,6 +700,88 @@ describe('watchStatusHolds', () => {
   it('releases nothing for an empty list', async () => {
     await expect(holds.releaseUnmovedHolds({ runId: 9, videoIds: [] })).resolves.toBe(0);
     expect(WatchStatusHold.update).not.toHaveBeenCalled();
+  });
+
+  // A main folder Retry takes over the pending holds the run it retries has
+  // for videos already out of the main folder (takeOverHolds).
+  describe('takeOverHolds', () => {
+    const now = new Date('2026-12-14T00:00:00Z');
+    const later = new Date('2026-12-20T00:00:00Z');
+    const earlier = new Date('2026-12-01T00:00:00Z');
+    const snapshot = JSON.stringify({ played: true, playCount: 2, positionMs: null, percentWatched: 100, lastWatchedAt: null, fromPath: FROM_PATH });
+    const stored = (overrides) => ({
+      id: 3, video_id: 7, server_type: 'jellyfin', server_user_id: 'u1', run_id: 9, state: 'ended', snapshot,
+      expires_at: later, attempts: 1, last_attempt_at: earlier, last_pushed_at: earlier, last_error: 'old', unchanged_seen_at: earlier,
+      from_server_path: OLD_PATH, ...overrides,
+    });
+    let table;
+
+    const useRows = (rows) => {
+      table = standInTable(rows);
+      WatchStatusHold.update.mockImplementation(table.update);
+      WatchStatusHold.findAll.mockImplementation(table.findAll);
+    };
+
+    const only = (...ids) => jest.fn(async (videoIds) => videoIds.filter((videoId) => ids.includes(videoId)));
+
+    it('moves a hold the earlier run has pending for a chosen video to the new run, everything else kept', async () => {
+      useRows([stored({ state: 'pending' })]);
+
+      await expect(holds.takeOverHolds({ fromRunId: 9, runId: 12, chooseVideos: only(7), now })).resolves.toBe(1);
+
+      expect(table.rows[0]).toEqual(expect.objectContaining({
+        state: 'pending', run_id: 12, snapshot, from_server_path: OLD_PATH, server_user_id: 'u1', expires_at: later,
+        attempts: 1, last_attempt_at: earlier, last_pushed_at: earlier, last_error: 'old', unchanged_seen_at: earlier,
+      }));
+    });
+
+    // An ended hold was ended on purpose, or by expiry: its video may have been
+    // unwatched since, and bringing the snapshot back would mark it watched.
+    it('never brings back an ended hold, ended early or by expiry', async () => {
+      useRows([stored({ id: 3 }), stored({ id: 4, expires_at: earlier })]);
+      const chooseVideos = only(7);
+
+      await expect(holds.takeOverHolds({ fromRunId: 9, runId: 12, chooseVideos, now })).resolves.toBe(0);
+
+      expect(table.rows.map(({ id, state, run_id: runId }) => ({ id, state, runId }))).toEqual([
+        { id: 3, state: 'ended', runId: 9 },
+        { id: 4, state: 'ended', runId: 9 },
+      ]);
+      expect(holds.hasHolds()).toBe(false);
+    });
+
+    it('asks the chooser only about the run\'s pending holds, and leaves unchosen ones alone', async () => {
+      useRows([
+        stored({ id: 3, video_id: 7, state: 'pending' }),
+        stored({ id: 4, video_id: 8, state: 'pending' }),
+        stored({ id: 5, video_id: 9, state: 'restored' }),
+        stored({ id: 6, video_id: 10 }),
+        stored({ id: 7, video_id: 11, run_id: 10, state: 'pending' }),
+      ]);
+      const chooseVideos = only(7);
+
+      await expect(holds.takeOverHolds({ fromRunId: 9, runId: 12, chooseVideos, now })).resolves.toBe(1);
+
+      expect(chooseVideos).toHaveBeenCalledWith([7, 8]);
+      expect(table.rows.map(({ id, state, run_id: runId }) => ({ id, state, runId }))).toEqual([
+        { id: 3, state: 'pending', runId: 12 },
+        { id: 4, state: 'pending', runId: 9 },
+        { id: 5, state: 'restored', runId: 9 },
+        { id: 6, state: 'ended', runId: 9 },
+        { id: 7, state: 'pending', runId: 10 },
+      ]);
+    });
+
+    it('reads once and writes nothing when the run has no pending hold', async () => {
+      useRows([stored({ state: 'restored' }), stored({ id: 4 })]);
+      const chooseVideos = only(7);
+
+      await expect(holds.takeOverHolds({ fromRunId: 9, runId: 12, chooseVideos, now })).resolves.toBe(0);
+
+      expect(WatchStatusHold.findAll).toHaveBeenCalledTimes(1);
+      expect(chooseVideos).not.toHaveBeenCalled();
+      expect(WatchStatusHold.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('expireHolds', () => {

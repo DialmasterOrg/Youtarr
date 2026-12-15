@@ -355,6 +355,31 @@ async function releaseUnmovedHolds({ runId, videoIds }) {
 }
 
 /**
+ * Give a run the pending holds another run has for the videos `chooseVideos`
+ * picks (a main folder Retry takes over those of videos already moved, so its
+ * result counts their restores). One read of that run's pending holds; only
+ * run_id changes. An ended hold is never brought back: it was ended on
+ * purpose or by expiry, and the user may have changed the state since.
+ * @param {Object} params
+ * @param {number} params.fromRunId - The run that took the holds
+ * @param {number} params.runId - The run they now belong to
+ * @param {function(number[]): Promise<number[]>} params.chooseVideos - Videos.id values -> those to take over
+ * @returns {Promise<number>} Holds taken over
+ */
+async function takeOverHolds({ fromRunId, runId, chooseVideos }) {
+  const holds = await WatchStatusHold.findAll({
+    where: { run_id: fromRunId, state: HOLD_STATE.PENDING },
+    attributes: ['id', 'video_id'],
+    raw: true,
+  });
+  if (holds.length === 0) return 0;
+  const chosen = new Set(await chooseVideos([...new Set(holds.map((hold) => hold.video_id))]));
+  const ids = holds.filter((hold) => chosen.has(hold.video_id)).map((hold) => hold.id);
+  if (ids.length > 0) await WatchStatusHold.update({ run_id: runId }, { where: { id: ids, state: HOLD_STATE.PENDING } });
+  return ids.length;
+}
+
+/**
  * End pending holds past their deadline. One warning counts those whose state
  * never reached the moved file; a hold last seen unchanged at the old path
  * had its state on the server all along.
@@ -457,6 +482,7 @@ module.exports = {
   createHolds,
   applyHolds,
   releaseUnmovedHolds,
+  takeOverHolds,
   expireHolds,
   restoreProgress
 };

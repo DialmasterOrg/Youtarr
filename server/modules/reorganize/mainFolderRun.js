@@ -26,10 +26,16 @@ const { folderKey } = require('../tvShows/constants');
 const libraryLayouts = require('../tvShows/libraryLayouts');
 const runStore = require('./runStore');
 const { requestError, previewWatchState } = require('./channelRun');
-const { chooseTarget, planMainFolderMove, runMainFolderMove } = require('./mainFolderMove');
+const {
+  chooseTarget, planMainFolderMove, runMainFolderMove, repairInterruptedMove, rowsAlreadyMoved,
+} = require('./mainFolderMove');
 const { KIND_MAIN_FOLDER } = require('./constants');
 
 const LIST_LIBRARIES_TIMEOUT_MS = 10 * 1000;
+// rowsAlreadyMoved after a stop or before a close: about one stat per row in
+// the main folder, so minutes for a large library on a slow share; a share
+// that hangs must not keep the run open and the lock held past it.
+const ROWS_MOVED_TIMEOUT_MS = 5 * 60 * 1000;
 const EDIT_STATE = Object.freeze({ TODO: 'todo', DONE: 'done', UNKNOWN: 'unknown' });
 
 const downloadsRoot = () => path.resolve(configModule.directoryPath);
@@ -194,14 +200,31 @@ async function arrivalsOf({ held, leftIds, failures, target }) {
   return { destinations, looseVideos };
 }
 
+// Of these videos, those whose files did not verifiably move: a stopped run
+// may have moved a folder without rewriting its rows (rowsAlreadyMoved). Any
+// doubt, no answer within ROWS_MOVED_TIMEOUT_MS included, counts as not
+// moved; an abandoned pass is read-only and its late answer is read by no one.
+// Never rejects.
+async function notMovedOf(videoIds, target) {
+  try {
+    const moved = await withinLimit(rowsAlreadyMoved(target), ROWS_MOVED_TIMEOUT_MS, 'The check of moved folders');
+    return videoIds.filter((videoId) => !moved.has(videoId));
+  } catch (err) {
+    logger.warn({ err }, 'Could not tell which videos a stopped main folder move moved; their watch state holds end');
+    return videoIds;
+  }
+}
+
 // End the holds of rows still in the main folder; those rows (every held
-// row when they cannot be read again).
-async function releaseRowsLeft(runId, held) {
+// row when they cannot be read again). After a stop (`stoppedTarget`), a
+// video whose files verifiably moved keeps its hold.
+async function releaseRowsLeft(runId, held, stoppedTarget = null) {
   if (held.length === 0) return [];
   try {
     const left = await mainFolderRows();
     const leftIds = new Set(left.map((row) => row.id));
-    const unmoved = held.filter((row) => leftIds.has(row.id)).map((row) => row.id);
+    let unmoved = held.filter((row) => leftIds.has(row.id)).map((row) => row.id);
+    if (stoppedTarget && unmoved.length > 0) unmoved = await notMovedOf(unmoved, stoppedTarget);
     if (unmoved.length > 0) await watchStatusHolds.releaseUnmovedHolds({ runId, videoIds: unmoved });
     return left;
   } catch (err) {
@@ -244,6 +267,35 @@ function distinctFolders(folders) {
     if (!byKey.has(folderKey(folder))) byKey.set(folderKey(folder), folder);
   }
   return [...byKey.values()];
+}
+
+// What the run's repair rewrote (repairInterruptedMove's rows), as the run
+// reports what it moved: their YouTube ids, and the folders to scan.
+function repairedPart(rows, target) {
+  return {
+    youtubeIds: rows.map((row) => row.youtubeId),
+    libraryFolders: distinctFolders(['', target, ...rows.map((row) => row.libraryFolder)]),
+  };
+}
+
+// The videos of `videoIds` whose rows are no longer in the main folder.
+async function outOfMainFolder(videoIds) {
+  const still = await Video.findAll({ where: { id: videoIds, ...inMainFolderWhere() }, attributes: ['id'], raw: true });
+  const inMainFolder = new Set(still.map((row) => row.id));
+  return videoIds.filter((videoId) => !inMainFolder.has(videoId));
+}
+
+// A Retry (detail.retryOf) takes over the pending holds the run it retries
+// has for videos now out of the main folder, however their rows followed (a
+// repair, a rescan), so its result counts their restores. Never rejects.
+async function takeOverRetriedHolds(run) {
+  const { retryOf } = runStore.detailOf(run);
+  if (!Number.isInteger(retryOf)) return;
+  try {
+    await watchStatusHolds.takeOverHolds({ fromRunId: retryOf, runId: run.id, chooseVideos: outOfMainFolder });
+  } catch (err) {
+    logger.warn({ err, runId: run.id, retryOf }, 'Could not take over the watch state holds of a retried move');
+  }
 }
 
 // How each reachable server sees the downloads folder before files move: its
@@ -348,9 +400,10 @@ const withTitles = (failures) => failures.map((failure) => ({ ...failure, title:
 const countsOf = ({ total, done, failures }) => ({ total, moved: done - failures.length, failed: failures.length });
 
 /**
- * Hold the watch state of every video in the main folder, record how the
- * servers see the downloads folder (once per run), run the move, and end the
- * holds of the videos it left.
+ * Repair what an earlier attempt left half done, take over a retried run's
+ * holds of videos already moved (takeOverRetriedHolds), hold the watch state of
+ * every video in the main folder, record how the servers see the downloads
+ * folder (once per run), run the move, and end the holds of the videos it left.
  * @param {Object} params
  * @param {Object} params.run - reorganize_runs row
  * @param {string} params.target - The Videos folder everything moves into
@@ -365,6 +418,17 @@ const countsOf = ({ total, done, failures }) => ({ total, moved: done - failures
  *   (counts, failures, `planned` once the move reported its total, and those) as far as the move came
  */
 async function runMainFolder({ run, target, tvFolder, onProgress, holdWatchState }) {
+  // The move's own first step, taken before its holds: rows an earlier attempt
+  // left naming folders it had moved are repaired, so those videos are never
+  // held, recorded or released here, and join what the run moved.
+  const repaired = [];
+  try {
+    await repairInterruptedMove(target, repaired);
+  } catch (err) {
+    err.runProgress = repairedPart(repaired, target);
+    throw err;
+  }
+  await takeOverRetriedHolds(run);
   const held = await mainFolderRows();
   const reached = { total: 0, done: 0, failures: [] };
   let result = null;
@@ -387,16 +451,18 @@ async function runMainFolder({ run, target, tvFolder, onProgress, holdWatchState
         Object.assign(reached, progress);
         return onProgress(countsOf(reached));
       },
+      repairFirst: false,
     });
   } catch (err) {
     stopped = err;
   }
-  const left = await releaseRowsLeft(run.id, held);
+  const left = await releaseRowsLeft(run.id, held, stopped ? target : null);
   const leftIds = new Set(left.map((row) => row.id));
   const { videosAtStart } = runStore.detailOf(run);
+  const fromRepair = repairedPart(repaired, target);
   const moved = {
-    youtubeIds: held.filter((row) => !leftIds.has(row.id)).map((row) => row.youtubeId),
-    libraryFolders: distinctFolders(['', target, ...joined]),
+    youtubeIds: [...held.filter((row) => !leftIds.has(row.id)).map((row) => row.youtubeId), ...fromRepair.youtubeIds],
+    libraryFolders: distinctFolders([...fromRepair.libraryFolders, ...joined]),
     videos: Number.isInteger(videosAtStart) ? Math.max(0, videosAtStart - left.filter((row) => !row.removed).length) : 0,
   };
   const arrivals = await arrivalsOf({ held, leftIds, failures: stopped ? reached.failures : result.failures, target });
@@ -427,9 +493,15 @@ async function movedByMainFolderMove(target) {
   return { youtubeIds: rows.map((row) => row.youtubeId), libraryFolders: ['', target] };
 }
 
-/** Videos.id of every row still in the main folder: what a main folder move has left to move. */
-async function videosLeftInMainFolder() {
-  return (await mainFolderRows()).map((row) => row.id);
+/**
+ * Videos.id of every row still in the main folder: what a main folder move has
+ * left to move. With the move's target, rows whose files verifiably moved
+ * there (rowsAlreadyMoved) are left out.
+ * @param {string|null} [target]
+ */
+async function videosLeftInMainFolder(target = null) {
+  const ids = (await mainFolderRows()).map((row) => row.id);
+  return target && ids.length > 0 ? notMovedOf(ids, target) : ids;
 }
 
 /**

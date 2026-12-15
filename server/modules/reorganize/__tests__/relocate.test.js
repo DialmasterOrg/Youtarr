@@ -882,5 +882,32 @@ describe('reorganize/relocate', () => {
 
       expect(rows[0].filePath).toBe(at('__Videos', 'a [aaaaaaaaaaa].mp4'));
     });
+
+    it('names each repaired row and the top-level entry it was in, and nothing it left alone', async () => {
+      write('__Videos/Chan/V/a.mp4', 'moved');
+      write('Other/b.mp4', 'still here');
+      const rows = [row(1, at('Chan', 'V', 'a.mp4')), row(2, at('Other', 'b.mp4'))];
+      useTable(rows);
+      const onRepaired = jest.fn();
+
+      await relocate.repairMovedRows({ fromRoot: root, destinationOf, onRepaired });
+
+      expect(onRepaired.mock.calls).toEqual([[expect.objectContaining({ id: 1, youtubeId: rows[0].youtubeId }), 'Chan']]);
+    });
+
+    it('with write false only names the rows it would repair, and writes nothing', async () => {
+      write('__Videos/Chan/V/a.mp4', 'moved');
+      write('Other/b.mp4', 'still here');
+      const rows = [row(1, at('Chan', 'V', 'a.mp4')), row(2, at('Other', 'b.mp4')), row(3, at('Gone', 'c.mp4'))];
+      useTable(rows);
+      const onRepaired = jest.fn();
+
+      await expect(relocate.repairMovedRows({ fromRoot: root, destinationOf, onRepaired, write: false })).resolves.toBe(1);
+
+      expect(onRepaired.mock.calls).toEqual([[expect.objectContaining({ id: 1 }), 'Chan']]);
+      expect(rows[0].filePath).toBe(at('Chan', 'V', 'a.mp4'));
+      expect(Video.update).not.toHaveBeenCalled();
+      expect(videoInfoStore.rebaseActualPaths).not.toHaveBeenCalled();
+    });
   });
 });

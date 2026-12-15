@@ -84,6 +84,10 @@ const FRESH_SYNC_TIMEOUT_MS = 2 * 60 * 1000;
 const RECOVERY_POLL_MS = 5000;
 const RECOVERY_MAX_WAIT_MS = 30 * 60 * 1000;
 const LIBRARY_CHECK_TIMEOUT_MS = 10 * 1000;
+// Repaired videos a refused Retry keeps on the run's detail (a TEXT column):
+// the folders are always kept, and with them the next Retry also scans the
+// target's videos (movedByMainFolderMove).
+const KEPT_REPAIRED_IDS = 500;
 // The healthcheck prefix: the library check never counts such a file as library content.
 const WRITE_PROBE_PREFIX = `${HEALTHCHECK_FILE_PREFIX}move-`;
 
@@ -184,7 +188,37 @@ function retryDetail(prior) {
   const detail = isChannelKind(prior.kind) ? carriedDetail(prior.detail) : {};
   detail.movedBefore = (prior.moved || 0) + (Number(prior.detail.movedBefore) || 0);
   if (prior.kind === KIND_MAIN_FOLDER && Array.isArray(prior.detail.servers)) detail.servers = prior.detail.servers;
+  // The run whose holds of already-moved videos the Retry takes over (mainFolderRun), also when resumed.
+  if (prior.kind === KIND_MAIN_FOLDER) detail.retryOf = prior.id;
   return detail;
+}
+
+const unique = (values) => [...new Set(values)];
+
+// What a repair before the gate repaired (repairInterruptedMove's rows):
+// Videos.id and YouTube ids, and the Videos folders they now sit in.
+function repairedOf(rows) {
+  return {
+    videoIds: rows.map((row) => row.id),
+    youtubeIds: rows.map((row) => row.youtubeId),
+    libraryFolders: unique(rows.map((row) => row.libraryFolder)),
+  };
+}
+
+function joinRepaired(a, b) {
+  if (!a || !b) return a || b || null;
+  return {
+    videoIds: unique([...a.videoIds, ...b.videoIds]),
+    youtubeIds: unique([...a.youtubeIds, ...b.youtubeIds]),
+    libraryFolders: unique([...a.libraryFolders, ...b.libraryFolders]),
+  };
+}
+
+// What a refused Retry repaired, kept on the run it continues (null for none).
+function storedRepaired(row) {
+  const stored = runStore.detailOf(row).repairedBefore;
+  if (!stored || !Array.isArray(stored.videoIds)) return null;
+  return { videoIds: stored.videoIds, youtubeIds: stored.youtubeIds || [], libraryFolders: stored.libraryFolders || [] };
 }
 
 // A running row the lock does not name has no move behind it (its end was
@@ -231,15 +265,16 @@ class ReorganizeRunner {
    * @param {Object} [options]
    * @param {boolean} [options.ignoreLock] - Leave out the running move (the caller holds the lock)
    * @param {boolean} [options.ignoreQueued] - Leave out queued downloads (they wait for the lock the caller holds)
+   * @param {boolean} [options.ignoreLibrary] - Leave out the downloads folder check (the caller checks it next)
    * @returns {Promise<{reason: string, message: string}|null>}
    */
-  async blocker({ ignoreLock = false, ignoreQueued = false } = {}) {
+  async blocker({ ignoreLock = false, ignoreQueued = false, ignoreLibrary = false } = {}) {
     if (!this.deps) return block(REASONS.STARTING, MESSAGES.starting);
     if (!ignoreLock && reorganizeLock.isActive()) return block(REASONS.MOVING, MESSAGES.moving);
     if (this._downloadsBusy(ignoreQueued)) return block(REASONS.DOWNLOADS, MESSAGES.downloads);
     const task = this._runningTask();
     if (task) return block(REASONS.TASK, task);
-    if (await this._libraryUnavailable()) return block(REASONS.LIBRARY, MESSAGES.library);
+    if (!ignoreLibrary && await this._libraryUnavailable()) return block(REASONS.LIBRARY, MESSAGES.library);
     return null;
   }
 
@@ -284,10 +319,11 @@ class ReorganizeRunner {
   // gone (not-found). Under the lock, before that check decides, the run's own
   // first step repairs them. Only after a not-found answer: its file reads came
   // back, and a folder that is empty or unreadable is nothing a repair fixes.
-  // { attempted, moved }: moved when rows may now point at the target (a
-  // repair that threw may have rewritten some), which the run then never holds.
+  // { attempted, repaired }: repaired (see repairedOf) when rows may now point
+  // at a Videos folder (a repair that threw may have rewritten some), which
+  // the run then never holds; null otherwise.
   async _repairMainFolderRows(runId, job) {
-    const none = { attempted: false, moved: false };
+    const none = { attempted: false, repaired: null };
     if (job.kind !== KIND_MAIN_FOLDER) return none;
     let check;
     try {
@@ -299,11 +335,13 @@ class ReorganizeRunner {
       return none;
     }
     if (check.ok || check.reason !== LIBRARY_CHECK_REASONS.NOT_FOUND) return none;
+    const rows = [];
     try {
-      return { attempted: true, moved: await repairInterruptedMove(job.target) > 0 };
+      await repairInterruptedMove(job.target, rows);
+      return { attempted: true, repaired: rows.length > 0 ? repairedOf(rows) : null };
     } catch (err) {
       logger.warn({ err, runId }, 'Could not repair the stored paths a stopped main folder move left behind');
-      return { attempted: true, moved: true };
+      return { attempted: true, repaired: repairedOf(rows) };
     } finally {
       // The check caches its answer; it must read the rows the repair rewrote.
       forgetStoredFilesProbe();
@@ -360,12 +398,13 @@ class ReorganizeRunner {
    *   `code` (a move still running reads `moving-downloads`)
    */
   async retry(runId) {
-    const prior = runStore.describeRun(await runStore.findRun(runId));
+    const row = await runStore.findRun(runId);
+    const prior = runStore.describeRun(row);
     if (!prior) throw requestError('Move not found', 404);
     if (isUnderway(prior)) throw requestError(MESSAGES.moving, 409, REASONS.MOVING);
     if (prior.status === RUN_STATUS.COMPLETED) throw requestError(MESSAGES.complete, 400);
     const job = await this._jobFromRun(prior);
-    return this._begin(job, { save: false, detail: retryDetail(prior), repairFrom: prior.id });
+    return this._begin(job, { save: false, detail: retryDetail(prior), repairFrom: job.kind === KIND_MAIN_FOLDER ? row : null });
   }
 
   async _jobFromRun(run) {
@@ -392,18 +431,23 @@ class ReorganizeRunner {
     return token;
   }
 
-  // repairFrom: the run a Retry continues. A main folder Retry refused only
-  // by the downloads folder check takes the lock and repairs first; the check
-  // after the lock then decides.
+  // repairFrom: the run a main folder Retry continues (its row). A Retry
+  // refused only by the downloads folder check takes the lock and, with no
+  // other work running, repairs first; the check after the lock then decides.
   async _begin(job, { save, detail, repairFrom = null }) {
     const blocked = await this.blocker();
-    const repair = Boolean(blocked) && blocked.reason === REASONS.LIBRARY && job.kind === KIND_MAIN_FOLDER && repairFrom !== null;
+    const repair = Boolean(blocked) && blocked.reason === REASONS.LIBRARY && repairFrom !== null;
     if (blocked && !repair) throw requestError(blocked.message, 409, blocked.reason);
     const token = this._acquire(job, await lockScope([job]));
     let run;
-    let repairedBefore = false;
+    let repaired = null;
     try {
-      if (repair) repairedBefore = (await this._repairMainFolderRows(repairFrom, job)).moved;
+      if (repair) {
+        // Work started while the lock was being taken refuses before any row changes.
+        const competing = await this.blocker({ ignoreLock: true, ignoreLibrary: true });
+        if (competing) throw requestError(competing.message, 409, competing.reason);
+        ({ repaired } = await this._repairMainFolderRows(repairFrom.id, job));
+      }
       // A job may have started while the lock was being taken.
       const busy = await this.blocker({ ignoreLock: true });
       if (busy) throw requestError(busy.message, 409, busy.reason);
@@ -412,9 +456,15 @@ class ReorganizeRunner {
       run = await runStore.createRun({ kind: job.kind, scope: job.scope, detail: { label: job.label, ...stored, ...detail } });
       reorganizeLock.setScope(token, { runId: run.id });
     } catch (err) {
+      if (repaired) await this._keepRepaired(repairFrom, repaired);
       reorganizeLock.release(token);
       throw err;
     }
+    // What this Retry or a refused one repaired: this run's follow-up covers
+    // it, so the old run hands it to no later Retry.
+    const stored = repairFrom ? storedRepaired(repairFrom) : null;
+    const repairedBefore = joinRepaired(stored, repaired);
+    if (stored) await this._keepRepaired(repairFrom, null);
     if (save) await this._save(run, token, job);
     logger.info({ runId: run.id, kind: job.kind, scope: job.scope }, 'Started a move of downloaded files');
     // A channel saved into a TV shows folder has its videos classified for
@@ -460,9 +510,10 @@ class ReorganizeRunner {
     }
   }
 
-  // repairedBefore: rows repaired before the check now point at the target,
-  // so the run never holds them; they count as moved before, like a resumed run's.
-  async _execute(run, token, job, { resumed = false, keepLock = false, repairedBefore = false } = {}) {
+  // repairedBefore (see repairedOf): rows repaired before the check now point
+  // at a Videos folder, so the run never holds them; they count as moved
+  // before, like a resumed run's, and the follow-up names them and their folders.
+  async _execute(run, token, job, { resumed = false, keepLock = false, repairedBefore = null } = {}) {
     const base = resumed ? (run.moved || 0) : 0;
     const progress = new ProgressReporter(run, job, base);
     progress.start();
@@ -516,37 +567,64 @@ class ReorganizeRunner {
     logger.info({ runId: run.id, status, ...counts }, 'Finished a move of downloaded files');
     // Also for videos whose files moved but did not finish, those moved before
     // a stop, and those a resumed run's part before the restart moved.
-    const partBefore = base > 0 || repairedBefore;
+    const partBefore = base > 0 || Boolean(repairedBefore);
     if (result.youtubeIds.length > 0 || partBefore) {
-      await this._finishServers(run, progress, partBefore ? await this._withPartBeforeRestart(run, job, result) : result);
+      const covered = partBefore ? await this._withPartBeforeRestart(run, job, result, repairedBefore) : result;
+      await this._finishServers(run, progress, covered);
     }
   }
 
   // A resumed run never saw the videos its part before the restart moved:
   // the folders the move goes between are scanned, and the playlists of the
-  // videos now in them refreshed, as the run would have done.
-  async _withPartBeforeRestart(run, job, result) {
+  // videos now in them refreshed, as the run would have done. The same for
+  // rows repaired before the gate (`repaired`), in whatever folder they joined.
+  async _withPartBeforeRestart(run, job, result, repaired = null) {
+    const known = repaired ? {
+      ...result,
+      youtubeIds: unique([...result.youtubeIds, ...repaired.youtubeIds]),
+      libraryFolders: unique([...result.libraryFolders, ...repaired.libraryFolders]),
+    } : result;
     try {
       const earlier = isChannelKind(job.kind)
         ? await channelRun.movedByChannelMove(run, job.channelId)
         : await mainFolderRun.movedByMainFolderMove(job.target);
       return {
-        ...result,
-        youtubeIds: [...new Set([...result.youtubeIds, ...earlier.youtubeIds])],
-        libraryFolders: [...new Set([...result.libraryFolders, ...earlier.libraryFolders])],
+        ...known,
+        youtubeIds: unique([...known.youtubeIds, ...earlier.youtubeIds]),
+        libraryFolders: unique([...known.libraryFolders, ...earlier.libraryFolders]),
       };
     } catch (err) {
       logger.warn({ err, runId: run.id }, 'Could not read what a move moved before a restart');
-      return result;
+      return known;
+    }
+  }
+
+  // A run that will not go on after a repair (a refused Retry, a closed
+  // recovery) keeps what the repair did on its detail, ids bounded (see
+  // KEPT_REPAIRED_IDS), for the next Retry's follow-up; null clears it once
+  // an accepted Retry took it over.
+  async _keepRepaired(row, repaired) {
+    const kept = repaired ? joinRepaired(storedRepaired(row), repaired) : null;
+    try {
+      await runStore.mergeDetail(row, {
+        repairedBefore: kept && {
+          videoIds: kept.videoIds.slice(0, KEPT_REPAIRED_IDS),
+          youtubeIds: kept.youtubeIds.slice(0, KEPT_REPAIRED_IDS),
+          libraryFolders: kept.libraryFolders,
+        },
+      });
+    } catch (err) {
+      logger.warn({ err, runId: row.id }, 'Could not record what a repair before a move repaired');
     }
   }
 
   // The videos a run left to move: { videoIds, fromPlan } (fromPlan false
   // when a channel's plan could not be made); null when they cannot be read.
+  // A main folder run's videos whose files verifiably moved are not left.
   async _videosLeft(run, job) {
     try {
       return (job ? job.kind : run.kind) === KIND_MAIN_FOLDER
-        ? { videoIds: await mainFolderRun.videosLeftInMainFolder(), fromPlan: true }
+        ? { videoIds: await mainFolderRun.videosLeftInMainFolder(job ? job.target : null), fromPlan: true }
         : await channelRun.videosLeftToMove(run.scope, { titlesOf: storedTitlesOf });
     } catch (err) {
       logger.warn({ err, runId: run.id }, 'Could not count the videos a move left behind');
@@ -708,7 +786,7 @@ class ReorganizeRunner {
       await this._closeUnfinished(row, null, RUN_STATUS.FAILED, userText(err, MESSAGES.stopped));
       return;
     }
-    let repair = token ? await this._repairMainFolderRows(row.id, job) : { attempted: false, moved: false };
+    let repair = token ? await this._repairMainFolderRows(row.id, job) : { attempted: false, repaired: null };
     // A share that comes back during the wait reads not-found then: one more try, once.
     const repairOnce = async () => {
       if (repair.attempted) return false;
@@ -717,12 +795,13 @@ class ReorganizeRunner {
     };
     if (!token || !(await this._waitUntilFree(deadline, repairOnce))) {
       logger.warn({ runId: row.id }, 'Youtarr was still busy; the move a restart interrupted was not resumed');
+      if (repair.repaired) await this._keepRepaired(row, repair.repaired);
       await this._closeUnfinished(row, job, RUN_STATUS.PARTIAL, MESSAGES.interrupted);
       return;
     }
     reorganizeLock.setScope(token, { runId: row.id, label: job.label });
     logger.info({ runId: row.id }, 'Resuming a move a restart interrupted');
-    await this._execute(row, token, job, { resumed: true, keepLock, repairedBefore: repair.moved });
+    await this._execute(row, token, job, { resumed: true, keepLock, repairedBefore: repair.repaired });
   }
 
   // Whether nothing but the lock held since startup blocks a resume before
