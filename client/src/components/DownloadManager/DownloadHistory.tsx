@@ -94,15 +94,15 @@ function shortJobTypeLabel(jobType: string): string {
   return '';
 }
 
-// "MM-DD h:mm AM"
+const JOB_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+};
+
 function formatJobTimeCreated(value: Job['timeCreated']): string {
-  const timeCreated = new Date(value);
-  const month = String(timeCreated.getMonth() + 1).padStart(2, '0');
-  const day = String(timeCreated.getDate()).padStart(2, '0');
-  const minutes = String(timeCreated.getMinutes()).padStart(2, '0');
-  const period = timeCreated.getHours() >= 12 ? 'PM' : 'AM';
-  const hours = timeCreated.getHours() % 12 || 12;
-  return `${month}-${day} ${hours}:${minutes} ${period}`;
+  return new Date(value).toLocaleString(undefined, JOB_TIME_OPTIONS);
 }
 
 // The status text of a finished job, or how long a running one has taken.
@@ -110,10 +110,11 @@ function describeJobDuration(job: Job, videoCount: number, currentTime: Date): s
   if (job.status !== 'In Progress') {
     return videoCount === 0 ? `${job.status} - no new videos` : job.status;
   }
-  const duration = new Date(currentTime.getTime() - new Date(job.timeInitiated).getTime());
-  const mm = String(duration.getUTCMinutes()).padStart(2, '0');
-  const ss = String(duration.getUTCSeconds()).padStart(2, '0');
-  return `${mm}m${ss}s`;
+  const totalSeconds = Math.max(0, Math.floor((currentTime.getTime() - new Date(job.timeInitiated).getTime()) / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const mm = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+  const ss = String(totalSeconds % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}h${mm}m${ss}s` : `${mm}m${ss}s`;
 }
 
 // What the phone cards and the desktop table both show for one job.
