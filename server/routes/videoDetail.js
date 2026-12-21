@@ -332,6 +332,7 @@ function createVideoDetailRoutes({ verifyToken, videosModule, videoMetadataModul
         });
 
         const stream = fs.createReadStream(filePath, { start, end });
+        res.on('close', () => stream.destroy());
         stream.on('error', (err) => {
           req.log.error({ err, youtubeId }, 'Stream read error');
           if (!res.headersSent) {
@@ -351,6 +352,7 @@ function createVideoDetailRoutes({ verifyToken, videosModule, videoMetadataModul
         });
 
         const stream = fs.createReadStream(filePath);
+        res.on('close', () => stream.destroy());
         stream.on('error', (err) => {
           req.log.error({ err, youtubeId }, 'Stream read error');
           if (!res.headersSent) {
