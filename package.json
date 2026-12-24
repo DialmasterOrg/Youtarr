@@ -32,7 +32,8 @@
     "docs:build": "npm --prefix website run build",
     "docs:serve": "npm --prefix website run serve",
     "test:external-fixture": "jest --config jest.config.js server/modules/externalApi/__tests__/externalContractFixtures.test.js --runInBand",
-    "test:external-contract-server": "node scripts/external-api-contract-server.js"
+    "test:external-contract-server": "node scripts/external-api-contract-server.js",
+    "db:create-migration": "sequelize-cli migration:create --config config/dbconfig.js"
   },
   "lint-staged": {
     "./client/src/*.{ts,tsx},./server/*.js": [
