@@ -471,6 +471,20 @@ describe('POST /api/playlists/addplaylistinfo', () => {
     expect(res.json).toHaveBeenCalledWith({ error: 'Enter a YouTube playlist URL.' });
   });
 
+  test('returns 400 for a page that lists playlists', async () => {
+    const deps = buildDeps();
+    deps.playlistModule.getPlaylistInfo.mockRejectedValue(new Error('NOT_A_VIDEO_PLAYLIST'));
+
+    const handler = getHandler('post', '/api/playlists/addplaylistinfo', deps);
+    const req = { body: { url: 'https://www.youtube.com/@SomeChannel/playlists' }, log: loggerMock };
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: 'That page lists playlists, not videos. Add one of the playlists instead.' });
+  });
+
   test('returns 404 when playlist not found', async () => {
     const deps = buildDeps();
     deps.playlistModule.getPlaylistInfo.mockRejectedValue(new Error('PLAYLIST_NOT_FOUND'));
