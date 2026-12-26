@@ -1058,6 +1058,72 @@ describe('DownloadModule', () => {
       });
     });
 
+    describe('when a group exits without finishing', () => {
+      const groups = [
+        { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },
+        { quality: '720', subFolder: null, channels: [{ channel_id: 'UC2' }] }
+      ];
+      const reason = 'Group 1/2 (1080p) did not finish: yt-dlp exited with code 1';
+      let executeSpy;
+
+      beforeEach(() => {
+        const job = { status: 'In Progress', data: { videos: [] } };
+        jobModuleMock.getJob.mockReturnValue(job);
+        executeSpy = jest.spyOn(downloadModule, 'executeGroupDownload')
+          .mockImplementationOnce(async () => {
+            job.data.unexplainedExits = ['yt-dlp exited with code 1'];
+          })
+          .mockResolvedValue();
+      });
+
+      it('still runs the remaining groups', async () => {
+        await downloadModule.doGroupedChannelDownloads({}, groups);
+
+        expect(executeSpy).toHaveBeenCalledTimes(2);
+      });
+
+      it('completes the job with warnings and notes which group', async () => {
+        await downloadModule.doGroupedChannelDownloads({}, groups);
+
+        expect(jobModuleMock.updateJob).toHaveBeenCalledWith('job-123', {
+          status: 'Complete with Warnings',
+          notes: reason,
+        });
+      });
+
+      it('says so in the final message and notifies', async () => {
+        const MessageEmitter = require('../messageEmitter');
+        const notificationModule = require('../notificationModule');
+        const notifySpy = jest.spyOn(notificationModule, 'sendDownloadNotification').mockResolvedValue();
+
+        await downloadModule.doGroupedChannelDownloads({}, groups);
+
+        const finalCall = MessageEmitter.emitMessage.mock.calls.find((call) => call[4] && call[4].finalSummary);
+        expect(finalCall[4]).toMatchObject({
+          text: `Download completed: 0 downloaded across 2 groups. ${reason}`,
+          warning: true,
+          progress: { state: 'warning' },
+        });
+        expect(notifySpy).toHaveBeenCalledWith(expect.objectContaining({
+          finalSummary: expect.objectContaining({
+            jobIssues: [{ status: 'Error', reason, byUser: false }],
+          }),
+        }));
+      });
+
+      it('hands the issue to the run tracker', async () => {
+        const downloadRunTracker = require('../download/downloadRunTracker');
+        jest.spyOn(downloadRunTracker, 'isActive').mockReturnValue(true);
+        const recordSpy = jest.spyOn(downloadRunTracker, 'recordJobResult').mockReturnValue(true);
+
+        await downloadModule.doGroupedChannelDownloads({ runId: 'run-x' }, groups);
+
+        expect(recordSpy).toHaveBeenCalledWith('run-x', 'job-123', expect.objectContaining({
+          jobIssue: { status: 'Error', reason, byUser: false },
+        }));
+      });
+    });
+
     it('leaves the videos a failed group looked at out of the message the alert shows', async () => {
       const MessageEmitter = require('../messageEmitter');
       const job = { status: 'In Progress', data: { videos: [], cumulativeSkipped: 9 } };
