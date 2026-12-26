@@ -114,7 +114,7 @@ async function persistCompletedVideosBeforeTerminalUpdate(jobId, videoData, fail
   await jobModule.saveJobOnly(jobId, currentJob);
 }
 
-async function saveIntermediateGroupResults(jobId, output, videoData, failedVideosList, skippedCount, extraFields = {}, terminatedChannelsForGroup = [], terminationFailuresForGroup = [], diagnosesForGroup = []) {
+async function saveIntermediateGroupResults(jobId, output, videoData, failedVideosList, skippedCount, extraFields = {}, terminatedChannelsForGroup = [], terminationFailuresForGroup = [], diagnosesForGroup = [], unexplainedExit = null) {
   const currentJob = jobModule.getJob(jobId);
   if (!currentJob) {
     logger.warn({ jobId }, 'Unable to merge intermediate group results; job not found');
@@ -127,6 +127,7 @@ async function saveIntermediateGroupResults(jobId, output, videoData, failedVide
   const existingTerminated = currentJob.data?.terminatedChannels || [];
   const existingFailures = currentJob.data?.terminationFailures || [];
   const existingDiagnoses = currentJob.data?.diagnoses || [];
+  const existingExits = currentJob.data?.unexplainedExits || [];
 
   // First write wins so original uploader/url/date stick across groups.
   const seenChannelIds = new Set(existingTerminated.map(c => c.channelId));
@@ -149,7 +150,8 @@ async function saveIntermediateGroupResults(jobId, output, videoData, failedVide
       diagnoses: failureAdvisor.mergeDiagnoses(existingDiagnoses, diagnosesForGroup),
       cumulativeSkipped: existingSkippedCount + (skippedCount || 0),
       terminatedChannels: mergedTerminated,
-      terminationFailures: mergedFailures
+      terminationFailures: mergedFailures,
+      unexplainedExits: unexplainedExit ? [...existingExits, unexplainedExit] : existingExits
     },
   });
 
@@ -471,6 +473,17 @@ async function finalizeDownloadJob({
       }
 
       if (skipJobTransition) {
+        // A non-zero exit with no ERROR line behind it means yt-dlp crashed or
+        // was killed. The grouped job has to hear about it, since this group
+        // gets no status of its own. 101 is yt-dlp stopping early on request.
+        const unexplained = code !== 101 &&
+          errorTracker.unexpectedErrorCount === 0 &&
+          !flags.hasOnlyExpectedSkips &&
+          !flags.hasOnlyHandledErrors &&
+          !flags.hasOnlySubtitleFailures &&
+          !httpForbiddenDetected;
+        const exitDescription = signal ? `was killed by ${signal}` : `exited with code ${code}`;
+
         await saveIntermediateGroupResults(
           jobId,
           output,
@@ -483,7 +496,8 @@ async function finalizeDownloadJob({
           },
           [...errorTracker.terminatedChannels],
           [...errorTracker.terminationFailures],
-          diagnoses
+          diagnoses,
+          unexplained ? `yt-dlp ${exitDescription}` : null
         );
       } else {
         await persistCompletedVideosBeforeTerminalUpdate(jobId, videoData, failedVideosList);
