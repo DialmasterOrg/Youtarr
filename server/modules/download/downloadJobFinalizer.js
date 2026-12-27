@@ -27,6 +27,7 @@ const { isSpecificUrlDownloadJob } = require('./jobTypes');
 const { runCompletionSideEffects } = require('./downloadCompletionEffects');
 const {
   describeSponsorBlockFailures,
+  describeIncompleteDownloads,
   computeOutcomeFlags,
   describeNonZeroExit,
   resolveTerminalStatus,
@@ -72,12 +73,12 @@ const JOB_ISSUE_STATUSES = new Set(['Error', 'Failed', 'Terminated', 'Killed']);
 // branches above persisted (they differ in how they choose it), or null. An
 // error whose failed videos were all handed to an automatic retry is the
 // retry's to report: its own result says whether they finally downloaded.
-function describeJobIssue(jobId, { wasManuallyTerminated, failuresHandedOff }) {
+function describeJobIssue(jobId, { wasManuallyTerminated, failuresHandedOff, incompleteOnly }) {
   const job = jobModule.getJob(jobId);
   const status = job && job.status;
   if (!JOB_ISSUE_STATUSES.has(status)) return null;
   const terminated = status === 'Terminated' || status === 'Killed';
-  if (!terminated && failuresHandedOff) return null;
+  if (!terminated && (failuresHandedOff || incompleteOnly)) return null;
   const reason = (terminated && job.notes) || job.output || status;
   return { status, reason, byUser: terminated && Boolean(wasManuallyTerminated) };
 }
@@ -123,6 +124,7 @@ async function saveIntermediateGroupResults(jobId, output, videoData, failedVide
 
   const existingVideos = currentJob.data?.videos || [];
   const existingFailedVideos = currentJob.data?.failedVideos || [];
+  const existingIncomplete = currentJob.data?.incompleteVideos || [];
   const existingSkippedCount = currentJob.data?.cumulativeSkipped || 0;
   const existingTerminated = currentJob.data?.terminatedChannels || [];
   const existingFailures = currentJob.data?.terminationFailures || [];
@@ -140,12 +142,22 @@ async function saveIntermediateGroupResults(jobId, output, videoData, failedVide
   // Dedupe failures by channel id across groups.
   const mergedFailures = Array.from(new Set([...existingFailures, ...(terminationFailuresForGroup || [])]));
 
+  // Incomplete videos stay keyed by video id across groups.
+  const seenIncompleteIds = new Set(existingIncomplete.map((video) => video.youtubeId));
+  const mergedIncomplete = [...existingIncomplete];
+  for (const entry of failureAdvisor.buildIncompleteVideoRecords(videoData || [])) {
+    if (!entry || !entry.youtubeId || seenIncompleteIds.has(entry.youtubeId)) continue;
+    seenIncompleteIds.add(entry.youtubeId);
+    mergedIncomplete.push(entry);
+  }
+
   await jobModule.updateJob(jobId, {
     output: output,
     ...extraFields,
     data: {
       videos: [...existingVideos, ...(videoData || [])],
       failedVideos: [...existingFailedVideos, ...(failedVideosList || [])],
+      incompleteVideos: mergedIncomplete,
       diagnoses: failureAdvisor.mergeDiagnoses(existingDiagnoses, diagnosesForGroup),
       cumulativeSkipped: existingSkippedCount + (skippedCount || 0),
       terminatedChannels: mergedTerminated,
@@ -224,13 +236,32 @@ async function finalizeDownloadJob({
     const urlsToProcess = downloadResultProcessor.resolveUrlsToProcess(jobType, originalUrls, initialCount);
 
     const videoCount = urlsToProcess.length;
-    let videoData = await VideoMetadataProcessor.processVideoMetadata(urlsToProcess);
+    const wasTerminated = Boolean(timeoutController.shutdownInProgress || timeoutController.shutdownReason || wasManuallyTerminated);
+    const preTerminalJob = jobModule.getJob(jobId);
+    const sourceJobData = (preTerminalJob && preTerminalJob.data) || {};
+    const retryBudget = transient403RetryPlanner.resolveRetryCount(
+      configModule.getConfig().downloadAutoRetryCount
+    );
+    const retryAttempt = Number(
+      transient403RetryPlanner.readJobDataValue(sourceJobData, 'autoRetryAttempt')
+    ) || 0;
+    // Skipped empty fragments get one automatic retry (when the existing
+    // auto-retry setting allows retries at all), not the full 403 budget.
+    const retryFragmentSkips = typeof enqueueAutoRetry === 'function' &&
+      !botDetected &&
+      !wasTerminated &&
+      retryBudget > 0 &&
+      retryAttempt === 0;
 
-    const { successfulVideos, failedVideosList } = downloadResultProcessor.partitionDownloadResults(
-      videoData,
+    const metadataVideoData = await VideoMetadataProcessor.processVideoMetadata(urlsToProcess);
+    let videoData = metadataVideoData;
+
+    let { successfulVideos, failedVideosList } = downloadResultProcessor.partitionDownloadResults(
+      metadataVideoData,
       errorTracker,
       urlsToProcess,
-      router.archiveSkippedIds
+      router.archiveSkippedIds,
+      { retryFragmentSkips }
     );
     // Use successful videos for further processing (archive, database, etc.)
     // The per-video post-processor already saved each video as protected; the
@@ -240,51 +271,11 @@ async function finalizeDownloadJob({
       ? successfulVideos.map((video) => ({ ...video, protected: true }))
       : successfulVideos;
 
-    // Best-effort: name failed videos from what the DB already knows so
-    // history, notifications, and run summaries can identify them.
-    await failedVideoEnricher.enrichFailedVideos(failedVideosList);
-
-    await downloadResultProcessor.reconcileArchive({ allowRedownload, failedVideosList, videoData, errorTracker });
-
-    const usedCookies = cookiesEnabled && cookiesPassed && !anonymousRetry;
-
-    // Best-effort: a failure here only means the next run checks again.
-    try {
-      await membersAccess.recordDownloadOutcome({
-        membersOnlyIds: errorTracker.membersOnlyVideoIds,
-        downloadedIds: videoData.map((video) => video.youtubeId),
-        usedCookies,
-        cookieKey,
-        stderr: stderrBuffer,
-      });
-    } catch (err) {
-      logger.warn({ err, jobId }, 'Could not record members-only access from the download');
-    }
-
-    // Tells the user their cookies stopped working, without holding up the
-    // job. A run that also hit a bot check is left to the scheduled cookie
-    // check: bot checks come and go by IP even with valid cookies.
-    if (usedCookies && !botDetected && containsRejectedCookiesWarning(stderrBuffer)) {
-      cookieHealth.reportDownloadRejection(cookieKey).catch((err) => {
-        logger.warn({ err, jobId }, 'Could not report rejected cookies from the download');
-      });
-    }
-
-    const wasTerminated = Boolean(timeoutController.shutdownInProgress || timeoutController.shutdownReason || wasManuallyTerminated);
-
     // Failed attempts have ended; release them before retry admission. Keep
     // successful/unprocessed IDs until persistence or the terminal job update.
     for (const video of failedVideosList) {
       videoActivity.finish(jobId, video.youtubeId);
     }
-
-    // Set by the Sonarr/Radarr bridge on a repeat try of a grab YouTube
-    // blocked: the first blocked attempt already notified. Read here, before
-    // the terminal update replaces the job's data.
-    const quietBlockedFailure = transient403RetryPlanner.readJobDataValue(
-      jobModule.getJob(jobId)?.data,
-      'quietBlockedFailure'
-    ) === true;
 
     // Auto-retry eligible download failures. Enqueue while this job is still
     // In Progress so the retry queues as Pending behind it, and read job data
@@ -293,8 +284,6 @@ async function finalizeDownloadJob({
     // instead of a failure the retry is about to fix.
     let autoRetryQueuedCount = 0;
     if (typeof enqueueAutoRetry === 'function') {
-      const preTerminalJob = jobModule.getJob(jobId);
-      const sourceJobData = (preTerminalJob && preTerminalJob.data) || {};
       const retryPlan = transient403RetryPlanner.planAutoRetry({
         failedVideosList,
         httpForbiddenDetected,
@@ -329,6 +318,82 @@ async function finalizeDownloadJob({
         }
       }
     }
+
+    // If a skipped-fragment retry could not be queued, save the video with its
+    // warning instead of failing it and removing it from the archive.
+    const unqueuedFragmentIds = new Set();
+    for (const failedVideo of failedVideosList) {
+      if (!failedVideo || !failedVideo.fragmentSkipRetry || failedVideo.autoRetryQueued) continue;
+      const metadata = metadataVideoData.find((video) => video && video.youtubeId === failedVideo.youtubeId);
+      if (!metadata) continue;
+      const dropped = typeof errorTracker.dropFragmentSkipOnlyFailure === 'function'
+        ? errorTracker.dropFragmentSkipOnlyFailure(failedVideo.youtubeId)
+        : null;
+      const warning = dropped ? failureAdvisor.diagnoseIncompleteDownload(dropped) : null;
+      if (!warning) continue;
+      videoData.push(protectVideos
+        ? { ...metadata, protected: true, downloadWarning: warning }
+        : { ...metadata, downloadWarning: warning });
+      unqueuedFragmentIds.add(failedVideo.youtubeId);
+    }
+    if (unqueuedFragmentIds.size > 0) {
+      failedVideosList = failedVideosList.filter(
+        (video) => !(video && unqueuedFragmentIds.has(video.youtubeId))
+      );
+    }
+
+    const incompleteVideos = failureAdvisor.buildIncompleteVideoRecords(videoData);
+    const incompleteWarningCount = incompleteVideos.filter((video) => video.severity !== 'error').length;
+    const incompleteErrorCount = incompleteVideos.filter((video) => video.severity === 'error').length;
+    for (const video of incompleteVideos) {
+      const log = video.severity === 'error' ? logger.error : logger.warn;
+      log.call(logger, {
+        youtubeId: video.youtubeId,
+        skippedFragments: video.skippedFragments,
+        totalFragments: video.totalFragments,
+      }, video.severity === 'error'
+        ? 'Video downloaded incomplete'
+        : 'Video saved with missing fragments');
+    }
+
+    // Best-effort: name failed videos from what the DB already knows so
+    // history, notifications, and run summaries can identify them.
+    await failedVideoEnricher.enrichFailedVideos(failedVideosList);
+
+    await downloadResultProcessor.reconcileArchive({ allowRedownload, failedVideosList, videoData, errorTracker });
+
+    const usedCookies = cookiesEnabled && cookiesPassed && !anonymousRetry;
+
+    // Best-effort: a failure here only means the next run checks again.
+    try {
+      await membersAccess.recordDownloadOutcome({
+        membersOnlyIds: errorTracker.membersOnlyVideoIds,
+        downloadedIds: videoData.map((video) => video.youtubeId),
+        usedCookies,
+        cookieKey,
+        stderr: stderrBuffer,
+      });
+    } catch (err) {
+      logger.warn({ err, jobId }, 'Could not record members-only access from the download');
+    }
+
+    // Tells the user their cookies stopped working, without holding up the
+    // job. A run that also hit a bot check is left to the scheduled cookie
+    // check: bot checks come and go by IP even with valid cookies.
+    if (usedCookies && !botDetected && containsRejectedCookiesWarning(stderrBuffer)) {
+      cookieHealth.reportDownloadRejection(cookieKey).catch((err) => {
+        logger.warn({ err, jobId }, 'Could not report rejected cookies from the download');
+      });
+    }
+
+    // Set by the Sonarr/Radarr bridge on a repeat try of a grab YouTube
+    // blocked: the first blocked attempt already notified. Read here, before
+    // the terminal update replaces the job's data.
+    const quietBlockedFailure = transient403RetryPlanner.readJobDataValue(
+      sourceJobData,
+      'quietBlockedFailure'
+    ) === true;
+
     // Failures handed off to the retry job are excluded from run totals and
     // summaries (the retry job reports their final outcome); the full list,
     // tags included, still persists in job.data for history.
@@ -361,6 +426,15 @@ async function finalizeDownloadJob({
       logger.error({ err, jobId }, 'Failure advisor threw; continuing without diagnoses');
     }
 
+    try {
+      diagnoses = failureAdvisor.mergeDiagnoses(
+        diagnoses,
+        failureAdvisor.adviseIncompleteVideos(incompleteVideos)
+      );
+    } catch (err) {
+      logger.error({ err, jobId }, 'Incomplete-download advisor threw; continuing without its diagnoses');
+    }
+
     logger.info({ jobType, jobId }, 'Job complete (with or without errors)');
 
     const flags = computeOutcomeFlags({
@@ -372,12 +446,15 @@ async function finalizeDownloadJob({
       botDetected,
       httpForbiddenDetected,
       subtitleFailureCount: errorTracker.subtitleFailureCount || 0,
-      sponsorBlockFailureCount
+      sponsorBlockFailureCount,
+      incompleteWarningCount,
+      incompleteErrorCount
     });
 
     const dataPayload = buildJobDataPayload({
       videoData,
       failedVideosList,
+      incompleteVideos,
       diagnoses,
       terminatedChannels: errorTracker.terminatedChannels,
       terminatedChannelIds: errorTracker.terminatedChannelIds,
@@ -435,16 +512,18 @@ async function finalizeDownloadJob({
       });
 
       logger.info({ terminationReason, completedCount, failedCount: failedVideosList.length }, 'Job terminated, saved completed videos');
-    } else if (code !== 0) {
-      // Download actually failed (non-zero exit code)
-      await downloadCleanup.cleanupPartialFiles(Array.from(partialDestinations));
-      // A video that failed after its streams finished downloading (a failed
-      // merge, say) leaves them whole in temp, and they are not .part files.
-      // Left there they can fill the disk before the next job's temp clean.
-      // Skipped when yt-dlp's output never closed: a post-processor child may
-      // still be moving a finished video out of temp.
-      if (stdioClosed) {
-        await downloadCleanup.cleanupInProgressVideos(jobId);
+    } else if (code !== 0 || incompleteErrorCount > 0) {
+      // Download failed, or a download was saved incomplete at error level.
+      if (code !== 0) {
+        await downloadCleanup.cleanupPartialFiles(Array.from(partialDestinations));
+        // A video that failed after its streams finished downloading (a failed
+        // merge, say) leaves them whole in temp, and they are not .part files.
+        // Left there they can fill the disk before the next job's temp clean.
+        // Skipped when yt-dlp's output never closed: a post-processor child may
+        // still be moving a finished video out of temp.
+        if (stdioClosed) {
+          await downloadCleanup.cleanupInProgressVideos(jobId);
+        }
       }
 
       const failureDetails = monitor.lastParsed || null;
@@ -461,7 +540,11 @@ async function finalizeDownloadJob({
         flags,
         failureDetails,
         subtitleFailureCount: errorTracker.subtitleFailureCount || 0,
-        sponsorBlockFailureCount
+        sponsorBlockFailureCount,
+        incompleteWarningCount,
+        incompleteErrorCount,
+        failedCount: reportableFailedVideos.length,
+        autoRetryQueuedCount
       });
       status = nonZero.status;
       output = nonZero.output;
@@ -491,7 +574,8 @@ async function finalizeDownloadJob({
           status: nonZero.status,
           flags,
           terminatedChannelCount: errorTracker.terminatedChannelIds.size,
-          hasPartialSuccess: nonZero.hasPartialSuccess
+          hasPartialSuccess: nonZero.hasPartialSuccess,
+          incompleteErrorCount
         });
         await jobModule.updateJob(jobId, {
           status: terminalStatus,
@@ -502,9 +586,17 @@ async function finalizeDownloadJob({
           ...(nonZero.errorCode ? { error: nonZero.errorCode } : {})
         });
       }
-    } else if ((stderrBuffer && !monitor.hasError && !stderrHasOnlyBenignWarnings(stderrBuffer)) || sponsorBlockFailureCount > 0) {
+    } else if (
+      (stderrBuffer && !monitor.hasError && !stderrHasOnlyBenignWarnings(stderrBuffer)) ||
+      sponsorBlockFailureCount > 0 ||
+      incompleteWarningCount > 0
+    ) {
       status = 'Complete with Warnings';
       output = `${videoCount} videos.`;
+      const warningNote = [
+        sponsorBlockNote,
+        incompleteWarningCount > 0 ? describeIncompleteDownloads(incompleteWarningCount) : null,
+      ].filter(Boolean).join('; ') || undefined;
       // Intermediate group: just save videos, don't mark complete yet.
       if (skipJobTransition) {
         await saveIntermediateGroupResults(
@@ -513,7 +605,7 @@ async function finalizeDownloadJob({
           videoData,
           failedVideosList,
           monitor.videoCount.skipped || 0,
-          sponsorBlockNote ? { notes: sponsorBlockNote } : {},
+          warningNote ? { notes: warningNote } : {},
           [...errorTracker.terminatedChannels],
           [...errorTracker.terminationFailures],
           diagnoses
@@ -526,7 +618,7 @@ async function finalizeDownloadJob({
           status: status,
           output: output,
           data: dataPayload,
-          ...(sponsorBlockNote ? { notes: sponsorBlockNote } : {}),
+          ...(warningNote ? { notes: warningNote } : {}),
         });
       }
     } else {
@@ -600,7 +692,9 @@ async function finalizeDownloadJob({
       anonymousRetry,
       autoRetryQueuedCount,
       subtitleFailureCount: errorTracker.subtitleFailureCount || 0,
-      sponsorBlockFailureCount
+      sponsorBlockFailureCount,
+      incompleteWarningCount,
+      incompleteErrorCount
     });
     const { debugFlags } = presentation;
 
@@ -655,6 +749,7 @@ async function finalizeDownloadJob({
         totalTerminatedChannels: errorTracker.terminatedChannelIds.size,
         totalTerminationFailures: errorTracker.terminationFailures.length,
         failedVideos: reportableFailedVideos,
+        incompleteVideos,
         diagnoses,
         terminatedChannels: [...errorTracker.terminatedChannels],
         terminationFailures: [...errorTracker.terminationFailures],
@@ -674,8 +769,14 @@ async function finalizeDownloadJob({
         finalPayload.errorCode = finalErrorCode;
       }
     } else if (isFinalError) {
-      // Complete failure
-      finalPayload.error = true;
+      // A saved-incomplete video that is the only issue is shown through its
+      // finalSummary diagnosis, not as a generic failed download.
+      const incompleteOnly = incompleteErrorCount > 0 &&
+        reportableFailedVideos.length === 0 &&
+        !botDetected;
+      if (!incompleteOnly) {
+        finalPayload.error = true;
+      }
       if (finalErrorCode) {
         finalPayload.errorCode = finalErrorCode;
       }
@@ -694,6 +795,7 @@ async function finalizeDownloadJob({
       const jobIssue = describeJobIssue(jobId, {
         wasManuallyTerminated,
         failuresHandedOff: autoRetryQueuedCount > 0 && reportableFailedVideos.length === 0 && !botDetected,
+        incompleteOnly: isFinalError && incompleteErrorCount > 0 && reportableFailedVideos.length === 0 && !botDetected,
       });
       downloadRunTracker.recordJobResult(runId, jobId, {
         ...(jobIssue ? { jobIssue } : {}),
@@ -703,6 +805,7 @@ async function finalizeDownloadJob({
         totalMembersOnly: errorTracker.membersOnlyVideoIds.size,
         ...perVideoCounts,
         failedVideos: reportableFailedVideos,
+        incompleteVideos,
         diagnoses,
         terminatedChannels: [...errorTracker.terminatedChannels],
         terminationFailures: [...errorTracker.terminationFailures],

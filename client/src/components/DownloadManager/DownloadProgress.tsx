@@ -40,6 +40,19 @@ import FailedVideoLineList from './FailedVideoLineList';
 const PROGRESS_BYTE_DECIMALS = 1;
 const PROGRESS_MESSAGE_TYPES = ['downloadProgress'];
 
+interface IncompleteVideo {
+  youtubeId: string;
+  title?: string;
+  channel?: string;
+  error: string;
+  diagnosisKey?: string;
+  severity?: 'warning' | 'error';
+  skippedFragments?: number[];
+  totalFragments?: number | null;
+}
+
+type FinalSummaryWithIncomplete = FinalSummary & { incompleteVideos?: IncompleteVideo[] };
+
 interface DownloadProgressProps {
   downloadProgressRef: React.MutableRefObject<{
     index: number | null;
@@ -85,7 +98,7 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
     skipped: 0,
     skippedThisChannel: 0
   });
-  const [finalSummary, setFinalSummary] = useState<FinalSummary | null>(null);
+  const [finalSummary, setFinalSummary] = useState<FinalSummaryWithIncomplete | null>(null);
   const [showProgress, setShowProgress] = useState(false);
   const [errorDetails, setErrorDetails] = useState<ErrorDetails | null>(null);
   const [warningDetails, setWarningDetails] = useState<{ message: string; reason?: string } | null>(null);
@@ -323,7 +336,7 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
 
       // Handle final summary
       if (payload.finalSummary) {
-        setFinalSummary(payload.finalSummary);
+        setFinalSummary(payload.finalSummary as FinalSummaryWithIncomplete);
         // Summary will persist until next download starts
       }
 
@@ -516,8 +529,8 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
           </Box>
         )}
 
-        {/* Show final summary if available */}
-        {finalSummary && !currentProgress && !errorDetails && (() => {
+        {/* Show final summary if available; saved-incomplete details stay visible even with an error */}
+        {finalSummary && !currentProgress && (!errorDetails || (finalSummary.incompleteVideos?.length ?? 0) > 0) && (() => {
           // Members-only skips and terminations are warning-shaped, not hard failures.
           const terminatedCount = finalSummary.totalTerminatedChannels
             ?? finalSummary.terminatedChannels?.length
@@ -528,8 +541,12 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
           const jobIssues = finalSummary.jobIssues ?? [];
           const totalAlreadyDownloaded = finalSummary.totalAlreadyDownloaded ?? 0;
           const totalNotAvailable = finalSummary.totalNotAvailable ?? 0;
+          const incompleteVideos = finalSummary.incompleteVideos ?? [];
+          const incompleteWarnings = incompleteVideos.filter((video) => video.severity !== 'error').length;
+          const incompleteErrors = incompleteVideos.length - incompleteWarnings;
           const hasIssue =
             (finalSummary.totalFailed != null && finalSummary.totalFailed > 0)
+            || incompleteVideos.length > 0
             || (finalSummary.totalAutoRetried != null && finalSummary.totalAutoRetried > 0)
             || (finalSummary.totalMembersOnly != null && finalSummary.totalMembersOnly > 0)
             || totalNotAvailable > 0
@@ -546,6 +563,12 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
           }
           if (finalSummary.totalFailed && finalSummary.totalFailed > 0) {
             parts.push(`✗ ${finalSummary.totalFailed} failed`);
+          }
+          if (incompleteWarnings > 0) {
+            parts.push(`${incompleteWarnings} video${incompleteWarnings !== 1 ? 's' : ''} downloaded with missing fragments`);
+          }
+          if (incompleteErrors > 0) {
+            parts.push(`${incompleteErrors} video${incompleteErrors !== 1 ? 's' : ''} downloaded incomplete`);
           }
           if (finalSummary.totalAutoRetried && finalSummary.totalAutoRetried > 0) {
             parts.push(`${finalSummary.totalAutoRetried} queued for auto-retry`);
@@ -642,6 +665,28 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
                       </Typography>
                     ))}
                   </Box>
+                </Alert>
+              </Box>
+            )}
+
+            {/* Show videos saved without all of their HLS fragments */}
+            {finalSummary.incompleteVideos && finalSummary.incompleteVideos.length > 0 && (
+              <Box className="mt-4">
+                <Alert severity={finalSummary.incompleteVideos.some((video) => video.severity === 'error') ? 'error' : 'warning'}>
+                  <AlertTitle>Incomplete Downloads</AlertTitle>
+                  {finalSummary.incompleteVideos.map((video) => (
+                    <Box key={video.youtubeId} className="mt-1">
+                      <Typography variant="body2" component="div" className="font-bold">
+                        {video.title || video.youtubeId}
+                      </Typography>
+                      <Typography variant="body2" component="div">
+                        {video.error}
+                      </Typography>
+                      <Box className="mt-1 pl-4">
+                        <FailedVideoLineList videos={[video]} />
+                      </Box>
+                    </Box>
+                  ))}
                 </Alert>
               </Box>
             )}

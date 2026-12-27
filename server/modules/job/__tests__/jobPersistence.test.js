@@ -85,6 +85,39 @@ describe('jobPersistence', () => {
       expect(result[0].data.videos[1]).toMatchObject({ id: 2, protected: true, normalized_rating: 'PG-13' });
     });
 
+    test('reattaches saved incomplete warnings after replacing videos with fresh rows', async () => {
+      const now = Date.now();
+      jobRegistry.replaceAll({
+        'job-1': {
+          timeCreated: now,
+          status: 'Complete with Warnings',
+          data: {
+            videos: [{ id: 1, youtubeId: '0eU4hW_cr5I', downloadWarning: { diagnosisKey: 'video-saved-with-missing-fragments' } }],
+            incompleteVideos: [{
+              youtubeId: '0eU4hW_cr5I',
+              error: 'YouTube returned no data for fragment 115 of 115. The video was saved without that part.',
+              diagnosisKey: 'video-saved-with-missing-fragments',
+              severity: 'warning',
+              skippedFragments: [115],
+              totalFragments: 115,
+            }],
+            diagnoses: [{ key: 'video-saved-with-missing-fragments', title: 'Video saved with missing fragments' }],
+          }
+        }
+      });
+      Video.findAll.mockResolvedValueOnce([
+        { id: 1, dataValues: { id: 1, youtubeId: '0eU4hW_cr5I', removed: false } }
+      ]);
+
+      const result = await jobPersistence.getRunningJobsWithFreshVideos();
+
+      expect(result[0].data.videos[0].downloadWarning).toEqual(expect.objectContaining({
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+    });
+
     test('falls back to snapshot when a video row is missing from the DB', async () => {
       const now = Date.now();
       jobRegistry.replaceAll({
@@ -588,6 +621,72 @@ describe('jobPersistence', () => {
       expect(job.data.failedVideos).toEqual([{ youtubeId: 'abc123def45', error: 'err' }]);
       expect(job.data.videos).toEqual([]);
       expect(job.aux_data).toBeUndefined();
+    });
+
+    test('loadJobsFromDB reattaches saved incomplete warnings to reloaded videos', async () => {
+      Job.findAll.mockResolvedValue([{
+        id: 'job-5',
+        dataValues: {
+          id: 'job-5',
+          status: 'Complete with Warnings',
+          jobType: 'Channel Downloads',
+          aux_data: JSON.stringify({
+            incompleteVideos: [{
+              youtubeId: '0eU4hW_cr5I',
+              title: 'Fragmented',
+              error: 'YouTube returned no data for fragment 115 of 115. The video was saved without that part.',
+              diagnosisKey: 'video-saved-with-missing-fragments',
+              severity: 'warning',
+              skippedFragments: [115],
+              totalFragments: 115,
+            }],
+            diagnoses: [{ key: 'video-saved-with-missing-fragments', title: 'Video saved with missing fragments' }],
+          }),
+        },
+      }]);
+      JobVideo.findAll.mockResolvedValue([{ job_id: 'job-5', video_id: 7 }]);
+      Video.findAll.mockResolvedValue([{
+        id: 7,
+        dataValues: { id: 7, youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Fragmented' },
+      }]);
+
+      await jobPersistence.loadJobsFromDB();
+
+      expect(jobRegistry.jobs['job-5'].data.videos[0].downloadWarning).toEqual(expect.objectContaining({
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        title: 'Video saved with missing fragments',
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+    });
+
+    test('loadJobVideos reattaches warnings from the in-memory job payload', async () => {
+      jobRegistry.replaceAll({
+        'job-1': {
+          status: 'Complete with Warnings',
+          data: {
+            videos: [],
+            incompleteVideos: [{
+              youtubeId: '0eU4hW_cr5I',
+              error: 'missing fragment',
+              diagnosisKey: 'video-saved-with-missing-fragments',
+              severity: 'warning',
+              skippedFragments: [115],
+              totalFragments: 115,
+            }],
+            diagnoses: [{ key: 'video-saved-with-missing-fragments', title: 'Video saved with missing fragments' }],
+          },
+        },
+      });
+      JobVideo.findAll.mockResolvedValue([{ video_id: 7 }]);
+      Video.findAll.mockResolvedValue([{ id: 7, dataValues: { id: 7, youtubeId: '0eU4hW_cr5I' } }]);
+
+      const videos = await jobPersistence.loadJobVideos('job-1');
+
+      expect(videos[0].downloadWarning).toEqual(expect.objectContaining({
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        message: 'missing fragment',
+      }));
     });
 
     test('loadJobsFromDB tolerates malformed aux_data', async () => {

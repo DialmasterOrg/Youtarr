@@ -78,7 +78,9 @@ const downloadResultProcessor = require('../downloadResultProcessor');
 const downloadCleanup = require('../downloadCleanup');
 const { runCompletionSideEffects } = require('../downloadCompletionEffects');
 const failedVideoEnricher = require('../failedVideoEnricher');
+const videoActivity = require('../videoActivity');
 const tempSpaceProbe = require('../tempSpaceProbe');
+const VideoMetadataProcessor = require('../videoMetadataProcessor');
 const logger = require('../../../logger');
 const {
   finalizeDownloadJob,
@@ -313,7 +315,8 @@ describe('downloadJobFinalizer', () => {
       await finalizeDownloadJob(makeContext({ router: makeRouter({ archiveSkippedIds }) }));
 
       expect(downloadResultProcessor.partitionDownloadResults).toHaveBeenCalledWith(
-        expect.anything(), expect.anything(), expect.anything(), archiveSkippedIds
+        expect.anything(), expect.anything(), expect.anything(), archiveSkippedIds,
+        { retryFragmentSkips: false }
       );
     });
 
@@ -816,6 +819,24 @@ describe('downloadJobFinalizer', () => {
         });
       };
 
+      it('releases failed video activity before enqueueing auto-retry', async () => {
+        primeFailure(make403Failure());
+        jobModule.getJob.mockReturnValue({ data: {} });
+        const order = [];
+        const finishSpy = jest.spyOn(videoActivity, 'finish').mockImplementation(() => {
+          order.push('finish');
+        });
+        const enqueueAutoRetry = jest.fn().mockImplementation(async () => {
+          order.push('enqueue');
+          return { vid403aaaa1: 'retry-job-1' };
+        });
+
+        await finalizeDownloadJob(makeContext({ code: 1, enqueueAutoRetry }));
+
+        expect(order).toEqual(['finish', 'enqueue']);
+        finishSpy.mockRestore();
+      });
+
       it('enqueues an auto-retry job before the terminal persist', async () => {
         const failure = make403Failure();
         primeFailure(failure);
@@ -1317,6 +1338,48 @@ describe('downloadJobFinalizer', () => {
       expect(merged).toEqual(['UCdupe000000000000000000', 'UCnew0000000000000000000']);
     });
 
+    it('merges incompleteVideos across intermediate groups and dedupes by video id', async () => {
+      const warning = (fragment) => ({
+        type: 'skipped-fragments',
+        severity: 'warning',
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        title: 'Video saved with missing fragments',
+        message: `Saved without fragment ${fragment}.`,
+        skippedFragments: [fragment],
+        totalFragments: 115,
+      });
+      const job = {
+        data: {
+          videos: [],
+          failedVideos: [],
+          incompleteVideos: [{
+            youtubeId: 'vid-one',
+            error: 'Existing warning',
+            diagnosisKey: 'video-saved-with-missing-fragments',
+            severity: 'warning',
+          }],
+          cumulativeSkipped: 0,
+        }
+      };
+      jobModule.getJob.mockReturnValue(job);
+
+      await saveIntermediateGroupResults(
+        mockJobId,
+        'output',
+        [
+          { youtubeId: 'vid-one', youTubeVideoName: 'One', youTubeChannelName: 'Chan', downloadWarning: warning(115) },
+          { youtubeId: 'vid-two', youTubeVideoName: 'Two', youTubeChannelName: 'Chan', downloadWarning: warning(116) },
+        ],
+        [],
+        0
+      );
+
+      const updateCall = jobModule.updateJob.mock.calls.find(call => call[0] === mockJobId);
+      const merged = updateCall[1].data.incompleteVideos;
+      expect(merged.map((video) => video.youtubeId)).toEqual(['vid-one', 'vid-two']);
+      expect(merged[0].error).toBe('Existing warning');
+    });
+
     it('merges diagnoses across intermediate groups, deduping by key and summing counts', async () => {
       const job = {
         data: {
@@ -1348,6 +1411,167 @@ describe('downloadJobFinalizer', () => {
       expect(merged).toHaveLength(2);
       expect(merged.find(d => d.key === 'http-403-cookies-enabled').count).toBe(3);
       expect(merged.find(d => d.key === 'bot-check-cookies-disabled').count).toBe(1);
+    });
+  });
+
+  describe('skipped HLS fragments', () => {
+    const incompleteWarning = () => ({
+      type: 'skipped-fragments',
+      severity: 'warning',
+      diagnosisKey: 'video-saved-with-missing-fragments',
+      title: 'Video saved with missing fragments',
+      message: 'YouTube returned no data for fragment 115 of 115. The video was saved without that part.',
+      skippedFragments: [115],
+      totalFragments: 115,
+    });
+
+    const primeIncomplete = (downloadWarning) => {
+      downloadResultProcessor.partitionDownloadResults.mockReturnValue({
+        successfulVideos: [{
+          youtubeId: '0eU4hW_cr5I',
+          youTubeVideoName: 'Fragmented',
+          youTubeChannelName: 'Chan',
+          fileSize: '177226096',
+          downloadWarning,
+        }],
+        failedVideosList: []
+      });
+    };
+
+    it('saves a small-gap fragment video as downloaded and completes with warnings', async () => {
+      primeIncomplete(incompleteWarning());
+
+      await finalizeDownloadJob(makeContext({ code: 1 }));
+
+      const [, fields] = jobModule.updateJob.mock.calls[0];
+      expect(fields.status).toBe('Complete with Warnings');
+      expect(fields.data.videos).toHaveLength(1);
+      expect(fields.data.videos[0].downloadWarning.diagnosisKey).toBe('video-saved-with-missing-fragments');
+      expect(fields.data.failedVideos).toEqual([]);
+      expect(fields.data.diagnoses).toEqual([
+        expect.objectContaining({ key: 'video-saved-with-missing-fragments', count: 1 })
+      ]);
+      expect(downloadResultProcessor.reconcileArchive).toHaveBeenCalledWith(expect.objectContaining({
+        failedVideosList: [],
+        videoData: [expect.objectContaining({ youtubeId: '0eU4hW_cr5I' })]
+      }));
+      const finalCall = MessageEmitter.emitMessage.mock.calls.find((call) => call[4] && call[4].finalSummary);
+      expect(finalCall[4].finalSummary.incompleteVideos).toEqual([
+        expect.objectContaining({
+          youtubeId: '0eU4hW_cr5I',
+          diagnosisKey: 'video-saved-with-missing-fragments',
+        })
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ youtubeId: '0eU4hW_cr5I', skippedFragments: [115] }),
+        'Video saved with missing fragments'
+      );
+    });
+
+    it('reports a large fragment gap at error level while still saving and tracking the video', async () => {
+      const warning = { ...incompleteWarning(), severity: 'error', diagnosisKey: 'downloaded-incomplete', title: 'Downloaded incomplete' };
+      primeIncomplete(warning);
+
+      await finalizeDownloadJob(makeContext({ code: 1 }));
+
+      const [, fields] = jobModule.updateJob.mock.calls[0];
+      expect(fields.status).toBe('Error');
+      expect(fields.output).toBe('0 videos. Error: downloaded incomplete');
+      expect(fields.data.videos).toHaveLength(1);
+      expect(fields.data.failedVideos).toEqual([]);
+      expect(fields.data.diagnoses).toEqual([
+        expect.objectContaining({ key: 'downloaded-incomplete', count: 1 })
+      ]);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ youtubeId: '0eU4hW_cr5I', skippedFragments: [115] }),
+        'Video downloaded incomplete'
+      );
+    });
+
+    it('does not report an incomplete-only grouped run as a job failure', async () => {
+      const warning = { ...incompleteWarning(), severity: 'error', diagnosisKey: 'downloaded-incomplete', title: 'Downloaded incomplete' };
+      primeIncomplete(warning);
+      jobModule.getJob.mockReturnValue({ status: 'Error', output: '1 videos. Error: downloaded incomplete' });
+      downloadRunTracker.isActive.mockReturnValue(true);
+
+      await finalizeDownloadJob(makeContext({ code: 1, runId: 'run-1' }));
+
+      const summary = downloadRunTracker.recordJobResult.mock.calls[0][2];
+      expect(summary.incompleteVideos).toHaveLength(1);
+      expect(summary).not.toHaveProperty('jobIssue');
+    });
+
+    it('saves the fragment video with a warning when queuing auto-retry fails', async () => {
+      VideoMetadataProcessor.processVideoMetadata.mockReturnValue([{
+        youtubeId: '0eU4hW_cr5I',
+        youTubeVideoName: 'Fragmented',
+        youTubeChannelName: 'Chan',
+        fileSize: '177226096',
+      }]);
+      downloadResultProcessor.partitionDownloadResults.mockReturnValue({
+        successfulVideos: [],
+        failedVideosList: [{
+          youtubeId: '0eU4hW_cr5I',
+          title: 'Fragmented',
+          channel: 'Chan',
+          error: 'Did not get any data blocks',
+          url: null,
+          fragmentSkipRetry: true,
+          skippedFragments: [115],
+          totalFragments: 115,
+        }]
+      });
+      const dropFragmentSkipOnlyFailure = jest.fn().mockReturnValue({
+        skippedFragments: [115],
+        totalFragments: 115,
+      });
+      const errorTracker = makeErrorTracker({ dropFragmentSkipOnlyFailure });
+      const enqueueAutoRetry = jest.fn().mockRejectedValue(new Error('downloads paused'));
+
+      await finalizeDownloadJob(makeContext({ code: 1, enqueueAutoRetry, errorTracker }));
+
+      const [, fields] = jobModule.updateJob.mock.calls[0];
+      expect(fields.status).toBe('Complete with Warnings');
+      expect(fields.data.failedVideos).toEqual([]);
+      expect(fields.data.videos[0].downloadWarning).toEqual(expect.objectContaining({
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        skippedFragments: [115],
+      }));
+      expect(dropFragmentSkipOnlyFailure).toHaveBeenCalledWith('0eU4hW_cr5I');
+      expect(downloadResultProcessor.reconcileArchive).toHaveBeenCalledWith(expect.objectContaining({
+        failedVideosList: [],
+      }));
+    });
+
+    it('asks result processing to retry skipped fragments while retry budget remains', async () => {
+      configModule.getConfig.mockReturnValue({ downloadAutoRetryCount: 1 });
+      await finalizeDownloadJob(makeContext({ enqueueAutoRetry: jest.fn() }));
+
+      expect(downloadResultProcessor.partitionDownloadResults).toHaveBeenCalledWith(
+        expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+        { retryFragmentSkips: true }
+      );
+    });
+
+    it('only asks for one fragment retry even when the auto-retry budget is higher', async () => {
+      configModule.getConfig.mockReturnValue({ downloadAutoRetryCount: 3 });
+      jobModule.getJob.mockReturnValue({ data: { autoRetryAttempt: 1 } });
+      await finalizeDownloadJob(makeContext({ enqueueAutoRetry: jest.fn() }));
+
+      expect(downloadResultProcessor.partitionDownloadResults).toHaveBeenCalledWith(
+        expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+        { retryFragmentSkips: false }
+      );
+    });
+
+    it('does not ask for a fragment retry when auto-retry is disabled', async () => {
+      configModule.getConfig.mockReturnValue({ downloadAutoRetryCount: 0 });
+      await finalizeDownloadJob(makeContext({ enqueueAutoRetry: jest.fn() }));
+
+      expect(downloadResultProcessor.partitionDownloadResults).toHaveBeenCalledWith(
+        expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+        { retryFragmentSkips: false }
+      );
     });
   });
 

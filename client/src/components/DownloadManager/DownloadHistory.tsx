@@ -19,10 +19,24 @@ import {
   Card,
   CardHeader,
   CardContent,
+  Chip,
+  Tooltip,
 } from '../ui';
-import { ChevronDown as ExpandMoreIcon, ChevronUp as ExpandLessIcon } from 'lucide-react';
+import { AlertTriangle, ChevronDown as ExpandMoreIcon, ChevronUp as ExpandLessIcon } from 'lucide-react';
 import { Job, FailedVideo } from '../../types/Job';
 import { VideoData } from '../../types/VideoData';
+
+interface DownloadWarning {
+  type: string;
+  severity: 'warning' | 'error';
+  diagnosisKey: string;
+  title: string;
+  message: string;
+  skippedFragments: number[];
+  totalFragments: number | null;
+}
+
+type HistoryVideoData = VideoData & { downloadWarning?: DownloadWarning };
 import { useSwipeable } from 'react-swipeable';
 import { useConfig } from '../../hooks/useConfig';
 import { useInfiniteScrollTrigger } from '../../hooks/useInfiniteScrollTrigger';
@@ -35,7 +49,23 @@ import { getRemovalState, removedState } from '../../utils/videoRemoval';
 import RemovalDescription from '../shared/RemovalDescription';
 import FailedVideoChip from './FailedVideoChip';
 import FailedDownloadsDetail from './FailedDownloadsDetail';
+import { SHARED_THEMED_CHIP_SMALL_STYLE } from '../shared/chipStyles';
 import { isArrBridgeJob, jobTypeLabel } from '../../utils/jobTypeLabel';
+
+function DownloadWarningChip({ warning }: { warning: DownloadWarning }) {
+  return (
+    <Tooltip title={`${warning.title}: ${warning.message}`} enterTouchDelay={0}>
+      <Chip
+        size="small"
+        icon={<AlertTriangle size={12} />}
+        label={warning.severity === 'error' ? 'Incomplete' : 'Missing parts'}
+        color="warning"
+        variant="outlined"
+        style={SHARED_THEMED_CHIP_SMALL_STYLE}
+      />
+    </Tooltip>
+  );
+}
 
 interface DownloadHistoryProps {
   jobs: Job[];
@@ -76,8 +106,25 @@ function getDisplayableFailedVideos(job: Job): FailedVideo[] {
   return (job.data?.failedVideos || []).filter((video) => !video.autoRetryQueued);
 }
 
+function getDisplayableVideos(job: Job): HistoryVideoData[] {
+  const autoRetriedIds = new Set(
+    (job.data?.failedVideos || [])
+      .filter((video) => video.autoRetryQueued && video.youtubeId)
+      .map((video) => video.youtubeId)
+  );
+  return ((job.data?.videos || []) as HistoryVideoData[])
+    .filter((video) => !autoRetriedIds.has(video.youtubeId));
+}
+
 function getDiagnosisTitles(job: Job): string[] {
-  return (job.data?.diagnoses || []).map((diagnosis) => diagnosis.title);
+  const failedKeys = new Set(
+    getDisplayableFailedVideos(job)
+      .map((video) => video.diagnosisKey)
+      .filter((key): key is string => Boolean(key))
+  );
+  return (job.data?.diagnoses || [])
+    .filter((diagnosis) => failedKeys.has(diagnosis.key))
+    .map((diagnosis) => diagnosis.title);
 }
 
 // The short source name for a job row; cleanJobTypeLabel gives the fuller one.
@@ -118,7 +165,7 @@ function describeJobDuration(job: Job, videoCount: number, currentTime: Date): s
 
 // What the phone cards and the desktop table both show for one job.
 function describeJobRow(job: Job, currentTime: Date) {
-  const videos: VideoData[] = job.data?.videos || [];
+  const videos: HistoryVideoData[] = getDisplayableVideos(job);
   return {
     videos,
     durationString: describeJobDuration(job, videos.length, currentTime),
@@ -136,7 +183,7 @@ interface JobSummaryChipsProps {
 }
 
 const JobSummaryChips: React.FC<JobSummaryChipsProps> = ({ job, failedCount, showAvailability }) => {
-  const videos: VideoData[] = job.data?.videos || [];
+  const videos: HistoryVideoData[] = getDisplayableVideos(job);
   const countIn = (state: 'missing' | 'deleted') =>
     showAvailability ? videos.filter((v) => getRemovalState(v.removed, v.removed_reason) === state).length : 0;
   const missingCount = countIn('missing');
@@ -213,7 +260,7 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
         return true;
       }
 
-      return job.data.videos.length > 0 || getDisplayableFailedVideos(job).length > 0;
+      return getDisplayableVideos(job).length > 0 || getDisplayableFailedVideos(job).length > 0;
     });
 
   const totalPages = Math.max(1, Math.ceil(jobsToDisplay.length / itemsPerPage));
@@ -328,6 +375,9 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                               )}
                             </Typography>
                             <JobSummaryChips job={job} failedCount={failedForJob.length} showAvailability={hasMultiple} />
+                            {singleVideo?.downloadWarning && (
+                              <DownloadWarningChip warning={singleVideo.downloadWarning} />
+                            )}
                           </Box>
                           {hasExpandable && (
                             <IconButton size="small" onClick={() => handleExpandCell(job.id)}>
@@ -392,7 +442,7 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                         {hasExpandable && (
                           <Collapse in={isExpanded} timeout="auto" unmountOnExit>
                             <Box className="mt-1.5 flex flex-col gap-1.5">
-                              {videos.map((video: VideoData) => (
+                              {videos.map((video: HistoryVideoData) => (
                                 <Box key={video.youtubeId} className="flex flex-col">
                                   <Link
                                     component="button"
@@ -407,6 +457,7 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                                       {video.youTubeChannelName}
                                     </Typography>
                                     <VideoActivityChip youtubeId={video.youtubeId} />
+                                    {video.downloadWarning && <DownloadWarningChip warning={video.downloadWarning} />}
                                     {video.removed && <AvailabilityChip state={removedState(video.removed_reason)} tooltip={<RemovalDescription row={video} />} />}
                                   </Box>
                                 </Box>
@@ -509,7 +560,7 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                                   {videos.length > 0 && (
                                   <Table size="small">
                                     <TableBody>
-                                      {videos.map((video: VideoData) => (
+                                      {videos.map((video: HistoryVideoData) => (
                                         <TableRow key={video.youtubeId}>
                                           <TableCell style={{ width: 180 }}>{formattedTimeCreated}</TableCell>
                                           <TableCell>
@@ -523,6 +574,7 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                                                 {video.youTubeVideoName}
                                               </Link>
                                               <VideoActivityChip youtubeId={video.youtubeId} />
+                                              {video.downloadWarning && <DownloadWarningChip warning={video.downloadWarning} />}
                                               {video.removed && <AvailabilityChip state={removedState(video.removed_reason)} tooltip={<RemovalDescription row={video} />} />}
                                             </Box>
                                             <Typography variant="caption" color="secondary" className="block">{video.youTubeChannelName}</Typography>
@@ -572,6 +624,11 @@ const DownloadHistory: React.FC<DownloadHistoryProps> = ({
                                   {singleVideo.youTubeVideoName}
                                   <VideoActivityChip youtubeId={singleVideo.youtubeId} />
                                 </Link>
+                                {singleVideo.downloadWarning && (
+                                  <Box className="mt-0.5">
+                                    <DownloadWarningChip warning={singleVideo.downloadWarning} />
+                                  </Box>
+                                )}
                                 <Typography variant="caption" color="secondary" className="block">{singleVideo.youTubeChannelName}</Typography>
                               </Box>
                             </Box>

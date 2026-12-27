@@ -240,6 +240,113 @@ describe('downloadResultProcessor', () => {
       }]);
     });
 
+    it('saves a video with a skipped empty HLS fragment as downloaded with a warning', () => {
+      const videoData = [
+        { youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Fragmented', youTubeChannelName: 'Chan', fileSize: '177226096' }
+      ];
+      const failedVideos = new Map([
+        ['0eU4hW_cr5I', { youtubeId: '0eU4hW_cr5I', error: 'Did not get any data blocks' }]
+      ]);
+      const fragmentInfo = { skippedFragments: [115], totalFragments: 115 };
+      const errorTracker = {
+        failedVideos,
+        dropSubtitleOnlyFailure: jest.fn(),
+        getFragmentSkipFailure: jest.fn().mockReturnValue(fragmentInfo),
+        dropFragmentSkipOnlyFailure: jest.fn(() => {
+          failedVideos.delete('0eU4hW_cr5I');
+          return fragmentInfo;
+        }),
+      };
+
+      const { successfulVideos, failedVideosList } = partitionDownloadResults(
+        videoData, errorTracker, []
+      );
+
+      expect(failedVideosList).toEqual([]);
+      expect(successfulVideos).toHaveLength(1);
+      expect(successfulVideos[0].downloadWarning).toEqual(expect.objectContaining({
+        severity: 'warning',
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+      expect(successfulVideos[0].downloadWarning.message).toContain('fragment 115 of 115');
+      expect(successfulVideos[0].downloadWarning.message).toContain('saved without that part');
+      expect(errorTracker.dropFragmentSkipOnlyFailure).toHaveBeenCalledWith('0eU4hW_cr5I');
+    });
+
+    it('reports a large skipped-fragment gap as downloaded incomplete at error severity', () => {
+      const videoData = [
+        { youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Fragmented', youTubeChannelName: 'Chan', fileSize: '1000' }
+      ];
+      const errorTracker = {
+        failedVideos: new Map([
+          ['0eU4hW_cr5I', { youtubeId: '0eU4hW_cr5I', error: 'Did not get any data blocks' }]
+        ]),
+        dropSubtitleOnlyFailure: jest.fn(),
+        getFragmentSkipFailure: jest.fn().mockReturnValue({ skippedFragments: [1, 2, 3, 4], totalFragments: 115 }),
+        dropFragmentSkipOnlyFailure: jest.fn().mockReturnValue({ skippedFragments: [1, 2, 3, 4], totalFragments: 115 }),
+      };
+
+      const { successfulVideos, failedVideosList } = partitionDownloadResults(
+        videoData, errorTracker, []
+      );
+
+      expect(failedVideosList).toEqual([]);
+      expect(successfulVideos[0].downloadWarning).toEqual(expect.objectContaining({
+        severity: 'error',
+        diagnosisKey: 'downloaded-incomplete',
+        title: 'Downloaded incomplete',
+      }));
+    });
+
+    it('keeps a skipped-fragment video as a retryable failure when auto-retry is available', () => {
+      const videoData = [
+        { youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Fragmented', youTubeChannelName: 'Chan', fileSize: '1000' }
+      ];
+      const fragmentInfo = { skippedFragments: [115], totalFragments: 115 };
+      const errorTracker = {
+        failedVideos: new Map([
+          ['0eU4hW_cr5I', { youtubeId: '0eU4hW_cr5I', error: 'Did not get any data blocks' }]
+        ]),
+        dropSubtitleOnlyFailure: jest.fn(),
+        getFragmentSkipFailure: jest.fn().mockReturnValue(fragmentInfo),
+        dropFragmentSkipOnlyFailure: jest.fn(),
+      };
+
+      const { successfulVideos, failedVideosList } = partitionDownloadResults(
+        videoData, errorTracker, [], new Set(), { retryFragmentSkips: true }
+      );
+
+      expect(successfulVideos).toEqual([]);
+      expect(failedVideosList).toEqual([expect.objectContaining({
+        youtubeId: '0eU4hW_cr5I',
+        fragmentSkipRetry: true,
+        skippedFragments: [115],
+        totalFragments: 115,
+      })]);
+      expect(errorTracker.dropFragmentSkipOnlyFailure).not.toHaveBeenCalled();
+    });
+
+    it('keeps a video without a file failed even when its fragments were skipped', () => {
+      const videoData = [
+        { youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Fragmented', youTubeChannelName: 'Chan', fileSize: null }
+      ];
+      const errorTracker = makeErrorTracker([
+        ['0eU4hW_cr5I', { youtubeId: '0eU4hW_cr5I', error: 'Did not get any data blocks' }]
+      ]);
+
+      const { successfulVideos, failedVideosList } = partitionDownloadResults(
+        videoData, errorTracker, []
+      );
+
+      expect(successfulVideos).toEqual([]);
+      expect(failedVideosList[0]).toMatchObject({
+        youtubeId: '0eU4hW_cr5I',
+        error: 'Did not get any data blocks',
+      });
+    });
+
     it('backfills URLs into the errorTracker failedVideos map from urlsToProcess', () => {
       const errorTracker = makeErrorTracker([
         ['url12345678', { youtubeId: 'url12345678', error: 'Failed to download' }]
@@ -288,6 +395,21 @@ describe('downloadResultProcessor', () => {
         failedVideosList: [{ youtubeId: 'failed12345' }],
         videoData: [],
         errorTracker
+      });
+
+      expect(archiveModule.removeVideoFromArchive).not.toHaveBeenCalled();
+    });
+
+    it('keeps a video saved with a skipped fragment in the archive', async () => {
+      await reconcileArchive({
+        allowRedownload: false,
+        failedVideosList: [],
+        videoData: [{
+          youtubeId: '0eU4hW_cr5I',
+          fileSize: '1000',
+          downloadWarning: { diagnosisKey: 'video-saved-with-missing-fragments' },
+        }],
+        errorTracker: makeErrorTracker()
       });
 
       expect(archiveModule.removeVideoFromArchive).not.toHaveBeenCalled();

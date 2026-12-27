@@ -119,6 +119,7 @@ class YtdlpOutputRouter {
         logger.info({ source: 'yt-dlp' }, line);
 
         this.timeoutController.noteLine(line);
+        this.errorTracker.handleFragmentLine(line);
 
         // Control marker from the per-video post-processor: its DB rows are
         // committed, so tell listing pages to refetch. Not yt-dlp output;
@@ -286,6 +287,8 @@ class YtdlpOutputRouter {
   classifyStderrLine(rawLine) {
     const line = rawLine.trim();
     if (!line) return;
+
+    this.errorTracker.handleFragmentLine(line);
 
     if (!this.httpForbiddenDetected && containsHttp403(line)) {
       this.httpForbiddenDetected = true;

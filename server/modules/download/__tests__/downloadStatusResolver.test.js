@@ -23,42 +23,42 @@ describe('downloadStatusResolver', () => {
 
     it('treats exit 1 with only expected skips as both flags true', () => {
       const flags = computeOutcomeFlags({ ...baseInput, expectedSkipCount: 2 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: true, hasOnlyHandledErrors: true, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: true, hasOnlyHandledErrors: true, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('returns both flags false when skips are mixed with unexpected errors', () => {
       const flags = computeOutcomeFlags({ ...baseInput, expectedSkipCount: 2, unexpectedErrorCount: 1 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('returns both flags false when skips are mixed with failed videos', () => {
       const flags = computeOutcomeFlags({ ...baseInput, expectedSkipCount: 2, failedCount: 1 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('treats terminations-only as handled errors but not expected skips', () => {
       const flags = computeOutcomeFlags({ ...baseInput, terminatedChannelCount: 1 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: true, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: true, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('forces both flags false when bot detection fired', () => {
       const flags = computeOutcomeFlags({ ...baseInput, expectedSkipCount: 2, terminatedChannelCount: 1, botDetected: true });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('forces both flags false when HTTP 403 was detected', () => {
       const flags = computeOutcomeFlags({ ...baseInput, expectedSkipCount: 2, terminatedChannelCount: 1, httpForbiddenDetected: true });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('returns both flags false on exit code 0', () => {
       const flags = computeOutcomeFlags({ ...baseInput, code: 0, expectedSkipCount: 2, terminatedChannelCount: 1 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: false, hasOnlyIncompleteWarnings: false });
     });
 
     it('flags exit 1 as subtitle-failures-only when nothing else went wrong', () => {
       const flags = computeOutcomeFlags({ ...baseInput, subtitleFailureCount: 1 });
-      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: true });
+      expect(flags).toEqual({ hasOnlyExpectedSkips: false, hasOnlyHandledErrors: false, hasOnlySubtitleFailures: true, hasOnlyIncompleteWarnings: false });
     });
 
     it('does not flag subtitle-failures-only when a video also failed', () => {
@@ -69,6 +69,19 @@ describe('downloadStatusResolver', () => {
     it('does not flag subtitle-failures-only on a clean exit', () => {
       const flags = computeOutcomeFlags({ ...baseInput, code: 0, subtitleFailureCount: 1 });
       expect(flags.hasOnlySubtitleFailures).toBe(false);
+    });
+
+    it('flags exit 1 as incomplete-warnings-only when a small skipped-fragment gap was saved', () => {
+      const flags = computeOutcomeFlags({ ...baseInput, incompleteWarningCount: 1 });
+      expect(flags.hasOnlyIncompleteWarnings).toBe(true);
+      expect(flags.hasOnlySubtitleFailures).toBe(false);
+    });
+
+    it('does not hide other failures behind skipped-fragment warnings', () => {
+      expect(computeOutcomeFlags({ ...baseInput, incompleteWarningCount: 1, failedCount: 1 })
+        .hasOnlyIncompleteWarnings).toBe(false);
+      expect(computeOutcomeFlags({ ...baseInput, incompleteWarningCount: 1, incompleteErrorCount: 1 })
+        .hasOnlyIncompleteWarnings).toBe(false);
     });
 
     it('keeps SponsorBlock failures as handled warnings when mixed with expected skips', () => {
@@ -260,6 +273,130 @@ describe('downloadStatusResolver', () => {
       expect(result.notes).toBe('Download failed (SIGTERM)');
     });
 
+    it('keeps the missing-fragment note when a small gap is mixed with expected skips or SponsorBlock', () => {
+      const withExpectedSkip = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 2,
+        videoDataCount: 1,
+        incompleteWarningCount: 1,
+        expectedSkipCount: 1,
+        flags: computeOutcomeFlags({
+          code: 1,
+          expectedSkipCount: 1,
+          terminatedChannelCount: 0,
+          failedCount: 0,
+          unexpectedErrorCount: 0,
+          botDetected: false,
+          httpForbiddenDetected: false,
+          incompleteWarningCount: 1,
+        })
+      });
+      expect(withExpectedSkip.notes).toBe('1 video downloaded with missing fragments');
+
+      const withSponsorBlock = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 2,
+        videoDataCount: 1,
+        incompleteWarningCount: 1,
+        sponsorBlockFailureCount: 1,
+        flags: computeOutcomeFlags({
+          code: 1,
+          expectedSkipCount: 0,
+          terminatedChannelCount: 0,
+          failedCount: 0,
+          unexpectedErrorCount: 0,
+          botDetected: false,
+          httpForbiddenDetected: false,
+          incompleteWarningCount: 1,
+          sponsorBlockFailureCount: 1,
+        })
+      });
+      expect(withSponsorBlock.notes).toBe(
+        '1 video downloaded with missing fragments; SponsorBlock unavailable for 1 video'
+      );
+    });
+
+    it('describes a small skipped-fragment gap as a saved download with missing fragments', () => {
+      const result = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 1,
+        videoDataCount: 1,
+        incompleteWarningCount: 1,
+        flags: { ...noFlags, hasOnlyIncompleteWarnings: true }
+      });
+      expect(result.status).toBe('Error');
+      expect(result.output).toBe('1 videos.');
+      expect(result.notes).toBe('1 video downloaded with missing fragments');
+    });
+
+    it('reports a large skipped-fragment gap at error level as downloaded incomplete', () => {
+      const result = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 1,
+        videoDataCount: 1,
+        incompleteErrorCount: 1
+      });
+      expect(result.status).toBe('Error');
+      expect(result.output).toBe('1 videos. Error: downloaded incomplete');
+      expect(result.notes).toBe('1 video downloaded incomplete');
+    });
+
+    it('mentions failed and auto-retried videos alongside an incomplete download', () => {
+      const result = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 3,
+        videoDataCount: 2,
+        incompleteErrorCount: 1,
+        failedCount: 1,
+        autoRetryQueuedCount: 1
+      });
+      expect(result.output).toBe('3 videos. Error: downloaded incomplete, 1 failed, 1 queued for auto-retry');
+      expect(result.notes).toBe('1 video downloaded incomplete; 1 failed; 1 queued for auto-retry');
+    });
+
+    it('keeps the HTTP 403 cause and cookie error code alongside an incomplete download', () => {
+      const result = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 2,
+        videoDataCount: 1,
+        incompleteErrorCount: 1,
+        failedCount: 1,
+        httpForbiddenDetected: true,
+        cookiesEnabled: false
+      });
+      expect(result.output).toContain('downloaded incomplete');
+      expect(result.output).toContain('YouTube returned HTTP 403 (Forbidden)');
+      expect(result.notes).toContain('1 video downloaded incomplete');
+      expect(result.notes).toContain(adviceFor(KIND.HTTP_403, { cookiesEnabled: false }).message);
+      expect(result.errorCode).toBe('COOKIES_RECOMMENDED');
+    });
+
+    it('mentions warning-level missing fragments alongside error-level incomplete or HTTP 403', () => {
+      const mixed = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 2,
+        videoDataCount: 2,
+        incompleteErrorCount: 1,
+        incompleteWarningCount: 1
+      });
+      expect(mixed.output).toBe(
+        '2 videos. Error: downloaded incomplete, 1 video downloaded with missing fragments'
+      );
+      expect(mixed.notes).toBe(
+        '1 video downloaded incomplete; 1 video downloaded with missing fragments'
+      );
+
+      const forbidden = describeNonZeroExit({
+        ...baseInput,
+        videoCount: 2,
+        videoDataCount: 2,
+        httpForbiddenDetected: true,
+        incompleteWarningCount: 1
+      });
+      expect(forbidden.output).toContain('1 video downloaded with missing fragments');
+      expect(forbidden.notes).toContain('1 video downloaded with missing fragments');
+    });
+
     it('returns hasPartialSuccess true only for exit 1 with successful videos', () => {
       expect(describeNonZeroExit({ ...baseInput, code: 1, videoDataCount: 1 }).hasPartialSuccess).toBe(true);
       expect(describeNonZeroExit({ ...baseInput, code: 2, videoDataCount: 1 }).hasPartialSuccess).toBe(false);
@@ -328,6 +465,27 @@ describe('downloadStatusResolver', () => {
         hasPartialSuccess: false
       });
       expect(status).toBe('Complete with Warnings');
+    });
+
+    it('upgrades a small skipped-fragment gap to Complete with Warnings', () => {
+      const status = resolveTerminalStatus({
+        status: 'Error',
+        flags: { ...noFlags, hasOnlyIncompleteWarnings: true },
+        terminatedChannelCount: 0,
+        hasPartialSuccess: true
+      });
+      expect(status).toBe('Complete with Warnings');
+    });
+
+    it('keeps a large skipped-fragment gap at Error status', () => {
+      const status = resolveTerminalStatus({
+        status: 'Error',
+        flags: noFlags,
+        terminatedChannelCount: 0,
+        hasPartialSuccess: true,
+        incompleteErrorCount: 1
+      });
+      expect(status).toBe('Error');
     });
   });
 
@@ -471,6 +629,70 @@ describe('downloadStatusResolver', () => {
       });
       expect(result.finalState).toBe('warning');
       expect(result.finalText).toBe('Download completed with errors: 2 videos downloaded, 1 failed');
+    });
+
+    it('reports a small skipped-fragment gap as a warning in the final text', () => {
+      const result = resolveFinalPresentation({
+        ...baseInput,
+        code: 1,
+        flags: { ...noFlags, hasOnlyIncompleteWarnings: true },
+        videoDataCount: 1,
+        videoCount: 1,
+        monitorCompletedCount: 1,
+        incompleteWarningCount: 1
+      });
+      expect(result.finalState).toBe('warning');
+      expect(result.finalText).toBe(
+        'Download completed with warnings: 1 video downloaded, 1 video downloaded with missing fragments'
+      );
+    });
+
+    it('reports a large skipped-fragment gap as error level, downloaded incomplete', () => {
+      const result = resolveFinalPresentation({
+        ...baseInput,
+        code: 1,
+        videoDataCount: 1,
+        videoCount: 1,
+        monitorCompletedCount: 1,
+        incompleteErrorCount: 1
+      });
+      expect(result.finalState).toBe('error');
+      expect(result.finalText).toBe('Download incomplete: 1 video downloaded incomplete');
+    });
+
+    it('keeps the HTTP 403 cause and cookie error code in the incomplete-download presentation', () => {
+      const result = resolveFinalPresentation({
+        ...baseInput,
+        code: 1,
+        jobErrorCode: 'COOKIES_RECOMMENDED',
+        videoDataCount: 1,
+        failedCount: 1,
+        videoCount: 2,
+        monitorCompletedCount: 1,
+        incompleteErrorCount: 1,
+        httpForbiddenDetected: true
+      });
+      expect(result.finalState).toBe('error');
+      expect(result.finalErrorCode).toBe('COOKIES_RECOMMENDED');
+      expect(result.finalText).toContain('YouTube returned HTTP 403 (Forbidden)');
+      expect(result.finalText).toContain('1 failed');
+    });
+
+    it('mentions failed and auto-retried videos in the incomplete-download text', () => {
+      const result = resolveFinalPresentation({
+        ...baseInput,
+        code: 1,
+        videoDataCount: 2,
+        failedCount: 2,
+        videoCount: 4,
+        monitorCompletedCount: 2,
+        incompleteErrorCount: 1,
+        incompleteWarningCount: 1,
+        autoRetryQueuedCount: 1
+      });
+      expect(result.finalText).toBe(
+        'Download incomplete: 1 video downloaded incomplete, 1 video downloaded with missing fragments, 1 failed, 1 queued for auto-retry'
+      );
     });
 
     it('reports subtitle-only failures as warnings, not errors', () => {
@@ -707,6 +929,7 @@ describe('downloadStatusResolver', () => {
       expect(payload).toEqual({
         videos: [{ youtubeId: 'abc' }],
         failedVideos: [{ youtubeId: 'def' }],
+        incompleteVideos: [],
         diagnoses: [],
         terminatedChannels: [{ channelId: 'chan1' }],
         totalTerminatedChannels: 2,
@@ -715,14 +938,16 @@ describe('downloadStatusResolver', () => {
       });
     });
 
-    it('defaults videos and failedVideos to empty arrays', () => {
+    it('defaults videos, failedVideos and incompleteVideos to empty arrays', () => {
       const payload = buildJobDataPayload({
         ...buildInput(),
         videoData: null,
-        failedVideosList: undefined
+        failedVideosList: undefined,
+        incompleteVideos: undefined
       });
       expect(payload.videos).toEqual([]);
       expect(payload.failedVideos).toEqual([]);
+      expect(payload.incompleteVideos).toEqual([]);
     });
 
     it('includes the diagnoses list in the payload', () => {

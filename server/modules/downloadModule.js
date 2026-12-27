@@ -8,6 +8,7 @@ const DownloadExecutor = require('./download/downloadExecutor');
 const YtdlpCommandBuilder = require('./download/ytdlpCommandBuilder');
 const tempPathManager = require('./download/tempPathManager');
 const downloadSettingsResolver = require('./download/downloadSettingsResolver');
+const failureAdvisor = require('./download/failureAdvisor');
 const {
   MANUAL_DOWNLOAD_LABEL, EXTERNAL_REQUEST_JOB_LABEL, playlistJobLabel, playlistRetryJobLabel, autoRetryJobLabel,
   isArrBridgeJob,
@@ -543,8 +544,15 @@ class DownloadModule {
     const terminatedChannelsForJob = (inFlightJob && inFlightJob.data && inFlightJob.data.terminatedChannels) || [];
     const terminationFailuresForJob = (inFlightJob && inFlightJob.data && inFlightJob.data.terminationFailures) || [];
     const hasTerminationActivity = terminatedChannelsForJob.length > 0 || terminationFailuresForJob.length > 0;
-    const completedStatus = hasTerminationActivity ? 'Complete with Warnings' : 'Complete';
-    let progressState = hasTerminationActivity ? 'warning' : 'complete';
+    const incompleteVideosForJob = (inFlightJob && inFlightJob.data && inFlightJob.data.incompleteVideos) || [];
+    const hasIncompleteError = incompleteVideosForJob.some((video) => video && video.severity === 'error');
+    const hasIncompleteWarning = incompleteVideosForJob.length > 0;
+    const completedStatus = hasIncompleteError
+      ? 'Error'
+      : (hasTerminationActivity || hasIncompleteWarning ? 'Complete with Warnings' : 'Complete');
+    let progressState = hasIncompleteError
+      ? 'error'
+      : (hasTerminationActivity || hasIncompleteWarning ? 'warning' : 'complete');
     if (stopped) progressState = stoppedTerminated ? 'terminated' : 'error';
 
     // Mark the job as complete - this will trigger video reload from DB.
@@ -561,16 +569,26 @@ class DownloadModule {
     if (completedJob && completedJob.data) {
       // Emit final summary WebSocket message with cumulative totals
       const MessageEmitter = require('./messageEmitter');
-      const totalVideos = completedJob.data.videos?.length || 0;
       // Failures handed off to a queued auto-retry job report their final
-      // outcome via that job; exclude them here so the summary isn't stale.
+      // outcome via that job; exclude them (and any video rows the
+      // post-processor already persisted for them) so totals aren't stale or
+      // double-counted with the retry job.
       const allFailedVideos = completedJob.data.failedVideos || [];
       const failedVideos = allFailedVideos.filter((video) => !(video && video.autoRetryQueued));
       const autoRetriedCount = allFailedVideos.length - failedVideos.length;
+      const autoRetriedIds = new Set(
+        allFailedVideos
+          .filter((video) => video && video.autoRetryQueued && video.youtubeId)
+          .map((video) => video.youtubeId)
+      );
+      const downloadedVideos = (completedJob.data.videos || [])
+        .filter((video) => !(video && autoRetriedIds.has(video.youtubeId)));
+      const totalVideos = downloadedVideos.length;
       const totalSkipped = completedJob.data.cumulativeSkipped || 0;
       const terminatedChannels = completedJob.data.terminatedChannels || [];
       const terminationFailures = completedJob.data.terminationFailures || [];
       const diagnoses = completedJob.data.diagnoses || [];
+      const incompleteVideos = failureAdvisor.buildIncompleteVideoRecords(downloadedVideos);
 
       const finalSummary = {
         totalDownloaded: totalVideos,
@@ -580,6 +598,7 @@ class DownloadModule {
         totalTerminatedChannels: terminatedChannels.length,
         totalTerminationFailures: terminationFailures.length,
         failedVideos: failedVideos,
+        incompleteVideos,
         diagnoses: diagnoses,
         terminatedChannels: terminatedChannels,
         terminationFailures: terminationFailures,
@@ -589,9 +608,17 @@ class DownloadModule {
       };
 
       // Build completion message with counts
+      const incompleteWarningCount = incompleteVideos.filter((video) => video.severity !== 'error').length;
+      const incompleteErrorCount = incompleteVideos.length - incompleteWarningCount;
       const messageParts = [`${totalVideos} downloaded`];
       if (failedVideos.length > 0) messageParts.push(`${failedVideos.length} failed`);
       if (autoRetriedCount > 0) messageParts.push(`${autoRetriedCount} queued for auto-retry`);
+      if (incompleteWarningCount > 0) {
+        messageParts.push(`${incompleteWarningCount} downloaded with missing fragments`);
+      }
+      if (incompleteErrorCount > 0) {
+        messageParts.push(`${incompleteErrorCount} downloaded incomplete`);
+      }
       if (terminatedChannels.length > 0) {
         messageParts.push(`${terminatedChannels.length} channel${terminatedChannels.length !== 1 ? 's' : ''} marked terminated or deleted`);
       }
@@ -624,7 +651,9 @@ class DownloadModule {
         finalPayload.terminationReason = stopped.reason;
       } else if (stopped) {
         finalPayload.error = true;
-      } else if (hasTerminationActivity) {
+      } else if (hasIncompleteError && failedVideos.length > 0) {
+        finalPayload.error = true;
+      } else if (hasTerminationActivity || hasIncompleteWarning || hasIncompleteError) {
         finalPayload.warning = true;
       }
 
@@ -639,10 +668,11 @@ class DownloadModule {
           totalSkipped: totalSkipped,
           totalFailed: failedVideos.length,
           failedVideos: failedVideos,
+          incompleteVideos,
           diagnoses: diagnoses,
           terminatedChannels: terminatedChannels,
           terminationFailures: terminationFailures,
-          videoData: completedJob.data.videos || [],
+          videoData: downloadedVideos,
           jobType: 'Channel Downloads',
           ...(stopped ? { stoppedGroup: toStoppedGroup(stopped) } : {}),
         });
@@ -667,7 +697,7 @@ class DownloadModule {
           const notificationModule = require('./notificationModule');
           notificationModule.sendDownloadNotification({
             finalSummary: finalSummary,
-            videoData: completedJob.data.videos || [],
+            videoData: downloadedVideos,
             channelName: `${groups.length} groups`
           }).catch(err => {
             logger.error({ err }, 'Failed to send notification for multi-group download');

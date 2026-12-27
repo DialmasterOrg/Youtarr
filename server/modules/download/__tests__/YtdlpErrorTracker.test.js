@@ -493,6 +493,150 @@ describe('YtdlpErrorTracker', () => {
     });
   });
 
+  describe('skipped HLS fragments', () => {
+    const VIDEO_ID = '0eU4hW_cr5I';
+
+    const startSkippedFragmentVideo = (tracker) => {
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 115', 'stdout');
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 115 ...', 'stdout');
+    };
+
+    it('records skipped fragments and lets the failure be dropped once the file exists', () => {
+      const { tracker } = createTracker();
+      startSkippedFragmentVideo(tracker);
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toEqual({
+        skippedFragments: [115],
+        totalFragments: 115,
+        streams: [{ skippedFragments: [115], totalFragments: 115 }],
+      });
+
+      const dropped = tracker.dropFragmentSkipOnlyFailure(VIDEO_ID);
+
+      expect(dropped).toEqual({
+        skippedFragments: [115],
+        totalFragments: 115,
+        streams: [{ skippedFragments: [115], totalFragments: 115 }],
+      });
+      expect(tracker.failedVideos.has(VIDEO_ID)).toBe(false);
+      expect(tracker.unexpectedErrorCount).toBe(0);
+    });
+
+    it('tracks skipped fragments and totals separately for each media stream', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 600', 'stdout');
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 10 ...', 'stdout');
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 30', 'stdout');
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f140.m4a');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 5 ...', 'stdout');
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toEqual({
+        skippedFragments: [5, 10],
+        totalFragments: null,
+        streams: [
+          { skippedFragments: [10], totalFragments: 600 },
+          { skippedFragments: [5], totalFragments: 30 },
+        ],
+      });
+    });
+
+    it('moves Total fragments to the next stream after a non-HLS stream Destination', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 500', 'stdout');
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f140.m4a');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 10 ...', 'stdout');
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toEqual({
+        skippedFragments: [10],
+        totalFragments: 500,
+        streams: [{ skippedFragments: [10], totalFragments: 500 }],
+      });
+    });
+
+    it('also accepts stream totals when Destination is printed before Total fragments', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 115', 'stdout');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 115 ...', 'stdout');
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toEqual({
+        skippedFragments: [115],
+        totalFragments: 115,
+        streams: [{ skippedFragments: [115], totalFragments: 115 }],
+      });
+    });
+
+    it('also drops a real subtitle error alongside a skipped empty fragment', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.trackSubtitleWrite('/tmp/Title [0eU4hW_cr5I].en.vtt');
+      tracker.handleErrorLine('ERROR: Read timed out.', 'stderr');
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 115', 'stdout');
+      tracker.trackDownloadDestination('/tmp/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 115 ...', 'stdout');
+
+      expect(tracker.dropSubtitleOnlyFailure(VIDEO_ID)).toBe(false);
+      expect(tracker.dropFragmentSkipOnlyFailure(VIDEO_ID)).toEqual(expect.objectContaining({
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+      expect(tracker.failedVideos.has(VIDEO_ID)).toBe(false);
+      expect(tracker.unexpectedErrorCount).toBe(0);
+      expect(tracker.subtitleFailureCount).toBe(1);
+    });
+
+    it('keeps a real failure recorded alongside an empty-fragment error', () => {
+      const { tracker } = createTracker();
+      startSkippedFragmentVideo(tracker);
+      tracker.handleErrorLine('ERROR: Sign in to confirm you\'re not a bot', 'stderr');
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toBeNull();
+      expect(tracker.dropFragmentSkipOnlyFailure(VIDEO_ID)).toBeNull();
+      expect(tracker.failedVideos.has(VIDEO_ID)).toBe(true);
+      expect(tracker.unexpectedErrorCount).toBe(2);
+    });
+
+    it('drops both an empty subtitle error and an empty-fragment error when the file exists', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.trackSubtitleWrite('/tmp/youtarr/Title [0eU4hW_cr5I].en.vtt');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[hlsnative] Total fragments: 115', 'stdout');
+      tracker.trackDownloadDestination('/tmp/youtarr/Title [0eU4hW_cr5I].f137.mp4');
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+      tracker.handleFragmentLine('[download] fragment not found; Skipping fragment 115 ...', 'stdout');
+
+      expect(tracker.dropFragmentSkipOnlyFailure(VIDEO_ID)).toEqual(expect.objectContaining({
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+      expect(tracker.unexpectedErrorCount).toBe(0);
+      expect(tracker.failedVideos.size).toBe(0);
+    });
+
+    it('does not treat an empty-fragment error without a skipped fragment as an HLS skip', () => {
+      const { tracker } = createTracker();
+      tracker.trackVideoStart(VIDEO_ID);
+      tracker.handleErrorLine('ERROR: Did not get any data blocks', 'stderr');
+
+      expect(tracker.getFragmentSkipFailure(VIDEO_ID)).toBeNull();
+      expect(tracker.failedVideos.has(VIDEO_ID)).toBe(true);
+    });
+  });
+
   describe('video tracking', () => {
     it('trackVideoStart clears lastErrorMessage', () => {
       const { tracker } = createTracker();
