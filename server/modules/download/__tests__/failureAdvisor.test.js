@@ -1,6 +1,14 @@
 /* eslint-env jest */
 
-const { adviseFailures, mergeDiagnoses, isYoutubeBlock } = require('../failureAdvisor');
+const {
+  adviseFailures,
+  mergeDiagnoses,
+  isYoutubeBlock,
+  diagnoseIncompleteDownload,
+  adviseIncompleteVideos,
+  buildIncompleteVideoRecords,
+  attachVideoWarnings,
+} = require('../failureAdvisor');
 // The wording itself is tested with youtubeBlockAdvice; these tests check
 // that each failure gets the advice for its kind and cookie state.
 const { KIND, adviceFor } = require('../../youtubeBlockAdvice');
@@ -272,6 +280,144 @@ describe('failureAdvisor', () => {
       undefined,
     ])('does not count %s as a block', (key) => {
       expect(isYoutubeBlock(key)).toBe(false);
+    });
+  });
+
+  describe('skipped HLS fragments advice', () => {
+    it('warns about a small gap and names the missing fragment', () => {
+      const warning = diagnoseIncompleteDownload({ skippedFragments: [115], totalFragments: 115 });
+
+      expect(warning).toEqual(expect.objectContaining({
+        severity: 'warning',
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        title: 'Video saved with missing fragments',
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+      expect(warning.message).toBe(
+        'YouTube returned no data for fragment 115 of 115. The video was saved without that part.'
+      );
+    });
+
+    it('groups consecutive fragments into a range', () => {
+      const warning = diagnoseIncompleteDownload({ skippedFragments: [115, 114], totalFragments: 2000 });
+
+      expect(warning.message).toContain('fragments 114-115 of 2000');
+      expect(warning.message).toContain('saved without those parts');
+    });
+
+    it.each([
+      ['three fragments of 1000', [1, 2, 3], 1000],
+      ['exactly five percent of the stream', [1, 2, 3], 60],
+    ])('keeps the warning at the edge of the small-gap limits (%s)', (_name, skippedFragments, totalFragments) => {
+      expect(diagnoseIncompleteDownload({ skippedFragments, totalFragments }).severity).toBe('warning');
+    });
+
+    it.each([
+      ['more than three fragments', [1, 2, 3, 4], 1000],
+      ['just over five percent of the stream', [1, 2, 3], 59],
+      ['an unknown fragment total', [1], null],
+    ])('reports %s as downloaded incomplete at error severity', (_name, skippedFragments, totalFragments) => {
+      const warning = diagnoseIncompleteDownload({ skippedFragments, totalFragments });
+
+      expect(warning).toEqual(expect.objectContaining({
+        severity: 'error',
+        diagnosisKey: 'downloaded-incomplete',
+        title: 'Downloaded incomplete',
+      }));
+    });
+
+    it('evaluates each media stream separately for multi-stream HLS downloads', () => {
+      const warning = diagnoseIncompleteDownload({
+        streams: [
+          { skippedFragments: [10], totalFragments: 600 },
+          { skippedFragments: [5], totalFragments: 30 },
+        ],
+      });
+
+      expect(warning).toEqual(expect.objectContaining({
+        severity: 'warning',
+        diagnosisKey: 'video-saved-with-missing-fragments',
+      }));
+      expect(warning.message).toContain('fragment 10 of 600 and fragment 5 of 30');
+      expect(warning.message).toContain('those parts');
+    });
+
+    it('reports a large gap on any stream as error severity', () => {
+      const warning = diagnoseIncompleteDownload({
+        streams: [
+          { skippedFragments: [10], totalFragments: 600 },
+          { skippedFragments: [5, 6], totalFragments: 30 },
+        ],
+      });
+
+      expect(warning.severity).toBe('error');
+      expect(warning.diagnosisKey).toBe('downloaded-incomplete');
+    });
+
+    it('reattaches saved warnings to videos reloaded from the database', () => {
+      const warning = diagnoseIncompleteDownload({ skippedFragments: [115], totalFragments: 115 });
+      const videos = [{ id: 1, youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Title' }];
+      const jobData = {
+        incompleteVideos: buildIncompleteVideoRecords([{
+          youtubeId: '0eU4hW_cr5I',
+          youTubeVideoName: 'Title',
+          youTubeChannelName: 'Chan',
+          downloadWarning: warning,
+        }]),
+        diagnoses: [{ key: warning.diagnosisKey, title: warning.title }],
+      };
+
+      expect(attachVideoWarnings(videos, jobData)[0].downloadWarning).toEqual(expect.objectContaining({
+        diagnosisKey: warning.diagnosisKey,
+        title: warning.title,
+        message: warning.message,
+        skippedFragments: [115],
+        totalFragments: 115,
+      }));
+    });
+
+    it('returns null when no fragment numbers were recorded', () => {
+      expect(diagnoseIncompleteDownload({ skippedFragments: [], totalFragments: 10 })).toBeNull();
+      expect(diagnoseIncompleteDownload()).toBeNull();
+    });
+
+    it('builds deduped incomplete-video diagnoses', () => {
+      const records = [
+        { youtubeId: 'one', diagnosisKey: 'video-saved-with-missing-fragments' },
+        { youtubeId: 'two', diagnosisKey: 'video-saved-with-missing-fragments' },
+        { youtubeId: 'three', diagnosisKey: 'downloaded-incomplete' },
+      ];
+      const diagnoses = adviseIncompleteVideos(records);
+
+      expect(diagnoses).toEqual([
+        expect.objectContaining({ key: 'video-saved-with-missing-fragments', count: 2 }),
+        expect.objectContaining({ key: 'downloaded-incomplete', count: 1 }),
+      ]);
+    });
+
+    it('builds video records for the job summary without the Unknown Channel placeholder', () => {
+      const warning = diagnoseIncompleteDownload({ skippedFragments: [115], totalFragments: 115 });
+      const records = buildIncompleteVideoRecords([
+        {
+          youtubeId: '0eU4hW_cr5I',
+          youTubeVideoName: 'Title',
+          youTubeChannelName: 'Unknown Channel',
+          downloadWarning: warning,
+        },
+        { youtubeId: 'normalvideo', youTubeVideoName: 'Normal', fileSize: '1000' },
+      ]);
+
+      expect(records).toEqual([{
+        youtubeId: '0eU4hW_cr5I',
+        title: 'Title',
+        channel: undefined,
+        error: warning.message,
+        diagnosisKey: warning.diagnosisKey,
+        severity: warning.severity,
+        skippedFragments: [115],
+        totalFragments: 115,
+      }]);
     });
   });
 

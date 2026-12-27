@@ -274,5 +274,25 @@ describe('transient403RetryPlanner', () => {
 
       expect(plan).not.toBeNull();
     });
+
+    it('retries a video kept as failed because of skipped HLS fragments', () => {
+      const plan = planAutoRetry({
+        failedVideosList: [failedVideo({
+          error: 'Did not get any data blocks',
+          fragmentSkipRetry: true,
+          skippedFragments: [115],
+          totalFragments: 115,
+        })],
+      });
+
+      expect(plan).toEqual({
+        retryVideos: [{
+          youtubeId: 'abc123def45',
+          url: 'https://www.youtube.com/watch?v=abc123def45',
+          anonymousRetry: false,
+        }],
+        nextAttempt: 1,
+      });
+    });
   });
 });

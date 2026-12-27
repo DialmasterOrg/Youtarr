@@ -883,6 +883,99 @@ describe('DownloadModule', () => {
       );
     });
 
+    it('marks a grouped job Complete with Warnings for a saved missing-fragment video', async () => {
+      const MessageEmitter = require('../messageEmitter');
+      const job = {
+        status: 'In Progress',
+        data: {
+          videos: [{ youtubeId: '0eU4hW_cr5I', downloadWarning: { severity: 'warning' } }],
+          incompleteVideos: [{
+            youtubeId: '0eU4hW_cr5I',
+            severity: 'warning',
+            diagnosisKey: 'video-saved-with-missing-fragments',
+          }],
+          failedVideos: [],
+          diagnoses: [],
+        },
+      };
+      jobModuleMock.getJob.mockReturnValue(job);
+      jest.spyOn(downloadModule, 'executeGroupDownload').mockResolvedValue();
+
+      await downloadModule.doGroupedChannelDownloads({}, [
+        { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },
+      ]);
+
+      expect(jobModuleMock.updateJob).toHaveBeenCalledWith('job-123', { status: 'Complete with Warnings' });
+      const finalCall = MessageEmitter.emitMessage.mock.calls.find((call) => call[4] && call[4].finalSummary);
+      expect(finalCall[4].warning).toBe(true);
+      expect(finalCall[4].text).toContain('1 downloaded with missing fragments');
+      expect(finalCall[4].finalSummary.incompleteVideos).toHaveLength(1);
+    });
+
+    it('marks a grouped job Error for an incomplete download at error severity', async () => {
+      const MessageEmitter = require('../messageEmitter');
+      const job = {
+        status: 'In Progress',
+        data: {
+          videos: [{ youtubeId: '0eU4hW_cr5I', downloadWarning: { severity: 'error' } }],
+          incompleteVideos: [{
+            youtubeId: '0eU4hW_cr5I',
+            severity: 'error',
+            diagnosisKey: 'downloaded-incomplete',
+          }],
+          failedVideos: [],
+          diagnoses: [],
+        },
+      };
+      jobModuleMock.getJob.mockReturnValue(job);
+      jest.spyOn(downloadModule, 'executeGroupDownload').mockResolvedValue();
+
+      await downloadModule.doGroupedChannelDownloads({}, [
+        { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },
+      ]);
+
+      expect(jobModuleMock.updateJob).toHaveBeenCalledWith('job-123', { status: 'Error' });
+      const finalCall = MessageEmitter.emitMessage.mock.calls.find((call) => call[4] && call[4].finalSummary);
+      expect(finalCall[4].progress.state).toBe('error');
+      expect(finalCall[4].text).toContain('1 downloaded incomplete');
+      expect(finalCall[4].finalSummary.incompleteVideos).toHaveLength(1);
+    });
+
+    it('excludes an auto-retried video row from grouped totals and notifications', async () => {
+      const MessageEmitter = require('../messageEmitter');
+      const notificationModule = require('../notificationModule');
+      const notifySpy = jest.spyOn(notificationModule, 'sendDownloadNotification').mockResolvedValue();
+      const normalVideo = { youtubeId: 'normalVideo', youTubeVideoName: 'Normal Video' };
+      const job = {
+        status: 'In Progress',
+        data: {
+          videos: [{ youtubeId: '0eU4hW_cr5I', youTubeVideoName: 'Retried Video' }, normalVideo],
+          failedVideos: [{
+            youtubeId: '0eU4hW_cr5I',
+            error: 'Did not get any data blocks',
+            fragmentSkipRetry: true,
+            autoRetryQueued: true,
+          }],
+          incompleteVideos: [],
+          diagnoses: [],
+        },
+      };
+      jobModuleMock.getJob.mockReturnValue(job);
+      jest.spyOn(downloadModule, 'executeGroupDownload').mockResolvedValue();
+
+      await downloadModule.doGroupedChannelDownloads({}, [
+        { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },
+      ]);
+
+      const finalCall = MessageEmitter.emitMessage.mock.calls.find((call) => call[4] && call[4].finalSummary);
+      expect(finalCall[4].finalSummary).toMatchObject({
+        totalDownloaded: 1,
+        totalAutoRetried: 1,
+        failedVideos: [],
+      });
+      expect(notifySpy).toHaveBeenCalledWith(expect.objectContaining({ videoData: [normalVideo] }));
+    });
+
     it('should process all groups sequentially', async () => {
       const groups = [
         { quality: '1080', subFolder: null, channels: [{ channel_id: 'UC1' }] },

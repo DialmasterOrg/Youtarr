@@ -7,6 +7,7 @@ const Video = require('../../models/video');
 const JobVideo = require('../../models/jobvideo');
 const videoPersistence = require('../videoPersistence');
 const { serializeAuxData, parseAuxData } = require('../jobAuxData');
+const { attachVideoWarnings } = require('../download/failureAdvisor');
 const { FINAL_JOB_STATUSES } = require('../constants/jobStatuses');
 const logger = require('../../logger');
 const jobRegistry = require('./jobRegistry');
@@ -220,6 +221,10 @@ class JobPersistence {
           }
         }
       }
+      for (const job of Object.values(jobRegistry.jobs)) {
+        if (!job || !job.data) continue;
+        job.data.videos = attachVideoWarnings(job.data.videos, job.data);
+      }
     } catch (error) {
       logger.error({ err: error }, 'Error loading jobs from DB');
     }
@@ -239,7 +244,8 @@ class JobPersistence {
         videos.push({ ...video });
       }
     }
-    return videos;
+    const jobData = jobRegistry.jobs[jobId] && jobRegistry.jobs[jobId].data;
+    return jobData ? attachVideoWarnings(videos, jobData) : videos;
   }
 
   // Video rows by id, read a batch at a time instead of one query per row.
@@ -308,11 +314,12 @@ class JobPersistence {
     return jobs.map(job => {
       const videos = job.data?.videos;
       if (!Array.isArray(videos)) return job;
+      const fresh = videos.map(video => freshById.get(video?.id) || video);
       return {
         ...job,
         data: {
           ...job.data,
-          videos: videos.map(video => freshById.get(video?.id) || video),
+          videos: attachVideoWarnings(fresh, job.data),
         },
       };
     });

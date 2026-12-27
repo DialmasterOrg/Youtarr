@@ -2433,6 +2433,49 @@ describe('DownloadProgress', () => {
     });
   });
 
+  describe('incomplete downloads display', () => {
+    test('keeps incomplete-video details visible when the payload also has an error', async () => {
+      renderWithContext(
+        <DownloadProgress
+          downloadProgressRef={mockDownloadProgressRef}
+          downloadInitiatedRef={mockDownloadInitiatedRef}
+          jobs={[]}
+          token="test-token"
+        />
+      );
+
+      const processCallback = getProcessCallback();
+
+      await act(async () => {
+        processCallback({
+          error: true,
+          text: 'Download finished with problems: 1 video downloaded, 1 downloaded incomplete',
+          finalSummary: {
+            totalDownloaded: 1,
+            totalSkipped: 0,
+            incompleteVideos: [
+              {
+                youtubeId: '0eU4hW_cr5I',
+                title: 'Fragmented Video',
+                error: 'YouTube returned no data for fragments 1-4 of 115. The video was saved without those parts.',
+                diagnosisKey: 'downloaded-incomplete',
+                severity: 'error',
+              },
+            ],
+            jobType: 'Channel Downloads',
+          },
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('Incomplete Downloads')).toBeInTheDocument();
+      });
+      expect(screen.getByText('Fragmented Video')).toBeInTheDocument();
+      expect(screen.getByText(/YouTube returned no data for fragments 1-4 of 115/)).toBeInTheDocument();
+      expect(screen.getByText(/1 video downloaded incomplete/)).toBeInTheDocument();
+    });
+  });
+
   describe('failed videos display', () => {
     test('displays final summary with failed videos', async () => {
       renderWithContext(

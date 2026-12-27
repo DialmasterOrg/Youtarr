@@ -677,6 +677,51 @@ describe('downloadRunTracker', () => {
       expect(payload.progress.state).toBe('warning');
     });
 
+    test('marks a run with an error-level incomplete video as error and reports a job issue', () => {
+      const runId = tracker.startRun();
+      tracker.registerJob(runId, 'j1');
+      tracker.recordJobResult(runId, 'j1', {
+        totalDownloaded: 1,
+        jobType: 'Channel Downloads',
+        incompleteVideos: [{
+          youtubeId: '0eU4hW_cr5I',
+          severity: 'error',
+          diagnosisKey: 'downloaded-incomplete',
+        }],
+      });
+
+      expect(tracker.getTotals(runId).jobIssues).toEqual([
+        expect.objectContaining({
+          status: 'Error',
+          reason: '1 video downloaded incomplete',
+        }),
+      ]);
+
+      tracker.seal(runId);
+
+      const payload = emittedSummary();
+      expect(payload.error).toBe(true);
+      expect(payload.progress.state).toBe('error');
+    });
+
+    test('does not add a second job issue when the same job reported one already', () => {
+      const runId = tracker.startRun();
+      tracker.registerJob(runId, 'j1');
+      tracker.recordJobResult(runId, 'j1', {
+        totalDownloaded: 1,
+        jobIssue: { status: 'Error', reason: '1 video failed', byUser: false },
+        incompleteVideos: [{
+          youtubeId: '0eU4hW_cr5I',
+          severity: 'error',
+          diagnosisKey: 'downloaded-incomplete',
+        }],
+      });
+
+      expect(tracker.getTotals(runId).jobIssues).toEqual([
+        { status: 'Error', reason: '1 video failed', byUser: false },
+      ]);
+    });
+
     describe('a grouped channel job that stopped partway', () => {
       function runWithStoppedGroup() {
         const runId = tracker.startRun();

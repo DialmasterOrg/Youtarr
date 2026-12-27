@@ -43,7 +43,8 @@ const makeErrorTracker = () => ({
   trackSubtitleWrite: jest.fn(),
   trackDownloadDestination: jest.fn(),
   handleErrorLine: jest.fn().mockReturnValue(false),
-  handleWarningLine: jest.fn().mockReturnValue(false)
+  handleWarningLine: jest.fn().mockReturnValue(false),
+  handleFragmentLine: jest.fn().mockReturnValue(false)
 });
 
 const makeTimeoutController = () => ({
@@ -85,6 +86,16 @@ describe('YtdlpOutputRouter', () => {
 
     expect([...router.destinationUnavailableIds]).toEqual(['aaaaaaaaaaa']);
     expect(monitor.processProgress).not.toHaveBeenCalled();
+  });
+
+  it('passes HLS fragment output from stdout and stderr to the error tracker', () => {
+    router.handleStdoutChunk('[hlsnative] Total fragments: 115\n');
+    router.handleStderrChunk('[download] fragment not found; Skipping fragment 115 ...\n');
+
+    expect(errorTracker.handleFragmentLine).toHaveBeenCalledWith('[hlsnative] Total fragments: 115');
+    expect(errorTracker.handleFragmentLine).toHaveBeenCalledWith(
+      '[download] fragment not found; Skipping fragment 115 ...'
+    );
   });
 
   it('releases an archive skip even when extraction never began', () => {

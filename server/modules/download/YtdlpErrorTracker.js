@@ -30,6 +30,11 @@ function isMembersOnlyMessage(message = '') {
 
 // yt-dlp prints this after a subtitle download fails; the video still downloads.
 const SUBTITLE_DOWNLOAD_WARNING_PATTERN = /WARNING:\s*Unable to download video subtitles for/i;
+// An empty HLS fragment is reported as this ERROR, then yt-dlp skips the
+// fragment and still finishes the video file.
+const FRAGMENT_DATA_ERROR_PATTERN = /^Did not get any data blocks\b/i;
+const TOTAL_FRAGMENTS_PATTERN = /Total fragments:\s*(\d+)/i;
+const SKIPPED_FRAGMENT_PATTERN = /\bSkipping fragment\s+(\d+)/i;
 
 function extractYoutubeIdFromYtdlpError(message = '') {
   const match = String(message).match(/\[youtube\]\s+([a-zA-Z0-9_-]{11}):/);
@@ -88,10 +93,16 @@ class YtdlpErrorTracker {
     // subtitles before downloading the media, and an empty subtitle response
     // prints an ERROR with no WARNING after it while the video downloads.
     this.subtitleWritePath = null;
-    // youtubeId -> number of the video's errors, while every one of them came
-    // during the subtitle step. dropSubtitleOnlyFailure clears them once the
-    // video's file is confirmed.
-    this.subtitleOnlyErrorCounts = new Map();
+    // Per-video error categories, so a file that exists can be saved when its
+    // errors were only subtitle and/or skipped-empty-fragment failures.
+    this.subtitleErrorCounts = new Map();
+    this.fragmentDataErrorCounts = new Map();
+    this.otherErrorCounts = new Map();
+    this.lastErrorCategory = null;
+    // HLS fragment bookkeeping per video and stream (video/audio formats each
+    // print their own Total fragments and skipped fragment numbers).
+    this.fragmentStreamsByVideo = new Map();
+    this.activeFragmentStream = null;
     this.sponsorBlockFailedVideoIds = new Set();
     // seenTerminatedChannelIds: sync dedupe across stdout/stderr.
     // terminatedChannelIds: only successful persists; drives hasOnlyHandledErrors.
@@ -113,7 +124,9 @@ class YtdlpErrorTracker {
   trackVideoStart(youtubeId) {
     this.currentVideoId = youtubeId;
     this.lastErrorMessage = null;
+    this.lastErrorCategory = null;
     this.subtitleWritePath = null;
+    this.activeFragmentStream = null;
   }
 
   // Called when a destination path reveals the video id (does not clear lastErrorMessage).
@@ -126,10 +139,16 @@ class YtdlpErrorTracker {
   }
 
   // A subtitle download reports its own path as the destination; any other
-  // destination is the media download, which ends the subtitle step.
+  // destination is a media stream, which ends the subtitle step and starts a
+  // new HLS fragment stream (video and audio formats are counted separately).
   trackDownloadDestination(destPath) {
     if (destPath !== this.subtitleWritePath) {
       this.subtitleWritePath = null;
+      if (this.activeFragmentStream && this.activeFragmentStream.key === null) {
+        this.activeFragmentStream.key = destPath;
+      } else {
+        this.startFragmentStream(destPath);
+      }
     }
   }
 
@@ -140,6 +159,70 @@ class YtdlpErrorTracker {
   recordExpectedSkip(reason, source) {
     this.expectedSkipCount += 1;
     logger.info({ youtubeId: this.currentVideoId, reason, source }, 'Expected video skip from yt-dlp');
+  }
+
+  startFragmentStream(key = null, totalFragments = null) {
+    if (!this.currentVideoId) return null;
+    let streams = this.fragmentStreamsByVideo.get(this.currentVideoId);
+    if (!streams) {
+      streams = [];
+      this.fragmentStreamsByVideo.set(this.currentVideoId, streams);
+    }
+    let streamTotal = totalFragments;
+    const previous = this.activeFragmentStream;
+    if (
+      streamTotal === null &&
+      previous &&
+      previous.key !== null &&
+      previous.totalFragments !== null &&
+      previous.skippedFragments.size === 0
+    ) {
+      // The Total fragments line arrived between a non-HLS stream's Destination
+      // and the next HLS stream's Destination; move it to the new stream.
+      streamTotal = previous.totalFragments;
+      previous.totalFragments = null;
+    }
+    const stream = { key, totalFragments: streamTotal, skippedFragments: new Set() };
+    streams.push(stream);
+    this.activeFragmentStream = stream;
+    return stream;
+  }
+
+  getFragmentStreams(youtubeId) {
+    const streams = this.fragmentStreamsByVideo.get(youtubeId) || [];
+    return streams
+      .filter((stream) => stream.skippedFragments.size > 0)
+      .map((stream) => ({
+        skippedFragments: [...stream.skippedFragments].sort((a, b) => a - b),
+        totalFragments: stream.totalFragments,
+      }));
+  }
+
+  // Reads the non-error lines yt-dlp prints for HLS downloads. yt-dlp prints
+  // "Total fragments" before "Destination:" for hlsnative, but accept either
+  // order. Returns true when the line carried HLS fragment bookkeeping.
+  handleFragmentLine(line) {
+    const text = String(line || '');
+    const totalMatch = text.match(TOTAL_FRAGMENTS_PATTERN);
+    if (totalMatch) {
+      if (!this.currentVideoId) return false;
+      const total = Number(totalMatch[1]);
+      const active = this.activeFragmentStream;
+      if (active && active.key !== null && active.totalFragments === null && active.skippedFragments.size === 0) {
+        active.totalFragments = total;
+      } else {
+        this.startFragmentStream(null, total);
+      }
+      return true;
+    }
+    const skippedMatch = text.match(SKIPPED_FRAGMENT_PATTERN);
+    if (skippedMatch) {
+      if (!this.currentVideoId) return false;
+      if (!this.activeFragmentStream) this.startFragmentStream(null);
+      this.activeFragmentStream.skippedFragments.add(Number(skippedMatch[1]));
+      return true;
+    }
+    return false;
   }
 
   // Shared by stdout and stderr. Returns true when the line was consumed
@@ -226,15 +309,18 @@ class YtdlpErrorTracker {
       return false;
     }
     if (this.currentVideoId) {
-      // Undefined once the video has an error from outside the subtitle step.
-      const subtitleErrors = this.failedVideos.has(this.currentVideoId)
-        ? this.subtitleOnlyErrorCounts.get(this.currentVideoId)
-        : 0;
-      if (this.subtitleWritePath !== null && subtitleErrors !== undefined) {
-        this.subtitleOnlyErrorCounts.set(this.currentVideoId, subtitleErrors + 1);
-      } else {
-        this.subtitleOnlyErrorCounts.delete(this.currentVideoId);
-      }
+      const category = this.subtitleWritePath !== null
+        ? 'subtitle'
+        : FRAGMENT_DATA_ERROR_PATTERN.test(this.lastErrorMessage)
+          ? 'fragmentData'
+          : 'other';
+      this.lastErrorCategory = category;
+      const counts = category === 'subtitle'
+        ? this.subtitleErrorCounts
+        : category === 'fragmentData'
+          ? this.fragmentDataErrorCounts
+          : this.otherErrorCounts;
+      counts.set(this.currentVideoId, (counts.get(this.currentVideoId) || 0) + 1);
     }
     if (this.currentVideoId && !this.failedVideos.has(this.currentVideoId)) {
       this.failedVideos.set(this.currentVideoId, {
@@ -262,7 +348,15 @@ class YtdlpErrorTracker {
     }
 
     this.failedVideos.delete(this.currentVideoId);
-    this.subtitleOnlyErrorCounts.delete(this.currentVideoId);
+    const categoryCounts = this.lastErrorCategory === 'subtitle'
+      ? this.subtitleErrorCounts
+      : this.lastErrorCategory === 'fragmentData'
+        ? this.fragmentDataErrorCounts
+        : this.otherErrorCounts;
+    const remaining = (categoryCounts.get(this.currentVideoId) || 0) - 1;
+    if (remaining > 0) categoryCounts.set(this.currentVideoId, remaining);
+    else categoryCounts.delete(this.currentVideoId);
+    this.lastErrorCategory = null;
     this.unexpectedErrorCount -= 1;
     this.subtitleFailureCount += 1;
     this.lastErrorMessage = null;
@@ -277,12 +371,13 @@ class YtdlpErrorTracker {
   // video came during the subtitle step, drops its failure and counts those
   // errors as subtitle failures. Returns true when a failure was dropped.
   dropSubtitleOnlyFailure(youtubeId) {
-    const subtitleErrors = this.subtitleOnlyErrorCounts.get(youtubeId);
+    const subtitleErrors = this.subtitleErrorCounts.get(youtubeId);
     if (!subtitleErrors) return false;
+    if (this.fragmentDataErrorCounts.get(youtubeId) || this.otherErrorCounts.get(youtubeId)) return false;
 
     const failure = this.failedVideos.get(youtubeId);
     this.failedVideos.delete(youtubeId);
-    this.subtitleOnlyErrorCounts.delete(youtubeId);
+    this.subtitleErrorCounts.delete(youtubeId);
     this.unexpectedErrorCount -= subtitleErrors;
     this.subtitleFailureCount += subtitleErrors;
     logger.warn(
@@ -290,6 +385,45 @@ class YtdlpErrorTracker {
       'Subtitle download failed; video downloaded and is not counted as failed'
     );
     return true;
+  }
+
+  // Returns the skipped fragment numbers and per-stream lengths when every
+  // non-subtitle error of this video was an empty-fragment error and fragments
+  // were skipped.
+  getFragmentSkipFailure(youtubeId) {
+    if (!this.fragmentDataErrorCounts.get(youtubeId) || !this.failedVideos.has(youtubeId)) {
+      return null;
+    }
+    if (this.otherErrorCounts.get(youtubeId)) return null;
+    const streams = this.getFragmentStreams(youtubeId);
+    if (streams.length === 0) return null;
+    const skippedFragments = [...new Set(streams.flatMap((stream) => stream.skippedFragments))]
+      .sort((a, b) => a - b);
+    return {
+      skippedFragments,
+      totalFragments: streams.length === 1 ? streams[0].totalFragments : null,
+      streams,
+    };
+  }
+
+  // Called once the video's file is confirmed when Youtarr is not retrying it:
+  // drops the empty-fragment failure so the video is saved as downloaded.
+  dropFragmentSkipOnlyFailure(youtubeId) {
+    const summary = this.getFragmentSkipFailure(youtubeId);
+    if (!summary) return null;
+    const subtitleErrors = this.subtitleErrorCounts.get(youtubeId) || 0;
+    const fragmentErrors = this.fragmentDataErrorCounts.get(youtubeId) || 0;
+    const failure = this.failedVideos.get(youtubeId);
+    this.failedVideos.delete(youtubeId);
+    this.subtitleErrorCounts.delete(youtubeId);
+    this.fragmentDataErrorCounts.delete(youtubeId);
+    this.unexpectedErrorCount -= subtitleErrors + fragmentErrors;
+    this.subtitleFailureCount += subtitleErrors;
+    logger.warn(
+      { youtubeId, error: failure.error, ...summary },
+      'Skipped HLS fragments only; video downloaded and is not counted as failed'
+    );
+    return summary;
   }
 
   // Barrier before final-state derivation so the final broadcast can name

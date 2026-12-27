@@ -76,6 +76,11 @@ function buildSummaryText(summary) {
     parts.push(`${summary.totalDownloaded} video${summary.totalDownloaded !== 1 ? 's' : ''} downloaded`);
   }
   if (summary.totalFailed > 0) parts.push(`${summary.totalFailed} failed`);
+  const incompleteVideos = summary.incompleteVideos || [];
+  const incompleteWarnings = incompleteVideos.filter((video) => video && video.severity !== 'error').length;
+  const incompleteErrors = incompleteVideos.length - incompleteWarnings;
+  if (incompleteWarnings > 0) parts.push(`${incompleteWarnings} downloaded with missing fragments`);
+  if (incompleteErrors > 0) parts.push(`${incompleteErrors} downloaded incomplete`);
   if (summary.totalMembersOnly > 0) {
     parts.push(`${summary.totalMembersOnly} members-only skipped`);
   }
@@ -93,7 +98,7 @@ function buildSummaryText(summary) {
   for (const issue of jobIssues) parts.push(describeJobIssue(issue));
   let prefix = 'Download completed';
   if (stoppedGroups.length > 0) prefix = 'Download stopped early';
-  else if (jobIssues.length > 0) prefix = 'Download finished with problems';
+  else if (jobIssues.length > 0 || incompleteErrors > 0) prefix = 'Download finished with problems';
   if (parts.length === 0) return `${prefix}: No new videos to download`;
   return `${prefix}: ${parts.join(', ')}`;
 }
@@ -101,6 +106,13 @@ function buildSummaryText(summary) {
 // The counts a run's caller needs to describe it, without the per-video data.
 function totalsOf(run) {
   const acc = run.acc;
+  const incompleteIssues = [...acc.incompleteErrorCounts.entries()]
+    .filter(([jobId]) => !acc.jobsWithIssue.has(jobId))
+    .map(([, count]) => ({
+      status: 'Error',
+      reason: `${count} video${count !== 1 ? 's' : ''} downloaded incomplete`,
+      byUser: false,
+    }));
   return {
     totalDownloaded: acc.totalDownloaded,
     totalSkipped: acc.totalSkipped,
@@ -108,7 +120,7 @@ function totalsOf(run) {
     totalMembersOnly: acc.totalMembersOnly,
     jobCount: run.jobIds.size,
     stoppedGroups: [...acc.stoppedGroups],
-    jobIssues: [...acc.jobIssues],
+    jobIssues: [...acc.jobIssues, ...incompleteIssues],
   };
 }
 
@@ -152,6 +164,9 @@ class DownloadRunTracker {
         totalAlreadyDownloaded: 0,
         totalNotAvailable: 0,
         failedVideos: [],
+        incompleteVideos: [],
+        incompleteErrorCounts: new Map(),
+        jobsWithIssue: new Set(),
         diagnoses: [],
         terminatedChannels: [],
         terminationFailures: [],
@@ -225,12 +240,26 @@ class DownloadRunTracker {
     acc.totalAlreadyDownloaded += summary.totalAlreadyDownloaded || 0;
     acc.totalNotAvailable += summary.totalNotAvailable || 0;
     if (Array.isArray(summary.failedVideos)) acc.failedVideos.push(...summary.failedVideos);
+    if (Array.isArray(summary.incompleteVideos)) {
+      acc.incompleteVideos.push(...summary.incompleteVideos);
+      const incompleteErrorCount = summary.incompleteVideos
+        .filter((video) => video && video.severity === 'error').length;
+      if (incompleteErrorCount > 0) {
+        acc.incompleteErrorCounts.set(
+          jobId,
+          (acc.incompleteErrorCounts.get(jobId) || 0) + incompleteErrorCount
+        );
+      }
+    }
     if (Array.isArray(summary.diagnoses)) acc.diagnoses = mergeDiagnoses(acc.diagnoses, summary.diagnoses);
     if (Array.isArray(summary.videoData)) acc.videoData.push(...summary.videoData);
     if (Array.isArray(summary.terminatedChannels)) acc.terminatedChannels.push(...summary.terminatedChannels);
     if (Array.isArray(summary.terminationFailures)) acc.terminationFailures.push(...summary.terminationFailures);
     if (summary.stoppedGroup) acc.stoppedGroups.push(summary.stoppedGroup);
-    if (summary.jobIssue) acc.jobIssues.push(summary.jobIssue);
+    if (summary.jobIssue) {
+      acc.jobIssues.push(summary.jobIssue);
+      acc.jobsWithIssue.add(jobId);
+    }
 
     this.maybeFinalize(runId);
     return true;
@@ -443,8 +472,12 @@ class DownloadRunTracker {
     const terminatedChannels = dedupeTerminatedChannels(acc.terminatedChannels);
     const terminationFailures = [...new Set(acc.terminationFailures)];
     const totalMembersOnly = run.sweep ? 0 : acc.totalMembersOnly;
+    const hasIncompleteError = acc.incompleteVideos.some(
+      (video) => video && video.severity === 'error'
+    );
     const hasIssue =
       acc.totalFailed > 0 ||
+      acc.incompleteVideos.length > 0 ||
       totalMembersOnly > 0 ||
       terminatedChannels.length > 0 ||
       terminationFailures.length > 0 ||
@@ -461,6 +494,7 @@ class DownloadRunTracker {
       totalTerminatedChannels: terminatedChannels.length,
       totalTerminationFailures: terminationFailures.length,
       failedVideos: acc.failedVideos,
+      incompleteVideos: acc.incompleteVideos,
       diagnoses: acc.diagnoses,
       terminatedChannels,
       terminationFailures,
@@ -474,7 +508,7 @@ class DownloadRunTracker {
       text: buildSummaryText(finalSummary),
       progress: {
         jobId: null,
-        state: hasIssue ? 'warning' : 'complete',
+        state: hasIncompleteError ? 'error' : (hasIssue ? 'warning' : 'complete'),
         videoCount: {
           completed: acc.totalDownloaded,
           total: acc.totalDownloaded,
@@ -483,7 +517,8 @@ class DownloadRunTracker {
       },
       finalSummary,
     };
-    if (hasIssue) payload.warning = true;
+    if (hasIncompleteError) payload.error = true;
+    else if (hasIssue) payload.warning = true;
 
     MessageEmitter.emitMessage('broadcast', null, 'download', 'downloadProgress', payload);
 

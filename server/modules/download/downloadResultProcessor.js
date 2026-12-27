@@ -5,6 +5,7 @@ const fs = require('fs');
 const logger = require('../../logger');
 const archiveModule = require('../archiveModule');
 const { isSpecificUrlDownloadJob } = require('./jobTypes');
+const { diagnoseIncompleteDownload } = require('./failureAdvisor');
 
 // videoMetadataProcessor writes this placeholder when info.json has no
 // uploader/channel field; treat it as missing so enrichment can backfill
@@ -42,7 +43,8 @@ function resolveUrlsToProcess(jobType, originalUrls, initialCount) {
 // then splits videoData into successful vs failed by file presence. Videos
 // yt-dlp skipped as already archived are neither: their files are from an
 // earlier download.
-function partitionDownloadResults(videoData, errorTracker, urlsToProcess, archiveSkippedIds = new Set()) {
+function partitionDownloadResults(videoData, errorTracker, urlsToProcess, archiveSkippedIds = new Set(), options = {}) {
+  const { retryFragmentSkips = false } = options;
   for (const url of urlsToProcess) {
     const videoId = url.split('youtu.be/')[1]?.trim().split('?')[0].split('&')[0];
     if (videoId && errorTracker.failedVideos.has(videoId)) {
@@ -74,6 +76,26 @@ function partitionDownloadResults(videoData, errorTracker, urlsToProcess, archiv
       errorTracker.dropSubtitleOnlyFailure(video.youtubeId);
     }
 
+    // Skipped empty HLS fragments leave an ERROR line even though yt-dlp
+    // finishes the file. Retry it first when allowed; otherwise save it with a
+    // warning and keep it out of the failure list (and archive removal).
+    const fragmentSkip = hasAnyFile && typeof errorTracker.getFragmentSkipFailure === 'function'
+      ? errorTracker.getFragmentSkipFailure(video.youtubeId)
+      : null;
+    let retryingFragmentSkip = null;
+    if (fragmentSkip) {
+      if (retryFragmentSkips) {
+        retryingFragmentSkip = fragmentSkip;
+      } else {
+        const dropped = errorTracker.dropFragmentSkipOnlyFailure(video.youtubeId);
+        const warning = dropped ? diagnoseIncompleteDownload(dropped) : null;
+        if (warning) {
+          successfulVideos.push({ ...video, downloadWarning: warning });
+          continue;
+        }
+      }
+    }
+
     // Check if this video was explicitly marked as failed during download
     const wasMarkedFailed = errorTracker.failedVideos.has(video.youtubeId);
 
@@ -91,7 +113,12 @@ function partitionDownloadResults(videoData, errorTracker, urlsToProcess, archiv
           ? undefined
           : video.youTubeChannelName,
         error: failureInfo.error,
-        url: failureInfo.url
+        url: failureInfo.url,
+        ...(retryingFragmentSkip ? {
+          fragmentSkipRetry: true,
+          skippedFragments: retryingFragmentSkip.skippedFragments,
+          totalFragments: retryingFragmentSkip.totalFragments
+        } : {})
       });
 
       logger.warn({

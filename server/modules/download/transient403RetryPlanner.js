@@ -101,10 +101,11 @@ function planAutoRetry({
         { cookiesEnabled }
       );
       const transient403 = isTransient403Failure(video, { httpForbiddenDetected });
+      const fragmentSkip = video.fragmentSkipRetry === true;
 
       return {
         video,
-        retryable: cookieVideoUnavailable || transient403,
+        retryable: cookieVideoUnavailable || transient403 || fragmentSkip,
         anonymousRetry: cookieVideoUnavailable || (sourceWasAnonymous && transient403),
       };
     })

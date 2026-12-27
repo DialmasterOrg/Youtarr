@@ -1075,6 +1075,22 @@ describe('DownloadHistory', () => {
       expect(screen.getByText('No jobs currently running')).toBeInTheDocument();
     });
 
+    test('hides a persisted video row handed to auto-retry until the retry job reports', () => {
+      const job = makeFailedJob();
+      job.data.videos = [makeVideo({ youtubeId: 'fail0000001', youTubeVideoName: 'Retried Video' })];
+      job.data.failedVideos = [{
+        youtubeId: 'fail0000001',
+        error: 'Did not get any data blocks',
+        autoRetryQueued: true,
+      }];
+      job.data.diagnoses = [];
+
+      render(<DownloadHistory {...defaultProps} jobs={[job]} />);
+
+      expect(screen.getByText('No jobs currently running')).toBeInTheDocument();
+      expect(screen.queryByText('Retried Video')).not.toBeInTheDocument();
+    });
+
     test('shows the diagnosis title in the chip tooltip', async () => {
       const user = userEvent.setup();
       render(<DownloadHistory {...defaultProps} jobs={[makeFailedJob()]} />);
@@ -1085,6 +1101,28 @@ describe('DownloadHistory', () => {
       expect(tooltip).toHaveTextContent(
         'YouTube blocked the download while using your cookies'
       );
+    });
+
+    test('leaves saved-incomplete diagnoses out of the failed chip tooltip', async () => {
+      const user = userEvent.setup();
+      const job = makeFailedJob();
+      job.data.diagnoses = [
+        ...(job.data.diagnoses || []),
+        {
+          key: 'video-saved-with-missing-fragments',
+          title: 'Video saved with missing fragments',
+          message: 'Saved without fragment 115.',
+          count: 1,
+        },
+      ];
+
+      render(<DownloadHistory {...defaultProps} jobs={[job]} />);
+
+      await user.hover(screen.getByText('1 failed'));
+
+      const tooltip = await screen.findByRole('tooltip');
+      expect(tooltip).toHaveTextContent('YouTube blocked the download while using your cookies');
+      expect(tooltip).not.toHaveTextContent('Video saved with missing fragments');
     });
 
     test('expanded row shows the advice once with the failed video title', () => {
@@ -1144,5 +1182,26 @@ describe('DownloadHistory', () => {
       expect(screen.getByText('1 failed')).toBeInTheDocument();
       expect(screen.getByText(adviceMessage)).toBeInTheDocument();
     });
+  });
+
+  test('shows a missing-fragments warning on the saved video', () => {
+    const warnedVideo = {
+      ...makeVideo({ youtubeId: '0eU4hW_cr5I' }),
+      downloadWarning: {
+        type: 'skipped-fragments',
+        severity: 'warning',
+        diagnosisKey: 'video-saved-with-missing-fragments',
+        title: 'Video saved with missing fragments',
+        message: 'YouTube returned no data for fragment 115 of 115. The video was saved without that part.',
+        skippedFragments: [115],
+        totalFragments: 115,
+      },
+    };
+    const job = makeMultiVideoJob('job-warning', [warnedVideo]);
+
+    render(<DownloadHistory {...defaultProps} jobs={[job]} />);
+
+    expect(screen.getByText('Missing parts')).toBeInTheDocument();
+    expect(screen.getByText('Test Video 1')).toBeInTheDocument();
   });
 });
