@@ -94,7 +94,7 @@ class YtdlpCommandBuilder {
   /**
    * Build format string based on resolution, codec preference, and audio format
    * @param {string} resolution - Video resolution (e.g., '1080', '720')
-   * @param {string} videoCodec - Video codec preference ('h264', 'h265', 'default')
+   * @param {string} videoCodec - Video codec preference ('h264', 'h265', 'av1', 'default')
    * @param {string|null} audioFormat - Audio format ('mp3_only' for audio-only, null for video)
    * @returns {string} - Format string for yt-dlp -f argument
    */
@@ -122,6 +122,12 @@ class YtdlpCommandBuilder {
     case 'h265':
       // Prefer H.265/HEVC codec, fallback to any codec at preferred resolution, then fallback to best
       videoFormat = `bestvideo[height<=${res}][ext=mp4][vcodec^=hev]+${audioFmt}/bestvideo[height<=${res}][ext=mp4]+${audioFmt}/${fallbackMp4}/${ultimateFallback}`;
+      break;
+
+    case 'av1':
+      // Prefer AV1 (YouTube serves AV1 in MP4 up to 4K, so keep the MP4
+      // constraint), fallback to any codec at preferred resolution, then best
+      videoFormat = `bestvideo[height<=${res}][ext=mp4][vcodec^=av01]+${audioFmt}/bestvideo[height<=${res}][ext=mp4]+${audioFmt}/${fallbackMp4}/${ultimateFallback}`;
       break;
 
     case 'default':

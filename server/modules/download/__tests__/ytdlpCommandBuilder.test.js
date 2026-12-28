@@ -251,6 +251,16 @@ describe('YtdlpCommandBuilder', () => {
       expect(result).toBe('bestvideo[height<=1080][ext=mp4][vcodec^=hev]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
     });
 
+    it('should build AV1 format string with av01 codec preference', () => {
+      const result = YtdlpCommandBuilder.buildFormatString('1080', 'av1');
+      expect(result).toBe('bestvideo[height<=1080][ext=mp4][vcodec^=av01]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
+    });
+
+    it('should keep AV1 MP4 format string at 2160p', () => {
+      const result = YtdlpCommandBuilder.buildFormatString('2160', 'av1');
+      expect(result).toBe('bestvideo[height<=2160][ext=mp4][vcodec^=av01]+bestaudio[ext=m4a]/bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
+    });
+
     it('should handle 720p resolution with h264', () => {
       const result = YtdlpCommandBuilder.buildFormatString('720', 'h264');
       expect(result).toBe('bestvideo[height<=720][ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
@@ -974,6 +984,15 @@ describe('YtdlpCommandBuilder', () => {
       expect(result.slice(sortIndex, sortIndex + 2)).toEqual(['-S', 'res,vcodec:avc']);
     });
 
+    it('should use av1 videoCodec when configured', () => {
+      mockConfig.videoCodec = 'av1';
+      const result = YtdlpCommandBuilder.getBaseCommandArgs();
+      const formatIndex = result.indexOf('-f');
+      const formatString = result[formatIndex + 1];
+      expect(formatString).toContain('[vcodec^=av01]');
+      expect(formatString).toBe('bestvideo[height<=1080][ext=mp4][vcodec^=av01]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
+    });
+
     it('should combine custom resolution with h264 codec', () => {
       mockConfig.videoCodec = 'h264';
       const result = YtdlpCommandBuilder.getBaseCommandArgs('720');
@@ -1175,6 +1194,15 @@ describe('YtdlpCommandBuilder', () => {
       expect(formatString).toBe('bestvideo[height<=1080][ext=mp4][vcodec^=hev]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
       const sortIndex = result.indexOf('-S');
       expect(result.slice(sortIndex, sortIndex + 2)).toEqual(['-S', 'res,vcodec:avc']);
+    });
+
+    it('should use av1 videoCodec when configured', () => {
+      mockConfig.videoCodec = 'av1';
+      const result = YtdlpCommandBuilder.getBaseCommandArgsForManualDownload();
+      const formatIndex = result.indexOf('-f');
+      const formatString = result[formatIndex + 1];
+      expect(formatString).toContain('[vcodec^=av01]');
+      expect(formatString).toBe('bestvideo[height<=1080][ext=mp4][vcodec^=av01]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best');
     });
 
     it('should combine custom resolution with h264 codec', () => {
