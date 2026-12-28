@@ -150,6 +150,13 @@ describe('CoreSettingsSection', () => {
     expect(onConfigChange).toHaveBeenCalledWith({ videoCodec: 'av1' });
   });
 
+  test('the preferred audio codec select stores opus', async () => {
+    const onConfigChange = jest.fn();
+    renderCore({ config: { audioCodec: 'aac' }, onConfigChange });
+    await userEvent.click(screen.getByRole('button', { name: 'Preferred audio codec' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Opus (best compression)' }));
+    expect(onConfigChange).toHaveBeenCalledWith({ audioCodec: 'opus' });
+  });
   test('subtitle languages nest under the switch', () => {
     renderCore({ config: { subtitlesEnabled: true } });
     expect(screen.getByText('Videos without subtitles in these languages still download.')).toBeInTheDocument();

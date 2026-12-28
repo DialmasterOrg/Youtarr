@@ -38,6 +38,7 @@ export const CONFIG_FIELDS = {
   // Video settings
   preferredResolution: { default: '1080', trackChanges: true },
   videoCodec: { default: 'default', trackChanges: true },
+  audioCodec: { default: 'aac', trackChanges: true },
   defaultSubfolder: { default: '', trackChanges: true },
   defaultSkipVideoFolder: { default: false, trackChanges: true },
   protectManualDownloads: { default: false, trackChanges: true },
@@ -261,6 +262,7 @@ export const DEFAULT_CONFIG: ConfigState = {
   channelFilesToDownload: CONFIG_FIELDS.channelFilesToDownload.default,
   preferredResolution: CONFIG_FIELDS.preferredResolution.default,
   videoCodec: CONFIG_FIELDS.videoCodec.default,
+  audioCodec: CONFIG_FIELDS.audioCodec.default,
   defaultSubfolder: CONFIG_FIELDS.defaultSubfolder.default,
   defaultSkipVideoFolder: CONFIG_FIELDS.defaultSkipVideoFolder.default,
   protectManualDownloads: CONFIG_FIELDS.protectManualDownloads.default,
