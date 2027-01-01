@@ -533,6 +533,41 @@ describe('downloadJobFinalizer', () => {
       expect(fields.data).toEqual(expect.objectContaining({ cumulativeSkipped: 0 }));
     });
 
+    describe('intermediate group exit that yt-dlp never explained', () => {
+      const finalizeGroup = async (context) => {
+        jobModule.getJob.mockReturnValue({ data: { videos: [], failedVideos: [] } });
+        await finalizeDownloadJob(makeContext({ skipJobTransition: true, ...context }));
+        return jobModule.updateJob.mock.calls[0][1].data.unexplainedExits;
+      };
+
+      it('records a non-zero exit with no ERROR line, such as a crash', async () => {
+        expect(await finalizeGroup({
+          code: 1,
+          router: makeRouter({ stderrBuffer: 'Traceback (most recent call last):\nEOFError: EOF read where not expected' })
+        })).toEqual(['yt-dlp exited with code 1']);
+      });
+
+      it('records a killed yt-dlp by its signal', async () => {
+        expect(await finalizeGroup({ code: null, signal: 'SIGKILL' })).toEqual(['yt-dlp was killed by SIGKILL']);
+      });
+
+      it.each([
+        ['ordinary video errors', { code: 1, errorTracker: makeErrorTracker({ unexpectedErrorCount: 1 }) }],
+        ['only expected skips', { code: 1, errorTracker: makeErrorTracker({ expectedSkipCount: 2 }) }],
+        ['an early stop (exit 101)', { code: 101 }],
+      ])('records nothing for %s', async (_name, context) => {
+        expect(await finalizeGroup(context)).toEqual([]);
+      });
+
+      it('keeps the exits recorded by earlier groups', async () => {
+        jobModule.getJob.mockReturnValue({ data: { unexplainedExits: ['yt-dlp exited with code 2'] } });
+
+        await finalizeDownloadJob(makeContext({ skipJobTransition: true }));
+
+        expect(jobModule.updateJob.mock.calls[0][1].data.unexplainedExits).toEqual(['yt-dlp exited with code 2']);
+      });
+    });
+
     it('removes the temp files of unfinished videos when yt-dlp exits non-zero', async () => {
       await finalizeDownloadJob(makeContext({ code: 1 }));
 

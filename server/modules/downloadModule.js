@@ -479,6 +479,9 @@ class DownloadModule {
     // termination, stops the run; the wrap-up below keeps that status, still
     // reports the earlier groups, and starts the next queued job.
     let stopped = null; // { group, status, reason }
+    // Groups whose yt-dlp crashed or was killed. The rest still run.
+    const unfinished = [];
+    let exitsSeen = 0;
     for (let i = 0; i < groups.length; i++) {
       const group = groups[i];
       const groupDesc = `Group ${i + 1}/${groups.length} (${group.quality}p${group.subFolder ? `, ${group.subFolder}` : ''})`;
@@ -524,6 +527,11 @@ class DownloadModule {
       // crashed finalizer), which later groups would hit the same way.
       // Terminated means the user or a timeout stopped this group.
       const afterGroup = jobModule.getJob(jobId);
+      const exits = afterGroup?.data?.unexplainedExits || [];
+      if (exits.length > exitsSeen) {
+        exitsSeen = exits.length;
+        unfinished.push(`${groupDesc} did not finish: ${exits[exits.length - 1]}`);
+      }
       if (afterGroup && GROUP_STOP_STATUSES.has(afterGroup.status)) {
         stopped = describeGroupStop(groupDesc, afterGroup);
         break;
@@ -543,8 +551,12 @@ class DownloadModule {
     const terminatedChannelsForJob = (inFlightJob && inFlightJob.data && inFlightJob.data.terminatedChannels) || [];
     const terminationFailuresForJob = (inFlightJob && inFlightJob.data && inFlightJob.data.terminationFailures) || [];
     const hasTerminationActivity = terminatedChannelsForJob.length > 0 || terminationFailuresForJob.length > 0;
-    const completedStatus = hasTerminationActivity ? 'Complete with Warnings' : 'Complete';
-    let progressState = hasTerminationActivity ? 'warning' : 'complete';
+    const jobIssue = unfinished.length > 0
+      ? { status: 'Error', reason: unfinished.join('; '), byUser: false }
+      : null;
+    const hasWarnings = hasTerminationActivity || Boolean(jobIssue);
+    const completedStatus = hasWarnings ? 'Complete with Warnings' : 'Complete';
+    let progressState = hasWarnings ? 'warning' : 'complete';
     if (stopped) progressState = stoppedTerminated ? 'terminated' : 'error';
 
     // Mark the job as complete - this will trigger video reload from DB.
@@ -552,6 +564,7 @@ class DownloadModule {
     if (!stopped) {
       await jobModule.updateJob(jobId, {
         status: completedStatus,
+        ...(jobIssue ? { notes: jobIssue.reason } : {}),
       });
     }
 
@@ -586,6 +599,7 @@ class DownloadModule {
         jobType: 'Channel Downloads - All Groups',
         completedAt: new Date().toISOString(),
         ...(stopped ? { stoppedGroups: [toStoppedGroup(stopped)] } : {}),
+        ...(jobIssue ? { jobIssues: [jobIssue] } : {}),
       };
 
       // Build completion message with counts
@@ -604,6 +618,7 @@ class DownloadModule {
         const reason = stopped.reason ? `: ${stopped.reason}` : '';
         completionText = `Download ${verb} in ${stopped.group}${reason}. ${messageParts.join(', ')}`;
       }
+      if (jobIssue) completionText += `. ${jobIssue.reason}`;
 
       const finalPayload = {
         text: completionText,
@@ -624,7 +639,7 @@ class DownloadModule {
         finalPayload.terminationReason = stopped.reason;
       } else if (stopped) {
         finalPayload.error = true;
-      } else if (hasTerminationActivity) {
+      } else if (hasWarnings) {
         finalPayload.warning = true;
       }
 
@@ -645,6 +660,7 @@ class DownloadModule {
           videoData: completedJob.data.videos || [],
           jobType: 'Channel Downloads',
           ...(stopped ? { stoppedGroup: toStoppedGroup(stopped) } : {}),
+          ...(jobIssue ? { jobIssue } : {}),
         });
       } else {
         MessageEmitter.emitMessage(
@@ -661,9 +677,9 @@ class DownloadModule {
         // Include termination-only runs (zero downloads, one or more terminated
         // or one or more termination-persistence failures), diagnosed
         // failure-only runs (the advice is the whole point of notifying), and
-        // runs a failed group stopped early. A user termination alone does not notify.
+        // runs a failed group stopped early or left unfinished. A user termination alone does not notify.
         const stoppedByFailure = Boolean(stopped && !stoppedTerminated);
-        if (totalVideos > 0 || terminatedChannels.length > 0 || terminationFailures.length > 0 || diagnoses.length > 0 || stoppedByFailure) {
+        if (totalVideos > 0 || terminatedChannels.length > 0 || terminationFailures.length > 0 || diagnoses.length > 0 || stoppedByFailure || jobIssue) {
           const notificationModule = require('./notificationModule');
           notificationModule.sendDownloadNotification({
             finalSummary: finalSummary,
