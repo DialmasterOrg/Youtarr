@@ -122,6 +122,22 @@ async function alreadyMoved(mediaPaths, files, video, destDir, stem) {
   return moved;
 }
 
+// What keeps a video from moving when a media file is not where its row says:
+// missing when none of them is there (nor, for a move that stopped half way,
+// at its destination), incomplete when another one is, unreadable when that
+// cannot be told.
+async function absenceOf(video, mediaPaths, { onDisk, resume, destDir, stem }) {
+  try {
+    const stats = await Promise.all(mediaPaths.map((mediaPath) => statFile(onDisk(mediaPath))));
+    if (stats.some((stat) => stat && stat.isFile())) return { incomplete: true };
+    if (resume && (await alreadyMoved(mediaPaths, [], video, destDir, stem)).length > 0) return { incomplete: true };
+  } catch (err) {
+    logger.warn({ err, youtubeId: video.youtubeId }, 'Could not check the files of a downloaded video; it cannot move');
+    return { unreadable: true };
+  }
+  return { missing: true };
+}
+
 /**
  * Plan the files of one video given its destination folder and stem.
  * @param {Object} video - videos row, with its paths as judged
@@ -133,10 +149,13 @@ async function alreadyMoved(mediaPaths, files, video, destDir, stem) {
  * @param {boolean} [options.resume] - Finish a move that stopped half way: a media file already
  *   at its destination is planned from its stored path, and its source folder may be gone
  * @returns {Promise<Object>} { files, nfoSources, sourceDirs, newVideoPath, newAudioPath, collisions, resumed },
- *   or { missing: true }, or { repeated: string[] } (destinations two of its files share)
+ *   or { missing: true } (none of its media files is there), or { incomplete: true } (only some are), or
+ *   { unreadable: true } (a folder that cannot be listed, for any reason but being gone), or
+ *   { repeated: string[] } (destinations two of its files share)
  */
 async function planFiles(video, destDir, stem, index, { onDisk = (filePath) => filePath, resume = false } = {}) {
   const mediaPaths = pathsInDownloads(video);
+  const absence = () => absenceOf(video, mediaPaths, { onDisk, resume, destDir, stem });
   const sourceDirs = [];
   const goneDirs = new Set();
   const files = [];
@@ -147,10 +166,10 @@ async function planFiles(video, destDir, stem, index, { onDisk = (filePath) => f
     try {
       names = await index.namesFor(onDisk(dir), video.youtubeId);
     } catch (err) {
-      // A folder that cannot be listed (EACCES, ENOTDIR) holds no file the
-      // move could reach; the index logged why.
-      if (err.code !== 'ENOENT') return { missing: true };
-      if (!resume) return { missing: true };
+      // A folder that cannot be listed (EACCES, EIO, ESTALE) may still hold
+      // the video; the index logged why. ENOTDIR: a file is where it was.
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') return { unreadable: true };
+      if (err.code === 'ENOTDIR' || !resume) return absence();
       goneDirs.add(dir);
       continue;
     }
@@ -173,7 +192,7 @@ async function planFiles(video, destDir, stem, index, { onDisk = (filePath) => f
   // destination; otherwise it may be unmounted, and its stored path must stay.
   if (mediaPaths.some((mediaPath) => goneDirs.has(path.dirname(mediaPath))
     && !finished.some((file) => file.from === mediaPath))) {
-    return { missing: true };
+    return absence();
   }
   // A rename inside one folder: its listing already holds the moved file under
   // its new name, which is that file, not a second one.
@@ -181,7 +200,7 @@ async function planFiles(video, destDir, stem, index, { onDisk = (filePath) => f
   const toMove = files.filter((file) => !finishedTargets.has(file.from));
   const allFiles = [...toMove, ...finished];
   // The primary media file must be there: its name is the one the stem replaces.
-  if (!allFiles.some((file) => file.from === mediaPaths[0])) return { missing: true };
+  if (!allFiles.some((file) => file.from === mediaPaths[0])) return absence();
 
   // Two files of the video landing at one place (two names left by a title
   // change in a flat folder): the second move would fail after the first.

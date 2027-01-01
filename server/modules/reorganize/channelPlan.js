@@ -239,6 +239,14 @@ async function placeVideo(state, {
     state.problems.push(problemOf(actual, PROBLEM.MISSING));
     return;
   }
+  if (planned.incomplete) {
+    state.problems.push(problemOf(actual, PROBLEM.INCOMPLETE));
+    return;
+  }
+  if (planned.unreadable) {
+    state.problems.push(problemOf(actual, PROBLEM.UNREADABLE));
+    return;
+  }
   if (planned.repeated) {
     for (const target of planned.repeated) state.problems.push(problemOf(actual, PROBLEM.COLLISION, target));
     return;

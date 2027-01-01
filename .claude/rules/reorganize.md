@@ -42,6 +42,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - A channel's folder, or its title shows and numbers, are saved before `start` answers, so a client may treat a started move as saved. A refused save rejects `start`, ends the row failed, frees the lock and moves nothing.
 - That row, of either kind, is marked `saveRefused` and skipped when a channel's latest unmoved run is looked up: it saved nothing, and must not hide an earlier run's unmoved videos.
 - A stored run error is always user-ready text (a refusal below 500, or a fixed sentence pointing at the log), never an error's own message: those carry container paths.
+- A video the plan cannot move counts as failed, else the run ends completed and refuses Retry; only `missing` (no media file left) does not. `incomplete`: one is left. `unreadable`: a listing error other than ENOENT or ENOTDIR.
 - On every end `total` equals `moved` plus `failed`. A run that stops before its plan counted anything records what is left (at least 1), so it reads as unmoved and Retry stays reachable.
 - A main folder run with failures ends failed when nothing moved and partial otherwise, even when it created the TV shows folder; callers branch on `detail.tvFolderCreated`, not the status or failure count, to know whether it exists.
 - A main folder run without a TV shows folder stores `detail.tvFolder` null and completes with `tvFolderCreated` false, so callers ask whether one was asked for (`detail.tvFolder !== null`) before reading `tvFolderCreated`.
@@ -82,7 +83,7 @@ Moving downloaded files when a channel switches between Videos and TV show or to
 - Only an `assigned` or `pending_number` row in an active title show sends a video there; every other downloaded video is an episode of the channel's own show, else a save would answer `REORGANIZE_REQUIRED` forever.
 - A waiting title episode's number is stored before its files move, only while still pending. When another video took it, the video is recorded as a downloaded duplicate and numbered into the channel's own show first.
 - A channel saved into a TV shows folder is classified again after the folder save, before its plan, so videos downloaded while it rested join their shows; a failure is logged and the run moves from stored rows.
-- A `titleShows` run rewrites every active title show's NFO files when it finishes: a show or season name change moves no file.
+- A `titleShows` run rewrites every active title show's NFO files when it finishes, also when no video moved and some failed: the names are saved already, and a name change moves no file.
 - The move preview route takes a `createClassificationLimiter` (60 a minute), like the show preview: planning a channel with title shows can start a Python classification.
 - `titlePending` also runs inside the per-video post-processor (through `titleEpisodeAssigner`), so it must stay free of server-only state: no runner, lock or timers.
 

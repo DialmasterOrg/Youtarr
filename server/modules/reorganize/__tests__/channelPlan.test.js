@@ -658,7 +658,7 @@ describe('reorganize channelPlan', () => {
       expect(plan.problems).toEqual([expect.objectContaining({ problem: 'missing' })]);
     });
 
-    it('reports the videos of a folder it cannot list as missing, logs once and plans the rest', async () => {
+    it('reports the videos of a folder it cannot list as unreadable, logs once and plans the rest', async () => {
       const unreadable = inDownloads('__Kids', 'Chan', 'Locked');
       const lockedA = touch(`__Kids/Chan/Locked/Chan - Big Build [${ID}].mp4`);
       const lockedB = touch('__Kids/Chan/Locked/Chan - Third [ccccccccccc].mp4');
@@ -680,7 +680,7 @@ describe('reorganize channelPlan', () => {
 
       expect(plan.items.map((item) => item.youtubeId)).toEqual([SECOND]);
       expect(plan.problems.map((problem) => [problem.youtubeId, problem.problem]))
-        .toEqual([[ID, 'missing'], ['ccccccccccc', 'missing']]);
+        .toEqual([[ID, 'unreadable'], ['ccccccccccc', 'unreadable']]);
       expect(logger.warn.mock.calls.filter(([context]) => context && context.dir === unreadable)).toHaveLength(1);
     });
 
@@ -845,13 +845,53 @@ describe('reorganize channelPlan', () => {
       expect(plan.problems).toEqual([expect.objectContaining({ problem: 'collision', detail: path.join(seasonDir(), `${STEM}.mp4`) })]);
     });
 
-    it('still reports a video whose MP3 folder is gone as missing, not as a video without its MP3', async () => {
+    const problemKinds = (plan) => [plan.items, plan.problems.map((problem) => problem.problem)];
+
+    it('reports a video whose MP3 folder is gone as incomplete, not as missing or as a video without its MP3', async () => {
       const videoPath = touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`);
       videoRows = [videoRow(videoPath, { audioFilePath: inDownloads('__Other', 'Chan', `Chan - Big Build [${ID}].mp3`) })];
 
-      const plan = await planTo('TV', tvChannel);
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['incomplete']]);
+    });
 
-      expect([plan.items, plan.problems.map((problem) => problem.problem)]).toEqual([[], ['missing']]);
+    it('reports a video without a stored number whose MP3 folder is gone as incomplete', async () => {
+      classificationRows = [];
+      const videoPath = touch(`__Kids/Chan/Chan - Big Build [${ID}].mp4`);
+      videoRows = [videoRow(videoPath, { audioFilePath: inDownloads('__Other', 'Chan', `Chan - Big Build [${ID}].mp3`) })];
+
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['incomplete']]);
+    });
+
+    it('reports a video whose MP4 is gone beside its MP3 as incomplete', async () => {
+      const audioFilePath = touch(`__Kids/Chan/Chan - Big Build [${ID}].mp3`);
+      videoRows = [videoRow(inDownloads('__Kids', 'Chan', `Chan - Big Build [${ID}].mp4`), { audioFilePath })];
+
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['incomplete']]);
+    });
+
+    it('reports a video whose MP4 already moved and whose MP3 folder is gone as incomplete', async () => {
+      touch(`__TV/Chan/Season 2024/${STEM}.mp4`);
+      videoRows = [videoRow(oldPath(), { audioFilePath: inDownloads('__Other', 'Chan', `Chan - Big Build [${ID}].mp3`) })];
+
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['incomplete']]);
+    });
+
+    it('reports a video with neither its MP4 nor its MP3 as missing', async () => {
+      videoRows = [videoRow(oldPath(), { audioFilePath: inDownloads('__Other', 'Chan', `Chan - Big Build [${ID}].mp3`) })];
+
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['missing']]);
+    });
+
+    it('reports a video whose MP4 is gone and whose MP3 cannot be checked as unreadable', async () => {
+      const audioFilePath = inDownloads('__Other', 'Chan', `Chan - Big Build [${ID}].mp3`);
+      videoRows = [videoRow(oldPath(), { audioFilePath })];
+      classificationRows = [];
+      const realStat = fs.promises.stat;
+      jest.spyOn(fs.promises, 'stat').mockImplementation((target, ...rest) => (target === audioFilePath
+        ? Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))
+        : realStat(target, ...rest)));
+
+      expect(problemKinds(await planTo('TV', tvChannel))).toEqual([[], ['unreadable']]);
     });
 
     it('still reports a video whose file is in neither place', async () => {

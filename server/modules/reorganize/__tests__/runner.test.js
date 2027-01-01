@@ -653,6 +653,24 @@ describe('reorganize runner', () => {
       expect(watchStatusPushBack.scheduleFollowUps).toHaveBeenCalled();
     });
 
+    test('a video whose folder cannot be read at the move ends it partial, and Retry finishes it', async () => {
+      const unreadable = { videoId: 2, youtubeId: id(2), title: 'Video 2', problem: 'unreadable', detail: null };
+      channelPlan.planChannel.mockResolvedValue({ ...plan([item(1)]), problems: [unreadable] });
+
+      const { runId } = await runner.start(tvChange);
+      await finished(runId);
+
+      expect(rowOf(runId)).toEqual(expect.objectContaining({ status: 'partial', total: 2, moved: 1, failed: 1 }));
+      expect((await runner.channelState('UC1')).unmoved).toEqual({ runId, moved: 1, failed: 1, status: 'partial' });
+
+      channelPlan.planChannel.mockResolvedValue(plan([item(2)]));
+      const retry = await runner.retry(runId);
+      await finished(retry.runId);
+
+      expect(rowOf(retry.runId)).toEqual(expect.objectContaining({ status: 'completed', total: 1, moved: 1, failed: 0 }));
+      expect((await runner.channelState('UC1')).unmoved).toBeNull();
+    });
+
     test('one failed video among three ends partial and keeps the settings (Review Focus 2)', async () => {
       videoMover.moveVideo.mockImplementation(async (moving) => {
         if (moving.videoId === 2) {
@@ -2042,6 +2060,24 @@ describe('reorganize runner', () => {
       expect(lock.isActive()).toBe(false);
       expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: row.id, videoIds: [1, 2, 3] });
       expect((await runner.channelState('UC1')).unmoved).toEqual({ runId: row.id, moved: 0, failed: 3, status: 'partial' });
+    });
+
+    test('a row closed partial counts the videos the plan cannot move, and leaves their holds alone', async () => {
+      jest.useFakeTimers();
+      const row = await interruptedRun();
+      channelPlan.planChannel.mockResolvedValue({
+        ...plan([item(1)]),
+        problems: [{ videoId: 2, youtubeId: id(2), title: 'Video 2', problem: 'unreadable', detail: null }],
+      });
+      deps.jobModule.getInProgressJobId.mockReturnValue('3');
+      deps.jobModule.getJob.mockReturnValue({ jobType: 'Manually Added Urls' });
+
+      const recovering = runner.recover();
+      await jest.advanceTimersByTimeAsync(30 * 60 * 1000 + 5000);
+      await recovering;
+
+      expect(rowOf(row.id)).toEqual(expect.objectContaining({ status: 'partial', failed: 2 }));
+      expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: row.id, videoIds: [1] });
     });
 
     test('a resumed run keeps the count of what moved before the restart', async () => {

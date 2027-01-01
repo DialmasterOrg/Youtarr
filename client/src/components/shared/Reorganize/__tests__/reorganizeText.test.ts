@@ -122,6 +122,8 @@ describe('reorganizeText', () => {
   test('gives each problem its reason', () => {
     expect(problemReason('missing', null)).toBe('Its file is not where Youtarr recorded it.');
     expect(problemReason('collision', '__TV Shows/A/x.mp4')).toBe('Another file is already at __TV Shows/A/x.mp4.');
+    expect(problemReason('unreadable', null)).toBe('Youtarr could not read its folder.');
+    expect(problemReason('incomplete', null)).toBe('Youtarr could not find all of its files.');
     expect(problemReason('no-name', null)).toBe('Youtarr could not work out its file name.');
     expect(problemReason('no-date', null)).toBe('It has no upload or download date to number it by.');
     expect(problemReason('unsafe-name', null)).toBe('Its name would leave the downloads folder.');

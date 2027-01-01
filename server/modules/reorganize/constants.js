@@ -14,11 +14,27 @@ const RUN_STATUS = Object.freeze({
 
 // Why a video cannot move.
 const PROBLEM = Object.freeze({
+  // None of its files is there.
   MISSING: 'missing',
+  // One of its files is not where its row says, another is there.
+  INCOMPLETE: 'incomplete',
+  // Its folder is there but cannot be listed.
+  UNREADABLE: 'unreadable',
   COLLISION: 'collision',
   NO_NAME: 'no-name',
   NO_DATE: 'no-date',
   UNSAFE_NAME: 'unsafe-name',
+});
+
+// The reason a run lists for a video its plan cannot move. Like the mover's
+// reasons they name no path. None for MISSING: a run leaves such a video out.
+const PROBLEM_REASONS = Object.freeze({
+  [PROBLEM.INCOMPLETE]: 'Youtarr could not find all of its files.',
+  [PROBLEM.UNREADABLE]: 'Youtarr could not read its folder.',
+  [PROBLEM.COLLISION]: 'Another file is already at its new place.',
+  [PROBLEM.NO_NAME]: 'Youtarr could not work out its file name.',
+  [PROBLEM.NO_DATE]: 'It has no upload or download date to number it by.',
+  [PROBLEM.UNSAFE_NAME]: 'Its name would leave the downloads folder.',
 });
 
 // Notes on a video that moves.
@@ -52,6 +68,7 @@ module.exports = Object.freeze({
   CHANNEL_KINDS,
   RUN_STATUS,
   PROBLEM,
+  PROBLEM_REASONS,
   FLAG,
   PREVIEW_ITEM_LIMIT,
   MAX_STORED_FAILURES,

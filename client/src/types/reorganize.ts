@@ -23,7 +23,7 @@ export type ReorganizeChange =
 
 export type ReorganizeKind = ReorganizeChange['kind'];
 
-export type ReorganizeProblemKind = 'missing' | 'collision' | 'no-name' | 'no-date' | 'unsafe-name';
+export type ReorganizeProblemKind = 'missing' | 'incomplete' | 'unreadable' | 'collision' | 'no-name' | 'no-date' | 'unsafe-name';
 
 /**
  * to-show: into one of the channel's title shows; upload-date-only: numbered from its upload day only;

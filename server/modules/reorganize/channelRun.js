@@ -38,7 +38,9 @@ const { isInside, pathsInDownloads, statFile } = require('./planFiles');
 const { moveVideo } = require('./videoMover');
 const { relocateDirectory, rebaseRows } = require('./relocate');
 const { finishFiles } = require('./followUp');
-const { KIND_CHANNEL, KIND_TITLE_SHOWS, PREVIEW_ITEM_LIMIT } = require('./constants');
+const {
+  KIND_CHANNEL, KIND_TITLE_SHOWS, PREVIEW_ITEM_LIMIT, PROBLEM, PROBLEM_REASONS,
+} = require('./constants');
 
 const PLEX_SERVER_TYPE = 'plex';
 const RESTORES_PUSH = 'push';
@@ -339,6 +341,20 @@ function wholeMoveFolders(saved, { from = null, showFrom = null }) {
   return { layout: to.layout, channelFolders: filled ? [filled] : [], leftFolders: left ? [left] : [] };
 }
 
+// The videos a plan cannot move (a problem and no item), each once with its
+// first problem. They count as not moved, so the run never reads complete
+// over them and Retry stays reachable. Not a video none of whose files is
+// left: a Retry has nothing to move, and the next rescan marks it missing.
+function unmovableOf(plan) {
+  const planned = new Set(plan.items.map((item) => item.videoId));
+  const unmovable = new Map();
+  for (const problem of plan.problems) {
+    if (problem.problem === PROBLEM.MISSING || planned.has(problem.videoId) || unmovable.has(problem.videoId)) continue;
+    unmovable.set(problem.videoId, problem);
+  }
+  return [...unmovable.values()];
+}
+
 async function releaseUnmoved(runId, heldIds, movedIds) {
   const unmoved = heldIds.filter((videoId) => !movedIds.has(videoId));
   if (unmoved.length === 0) return;
@@ -433,10 +449,12 @@ async function runChannel({
   // rows followed (moved), `unrebased` until then (failed: Retry finishes them).
   let relocated = [];
   let unrebased = [];
+  // Those that moved with the folder and that the plan then cannot finish (failed).
+  let stuck = [];
   // Whether the counts cover the whole plan, or only what came before it.
   let planned = false;
   const sofar = () => {
-    const folderVideos = [...relocated, ...unrebased];
+    const folderVideos = [...relocated, ...unrebased, ...stuck];
     return {
       counted: [...folderVideos.map((video) => video.id), ...attemptedIds],
       planned,
@@ -469,9 +487,21 @@ async function runChannel({
     }
     const { items } = plan;
     const notRelocated = new Set([...items.map((item) => item.videoId), ...plan.problems.map((problem) => problem.videoId)]);
-    notRelocated.forEach((videoId) => movedIds.delete(videoId));
+    const unmovable = unmovableOf(plan);
+    const unmovableIds = new Set(unmovable.map((problem) => problem.videoId));
+    stuck = relocated.filter((video) => unmovableIds.has(video.id));
     relocated = relocated.filter((video) => !notRelocated.has(video.id));
-    Object.assign(counts, { total: relocated.length + items.length, moved: relocated.length, failed: 0 });
+    // A stuck video's files did move with the folder: its hold stays.
+    notRelocated.forEach((videoId) => {
+      if (!unmovableIds.has(videoId)) movedIds.delete(videoId);
+    });
+    for (const { youtubeId, title, problem } of unmovable) {
+      failures.push({ youtubeId, title: title || null, reason: PROBLEM_REASONS[problem] });
+      logger.warn({ runId: run.id, youtubeId, problem }, 'A video cannot move');
+    }
+    Object.assign(counts, {
+      total: relocated.length + items.length + unmovable.length, moved: relocated.length, failed: unmovable.length,
+    });
     planned = true;
     await onProgress({ ...counts });
 
@@ -494,8 +524,10 @@ async function runChannel({
 
     // With nothing left, the folders of the whole move are finished too: an
     // earlier run or the part before a restart may have moved the rest.
+    // A title show move saved its show and season names already, so their NFO
+    // files are written whatever did not move.
     const nothingLeft = counts.failed === 0;
-    if (movedItems.length > 0 || nothingLeft) {
+    if (movedItems.length > 0 || nothingLeft || run.kind === KIND_TITLE_SHOWS) {
       try {
         await finishFiles({
           items: movedItems,
@@ -542,23 +574,29 @@ async function movedByChannelMove(run, channelId) {
 /**
  * The videos of a channel still to move to where its saved settings say they
  * belong (Videos.id): the plan's items, or every downloaded video of the
- * channel when the plan cannot be made or the channel's row is gone.
+ * channel when the plan cannot be made or the channel's row is gone. The
+ * videos the plan cannot move are left too, but named apart: where their
+ * files are is not known, so their watch state holds are not released.
  * @param {string} channelId
  * @param {Object} [options]
  * @param {function(Object): Promise<Object|null>} [options.titlesOf] - titleRun.titlesOf
- * @returns {Promise<{videoIds: number[], fromPlan: boolean}>} fromPlan false for the fallback
+ * @returns {Promise<{videoIds: number[], unmovableIds: number[], fromPlan: boolean}>} fromPlan false for the fallback
  */
 async function videosLeftToMove(channelId, { titlesOf = noTitles } = {}) {
   const channel = await Channel.findOne({ where: { channel_id: channelId } });
   if (channel) {
     try {
-      const { items } = await planWithTitles({ channel, subFolder: channel.sub_folder, titlesOf });
-      return { videoIds: items.map((item) => item.videoId), fromPlan: true };
+      const plan = await planWithTitles({ channel, subFolder: channel.sub_folder, titlesOf });
+      return {
+        videoIds: plan.items.map((item) => item.videoId),
+        unmovableIds: unmovableOf(plan).map((problem) => problem.videoId),
+        fromPlan: true,
+      };
     } catch (err) {
       logger.warn({ err, channelId }, 'Could not plan a channel\'s move; counting all of its downloaded videos');
     }
   }
-  return { videoIds: (await scopeOf(channelId)).map((video) => video.id), fromPlan: false };
+  return { videoIds: (await scopeOf(channelId)).map((video) => video.id), unmovableIds: [], fromPlan: false };
 }
 
 module.exports = {

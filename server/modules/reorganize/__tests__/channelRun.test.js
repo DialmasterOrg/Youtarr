@@ -93,6 +93,10 @@ describe('reorganize channelRun', () => {
     };
   }
 
+  function problem(n, kind, overrides = {}) {
+    return { videoId: n, youtubeId: id(n), title: `Video ${n}`, problem: kind, detail: null, ...overrides };
+  }
+
   function rowOf(n, dir) {
     return { id: n, youtubeId: id(n), filePath: path.join(dir, `Video ${n} [${id(n)}].mp4`), audioFilePath: null };
   }
@@ -428,6 +432,40 @@ describe('reorganize channelRun', () => {
       expect(followUp.finishFiles.mock.calls[1][0]).not.toHaveProperty('allTitleShows');
     });
 
+    describe('a title show run that leaves a video behind without moving any', () => {
+      const unreadable = { videoId: 2, youtubeId: id(2), title: 'Video 2', problem: 'unreadable', detail: null };
+
+      test.each([
+        ['one the plan cannot move', () => channelPlan.planChannel.mockResolvedValue(plan([], { problems: [unreadable] }))],
+        ['one that fails to move', () => {
+          channelPlan.planChannel.mockResolvedValue(plan([item(2)]));
+          videoMover.moveVideo.mockRejectedValue(Object.assign(new Error('Retry in a minute.'), { filesMoved: false }));
+        }],
+      ])('still writes the saved show and season names, and cleans no folder: %s', async (label, arrange) => {
+        channelRow.sub_folder = 'TV';
+        arrange();
+
+        const result = await channelRun.runChannel({ run, channel: channelRow, titlesOf });
+
+        expect(result).toEqual(expect.objectContaining({ moved: 0, failed: 1 }));
+        expect(followUp.finishFiles).toHaveBeenCalledWith(expect.objectContaining({
+          items: [], allTitleShows: true, wholeMove: null,
+        }));
+      });
+    });
+
+    test('a channel run that leaves every video behind finishes no files', async () => {
+      channelRow.sub_folder = 'TV';
+      const channelRunRow = await runStore.createRun({ kind: 'channel', scope: 'UC1', detail: { label: 'Chan' } });
+      channelPlan.planChannel.mockResolvedValue(plan([], {
+        problems: [{ videoId: 2, youtubeId: id(2), title: 'Video 2', problem: 'unreadable', detail: null }],
+      }));
+
+      await channelRun.runChannel({ run: channelRunRow, channel: channelRow, titlesOf });
+
+      expect(followUp.finishFiles).not.toHaveBeenCalled();
+    });
+
     test('title rows that cannot be planned stop the run before anything moves', async () => {
       channelRow.sub_folder = 'TV';
       titlesOf.mockRejectedValue(new Error('python: /usr/src/app/server/utils/title-filter-regex.py crashed'));
@@ -451,7 +489,7 @@ describe('reorganize channelRun', () => {
     test('the videos left to move are counted with the title rows', async () => {
       channelRow.sub_folder = 'TV';
 
-      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [1], fromPlan: true });
+      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [1], unmovableIds: [], fromPlan: true });
       expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'TV', titles });
     });
 
@@ -510,7 +548,7 @@ describe('reorganize channelRun', () => {
       titlesOf.mockRejectedValue(new Error('python failed'));
       channelPlan.scopeOf.mockResolvedValue([rowOf(4, root)]);
 
-      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [4], fromPlan: false });
+      expect(await channelRun.videosLeftToMove('UC1', { titlesOf })).toEqual({ videoIds: [4], unmovableIds: [], fromPlan: false });
     });
   });
 
@@ -730,6 +768,54 @@ describe('reorganize channelRun', () => {
       expect(followUp.finishFiles).toHaveBeenCalledWith(expect.objectContaining({ wholeMove: null }));
     });
 
+    describe('videos the plan cannot move', () => {
+      test.each([
+        ['unreadable', 'Youtarr could not read its folder.'],
+        ['incomplete', 'Youtarr could not find all of its files.'],
+        ['collision', 'Another file is already at its new place.'],
+        ['no-name', 'Youtarr could not work out its file name.'],
+        ['no-date', 'It has no upload or download date to number it by.'],
+        ['unsafe-name', 'Its name would leave the downloads folder.'],
+      ])('counts a video with the problem %s as not moved, with its reason', async (kind, reason) => {
+        channelPlan.planChannel.mockResolvedValue(plan([item(1)], { problems: [problem(2, kind)] }));
+
+        const result = await runIt();
+
+        expect(result).toEqual(expect.objectContaining({ total: 2, moved: 1, failed: 1, youtubeIds: [id(1)] }));
+        expect(result.failures).toEqual([{ youtubeId: id(2), title: 'Video 2', reason }]);
+      });
+
+      test('leaves out a video whose file is gone', async () => {
+        channelPlan.planChannel.mockResolvedValue(plan([item(1)], { problems: [problem(2, 'missing')] }));
+
+        expect(await runIt()).toEqual(expect.objectContaining({ total: 1, moved: 1, failed: 0, failures: [] }));
+      });
+
+      test('counts a video with several problems once', async () => {
+        channelPlan.planChannel.mockResolvedValue(plan([], { problems: [problem(2, 'collision'), problem(2, 'collision')] }));
+
+        const result = await runIt();
+
+        expect(result).toEqual(expect.objectContaining({ total: 1, moved: 0, failed: 1 }));
+        expect(result.failures).toHaveLength(1);
+      });
+
+      test('leaves the outcome of a video it does try to move to the move', async () => {
+        channelPlan.planChannel.mockResolvedValue(plan([item(1)], { problems: [problem(1, 'collision')] }));
+
+        expect(await runIt()).toEqual(expect.objectContaining({ total: 1, moved: 1, failed: 0, failures: [] }));
+      });
+
+      test('leaves the folders of the whole move alone', async () => {
+        await runStore.mergeDetail(run, { from: { layout: 'videos', libraryFolder: '' } });
+        channelPlan.planChannel.mockResolvedValue(plan([item(1)], { problems: [problem(2, 'unreadable')] }));
+
+        await runIt();
+
+        expect(followUp.finishFiles).toHaveBeenCalledWith(expect.objectContaining({ wholeMove: null }));
+      });
+    });
+
     test('a Videos channel gets no show in finishFiles', async () => {
       channelRow.sub_folder = 'Kids';
       const toVideos = item(1, { layout: 'videos', episode: null, newVideoPath: path.join(root, '__Kids', 'Chan', 'x.mp4') });
@@ -778,6 +864,28 @@ describe('reorganize channelRun', () => {
         expect(result).toEqual(expect.objectContaining({
           total: 3, moved: 3, failed: 0, youtubeIds: [id(3), id(1), id(2)], libraryFolders: expect.arrayContaining(['TV', 'TV2']),
         }));
+      });
+
+      test('a video that moved with the show folder but cannot be read there keeps its hold, is scanned for and counts as not moved', async () => {
+        channelPlan.planChannel.mockResolvedValue(plan([item(3)], {
+          to: { layout: 'tv', libraryFolder: 'TV2' }, problems: [problem(2, 'unreadable')],
+        }));
+
+        const result = await runIt();
+
+        expect(result).toEqual(expect.objectContaining({ total: 3, moved: 2, failed: 1 }));
+        expect(result.youtubeIds).toEqual(expect.arrayContaining([id(1), id(2), id(3)]));
+        expect(watchStatusHolds.releaseUnmovedHolds).not.toHaveBeenCalled();
+      });
+
+      test('a video gone from the moved show folder has its hold released', async () => {
+        channelPlan.planChannel.mockResolvedValue(plan([item(3)], {
+          to: { layout: 'tv', libraryFolder: 'TV2' }, problems: [problem(2, 'missing')],
+        }));
+
+        await runIt();
+
+        expect(watchStatusHolds.releaseUnmovedHolds).toHaveBeenCalledWith({ runId: run.id, videoIds: [2] });
       });
 
       test('a retry whose old show folder is already gone does not move it again', async () => {
@@ -1014,22 +1122,30 @@ describe('reorganize channelRun', () => {
       channelRow.sub_folder = 'TV';
       channelPlan.planChannel.mockResolvedValue(plan([item(1), item(2)]));
 
-      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [1, 2], fromPlan: true });
+      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [1, 2], unmovableIds: [], fromPlan: true });
       expect(channelPlan.planChannel).toHaveBeenCalledWith({ channel: channelRow, subFolder: 'TV' });
+    });
+
+    test('names the videos the plan cannot move apart, without those whose file is gone', async () => {
+      channelPlan.planChannel.mockResolvedValue(plan([item(1)], {
+        problems: [problem(1, 'collision'), problem(2, 'unreadable'), problem(3, 'missing')],
+      }));
+
+      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [1], unmovableIds: [2], fromPlan: true });
     });
 
     test('the channel\'s downloaded videos when the plan cannot be made', async () => {
       channelPlan.planChannel.mockRejectedValue(new Error('unreadable'));
       channelPlan.scopeOf.mockResolvedValue([rowOf(4, root), rowOf(5, root)]);
 
-      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [4, 5], fromPlan: false });
+      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [4, 5], unmovableIds: [], fromPlan: false });
     });
 
     test('the channel\'s downloaded videos when its row is gone', async () => {
       Channel.findOne.mockResolvedValue(null);
       channelPlan.scopeOf.mockResolvedValue([rowOf(4, root)]);
 
-      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [4], fromPlan: false });
+      expect(await channelRun.videosLeftToMove('UC1')).toEqual({ videoIds: [4], unmovableIds: [], fromPlan: false });
       expect(channelPlan.planChannel).not.toHaveBeenCalled();
     });
   });

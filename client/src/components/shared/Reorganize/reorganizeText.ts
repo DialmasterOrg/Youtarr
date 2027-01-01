@@ -35,6 +35,8 @@ export function moreLine(count: number): string {
 
 const PROBLEM_REASONS: Record<Exclude<ReorganizeProblemKind, 'collision'>, string> = {
   missing: 'Its file is not where Youtarr recorded it.',
+  incomplete: 'Youtarr could not find all of its files.',
+  unreadable: 'Youtarr could not read its folder.',
   'no-name': 'Youtarr could not work out its file name.',
   'no-date': 'It has no upload or download date to number it by.',
   'unsafe-name': 'Its name would leave the downloads folder.',

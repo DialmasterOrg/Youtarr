@@ -619,7 +619,8 @@ class ReorganizeRunner {
   }
 
   // The videos a run left to move: { videoIds, fromPlan } (fromPlan false
-  // when a channel's plan could not be made); null when they cannot be read.
+  // when a channel's plan could not be made), for a channel also unmovableIds
+  // (see videosLeftToMove); null when they cannot be read.
   // A main folder run's videos whose files verifiably moved are not left.
   async _videosLeft(run, job) {
     try {
@@ -642,7 +643,7 @@ class ReorganizeRunner {
       if ((job ? job.kind : run.kind) === KIND_MAIN_FOLDER) return await mainFolderRun.unitsLeftInMainFolder();
       const left = known || await channelRun.videosLeftToMove(run.scope, { titlesOf: storedTitlesOf });
       const already = new Set(counted);
-      const remaining = left.videoIds.filter((videoId) => !already.has(videoId)).length;
+      const remaining = [...left.videoIds, ...left.unmovableIds].filter((videoId) => !already.has(videoId)).length;
       return remaining === 0 && !left.fromPlan ? 1 : remaining;
     } catch (err) {
       logger.warn({ err, runId: run.id }, 'Could not count what a move left behind');
