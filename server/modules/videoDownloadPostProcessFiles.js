@@ -979,7 +979,11 @@ async function refuseUnavailableDestination(libraryBlock, id, dest) {
         } catch (err) {
           logger.warn({ err, videoDirectory }, '[Post-Process] Subtitle pruning failed; keeping every subtitle file');
         }
-        await episodePlacement.moveEpisodeFiles({ sourceDir: videoDirectory, youtubeId: id, seasonDir, stem });
+        const newVideoPath = isAudioFile ? companionVideoPath : videoPath;
+        await episodePlacement.moveEpisodeFiles({
+          sourceDir: videoDirectory, youtubeId: id, seasonDir, stem,
+          mediaFile: parsedPath.base, videoFile: newVideoPath && path.basename(newVideoPath),
+        });
         if (tempPathManager.isTempPath(videoPath)) {
           await cleanupEmptyParents(videoDirectory, tempPathManager.getTempBasePath());
         }

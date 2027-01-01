@@ -53,6 +53,7 @@ A `__name` folder has a layout, Videos or TV shows. The downloads root is the "m
 - Episode numbers are never upserted: MySQL's ON DUPLICATE KEY UPDATE also fires on the episode key and would overwrite the video holding that number.
 - TV is video-only: a saved MP3 type is refused, and a download-time MP3 type is downgraded for a video that will be an episode.
 - Episode files are replaced through a `.part` staging file and a rename: fs-extra's overwrite removes the destination before a cross-device copy; a failed rename moves the staged file back to its source.
+- An episode's earlier files are removed only once a new video file is in place: an MP3-only download keeps the earlier video, which its row still names, and a missing or empty download fails before touching the season folder.
 - MP4 tags never carry the season or episode atoms: AtomicParsley keeps 16 bits and ffprobe reads 8.
 - A TV folder's own directory is never removed by the orphan sweep or the post-delete cleanup: a media server library points at it.
 - Show folder cleanup keeps a show folder that present videos are on record in, like channel folders: the wrong-mount checks read the first folder under a library folder as the channel folder.

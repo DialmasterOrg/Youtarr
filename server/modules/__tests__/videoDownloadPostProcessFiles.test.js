@@ -3004,6 +3004,7 @@ describe('videoDownloadPostProcessFiles', () => {
         expect(mockEpisodePlacement.planEpisode).toHaveBeenCalledWith(expect.objectContaining({ libraryFolder: 'TV Shows' }));
         expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith({
           sourceDir: tempVideoDir, youtubeId: 'abc123', seasonDir, stem,
+          mediaFile: 'Video Title [abc123].mp4', videoFile: 'Video Title [abc123].mp4',
         });
         expect(fs.move).not.toHaveBeenCalled();
       });
@@ -3043,6 +3044,7 @@ describe('videoDownloadPostProcessFiles', () => {
 
         expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith({
           sourceDir: tempVideoDir, youtubeId: 'abc123', seasonDir, stem,
+          mediaFile: 'Video Title [abc123].mp4', videoFile: 'Video Title [abc123].mp4',
         });
         expect(fs.move).not.toHaveBeenCalled();
         expect(process.exit).not.toHaveBeenCalled();
@@ -3256,6 +3258,9 @@ describe('videoDownloadPostProcessFiles', () => {
           await loadModule();
           await settleAsync();
 
+          expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith(
+            expect.objectContaining({ mediaFile: 'Video Title [abc123].mp3', videoFile: null })
+          );
           expect(savedInfo()._actual_audio_filepath).toBe(episodeAudioPath);
           expect(logger.warn).toHaveBeenCalledWith(
             expect.objectContaining({ id: 'abc123', seasonDir }),
@@ -3269,6 +3274,9 @@ describe('videoDownloadPostProcessFiles', () => {
           await loadModule();
           await settleAsync();
 
+          expect(mockEpisodePlacement.moveEpisodeFiles).toHaveBeenCalledWith(
+            expect.objectContaining({ mediaFile: 'Video Title [abc123].mp3', videoFile: 'Video Title [abc123].mp4' })
+          );
           expect(savedInfo()._actual_video_filepath).toBe(episodePath);
           expect(argAfter(getAtomicParsleyArgs(companionVideoPath), '--stik')).toBe('TV Show');
           expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('MP3-only'));

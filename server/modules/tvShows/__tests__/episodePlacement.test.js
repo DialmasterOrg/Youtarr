@@ -479,13 +479,18 @@ describe('episodePlacement', () => {
     });
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+    const moveParams = (overrides = {}) => ({
+      sourceDir: source, youtubeId: ID, seasonDir, stem: STEM,
+      mediaFile: `MR - Big Build [${ID}].mp4`, videoFile: `MR - Big Build [${ID}].mp4`, ...overrides,
+    });
+
     it('moves the video and its sidecars into the season folder under the stem', async () => {
-      await episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM });
+      await episodePlacement.moveEpisodeFiles(moveParams());
       expect(fs.readdirSync(seasonDir).sort()).toEqual([`${STEM}.jpg`, `${STEM}.mp4`]);
     });
 
     it('leaves other videos in the source folder', async () => {
-      await episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM });
+      await episodePlacement.moveEpisodeFiles(moveParams());
       expect(fs.readdirSync(source)).toEqual(['MR - Other [zzzzzzzzzzz].mp4']);
     });
 
@@ -503,7 +508,7 @@ describe('episodePlacement', () => {
         throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
       });
       try {
-        await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+        await expect(episodePlacement.moveEpisodeFiles(moveParams()))
           .rejects.toThrow('no space left on device');
         expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
         expect(fs.readdirSync(seasonDir).filter((name) => name.endsWith('.part'))).toEqual([]);
@@ -533,7 +538,7 @@ describe('episodePlacement', () => {
         const spy = failThird();
         episodePlacement = require('../episodePlacement');
         try {
-          await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+          await expect(episodePlacement.moveEpisodeFiles(moveParams()))
             .rejects.toMatchObject({ code: 'EACCES' });
           expect(fs.readdirSync(source).sort()).toEqual([
             `MR - Big Build [${ID}].jpg`, `MR - Big Build [${ID}].mp4`, `MR - Big Build [${ID}].srt`, 'MR - Other [zzzzzzzzzzz].mp4',
@@ -550,7 +555,7 @@ describe('episodePlacement', () => {
         const spy = failThird();
         episodePlacement = require('../episodePlacement');
         try {
-          await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+          await expect(episodePlacement.moveEpisodeFiles(moveParams()))
             .rejects.toMatchObject({ code: 'EACCES' });
           expect(fs.readFileSync(path.join(seasonDir, `${STEM}.jpg`), 'utf8')).toBe(`MR - Big Build [${ID}].jpg`);
           expect(fs.readdirSync(seasonDir)).toEqual([`${STEM}.jpg`]);
@@ -565,7 +570,7 @@ describe('episodePlacement', () => {
       fs.mkdirSync(seasonDir, { recursive: true });
       fs.writeFileSync(path.join(seasonDir, `${STEM}.webm`), 'old');
       fs.writeFileSync(path.join(seasonDir, `${STEM}.mp4`), 'old');
-      await episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM });
+      await episodePlacement.moveEpisodeFiles(moveParams());
       expect(fs.readdirSync(seasonDir).sort()).toEqual([`${STEM}.jpg`, `${STEM}.mp4`]);
       expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe(`MR - Big Build [${ID}].mp4`);
     });
@@ -576,9 +581,76 @@ describe('episodePlacement', () => {
       fs.rmSync(path.join(source, `MR - Big Build [${ID}].mp4`));
       fs.rmSync(path.join(source, `MR - Big Build [${ID}].jpg`));
 
-      await expect(episodePlacement.moveEpisodeFiles({ sourceDir: source, youtubeId: ID, seasonDir, stem: STEM }))
+      await expect(episodePlacement.moveEpisodeFiles(moveParams()))
         .rejects.toThrow(`No files of video ${ID} were found in ${source}`);
       expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+    });
+
+    it('rejects and keeps the earlier episode files when only sidecars of the video were downloaded', async () => {
+      fs.mkdirSync(seasonDir, { recursive: true });
+      fs.writeFileSync(path.join(seasonDir, `${STEM}.mp4`), 'old');
+      fs.rmSync(path.join(source, `MR - Big Build [${ID}].mp4`));
+
+      await expect(episodePlacement.moveEpisodeFiles(moveParams())).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(fs.readdirSync(seasonDir)).toEqual([`${STEM}.mp4`]);
+      expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+    });
+
+    it('rejects and keeps the earlier episode files when the downloaded video is empty', async () => {
+      fs.mkdirSync(seasonDir, { recursive: true });
+      fs.writeFileSync(path.join(seasonDir, `${STEM}.mp4`), 'old');
+      fs.writeFileSync(path.join(source, `MR - Big Build [${ID}].mp4`), '');
+
+      await expect(episodePlacement.moveEpisodeFiles(moveParams()))
+        .rejects.toThrow(`MR - Big Build [${ID}].mp4 is empty or not a file`);
+      expect(fs.readdirSync(seasonDir)).toEqual([`${STEM}.mp4`]);
+      expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+    });
+
+    describe('when an MP3 is downloaded over an earlier video', () => {
+      const mp3 = `MR - Big Build [${ID}].mp3`;
+      const mp4 = `MR - Big Build [${ID}].mp4`;
+
+      beforeEach(() => {
+        fs.mkdirSync(seasonDir, { recursive: true });
+        fs.writeFileSync(path.join(seasonDir, `${STEM}.mp4`), 'old');
+        fs.writeFileSync(path.join(seasonDir, `${STEM}.en.srt`), 'old subs');
+        fs.writeFileSync(path.join(source, mp3), 'audio');
+      });
+
+      it('keeps the earlier video and its subtitles when the download has no video', async () => {
+        fs.rmSync(path.join(source, mp4));
+
+        await episodePlacement.moveEpisodeFiles(moveParams({ mediaFile: mp3, videoFile: null }));
+        expect(fs.readdirSync(seasonDir).sort()).toEqual([`${STEM}.en.srt`, `${STEM}.jpg`, `${STEM}.mp3`, `${STEM}.mp4`]);
+        expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+      });
+
+      it.each([
+        ['macOS metadata file', `._MR - Big Build [${ID}].mp4`],
+        ['yt-dlp temp file', `MR - Big Build [${ID}].temp.mp4`],
+      ])('keeps the earlier video when a %s is the only other .mp4', async (_label, strayFile) => {
+        fs.rmSync(path.join(source, mp4));
+        fs.writeFileSync(path.join(source, strayFile), 'stray');
+
+        await episodePlacement.moveEpisodeFiles(moveParams({ mediaFile: mp3, videoFile: null }));
+        expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+      });
+
+      it('rejects and keeps the earlier episode files when the video beside the MP3 is empty', async () => {
+        fs.writeFileSync(path.join(source, mp4), '');
+
+        await expect(episodePlacement.moveEpisodeFiles(moveParams({ mediaFile: mp3 })))
+          .rejects.toThrow(`${mp4} is empty or not a file`);
+        expect(fs.readdirSync(seasonDir).sort()).toEqual([`${STEM}.en.srt`, `${STEM}.mp4`]);
+        expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe('old');
+      });
+
+      it('replaces the earlier files when a new video is beside the MP3', async () => {
+        await episodePlacement.moveEpisodeFiles(moveParams({ mediaFile: mp3 }));
+        expect(fs.readdirSync(seasonDir).sort()).toEqual([`${STEM}.jpg`, `${STEM}.mp3`, `${STEM}.mp4`]);
+        expect(fs.readFileSync(path.join(seasonDir, `${STEM}.mp4`), 'utf8')).toBe(mp4);
+      });
     });
   });
 });

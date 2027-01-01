@@ -129,18 +129,34 @@ async function moveBack(placed, youtubeId) {
  * copy survives a transfer that fails. Only after every move succeeds are the
  * video's other files in the season folder removed: a re-download in another
  * container (.webm) would otherwise become a second version of the episode on
- * Plex and Jellyfin 12. With no file of the video in sourceDir it throws and
- * removes nothing: nothing would replace the earlier files. When a move fails,
+ * Plex and Jellyfin 12. Without a videoFile (an MP3-only download) they stay:
+ * nothing replaces the earlier video, whatever other .mp4 (a macOS ._ file, a
+ * yt-dlp .temp file) came along. With mediaFile or videoFile missing or empty
+ * it throws before it touches the season folder. When a move fails,
  * the files this call placed at a name that was free are moved back to
  * sourceDir (a file that replaced an earlier copy stays) and the error is
  * rethrown.
  *
+ * @param {Object} params
+ * @param {string} params.sourceDir
+ * @param {string} params.youtubeId
+ * @param {string} params.seasonDir
+ * @param {string} params.stem
+ * @param {string} params.mediaFile - Name in sourceDir of the downloaded video or audio file
+ * @param {string|null} params.videoFile - Name in sourceDir of the downloaded video (mediaFile itself,
+ *   or the video beside an MP3), null for an MP3-only download
  * @returns {Promise<string[]>} The moved files' new names
  */
-async function moveEpisodeFiles({ sourceDir, youtubeId, seasonDir, stem }) {
+async function moveEpisodeFiles({ sourceDir, youtubeId, seasonDir, stem, mediaFile, videoFile }) {
   const sources = (await fs.promises.readdir(sourceDir)).filter((file) => isFileForVideo(file, youtubeId));
   if (sources.length === 0) {
     throw new Error(`No files of video ${youtubeId} were found in ${sourceDir}`);
+  }
+  for (const file of [mediaFile, videoFile].filter(Boolean)) {
+    const stats = await fs.promises.stat(path.join(sourceDir, file));
+    if (!stats.isFile() || stats.size === 0) {
+      throw new Error(`The downloaded file ${file} is empty or not a file`);
+    }
   }
   await ensureDirWithRetries(seasonDir, MOVE_RETRY_OPTIONS);
 
@@ -160,6 +176,8 @@ async function moveEpisodeFiles({ sourceDir, youtubeId, seasonDir, stem }) {
     await moveBack(placedNew, youtubeId);
     throw err;
   }
+
+  if (!videoFile || !moved.includes(episodeFileName(videoFile, youtubeId, stem))) return moved;
 
   const movedNames = new Set(moved);
   const leftovers = (await fs.promises.readdir(seasonDir))
