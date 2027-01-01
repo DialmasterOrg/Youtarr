@@ -290,6 +290,47 @@ describe('DownloadProgress', () => {
     expect(screen.queryByText(/Last checked/)).not.toBeInTheDocument();
   });
 
+  test('formats the summary time using the browser locale without forcing a 12-hour clock', async () => {
+    const localeSpy = jest
+      .spyOn(Date.prototype, 'toLocaleString')
+      .mockImplementation(function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+        return new Intl.DateTimeFormat(locales ?? 'fr-FR', options).format(this);
+      });
+    try {
+      renderWithContext(
+        <DownloadProgress
+          downloadProgressRef={mockDownloadProgressRef}
+          downloadInitiatedRef={mockDownloadInitiatedRef}
+          jobs={[]}
+          token="test-token"
+        />
+      );
+
+      const completedAt = '2024-01-15T21:30:00Z';
+      const processCallback = getProcessCallback();
+      await act(async () => {
+        processCallback({
+          finalSummary: {
+            totalDownloaded: 5,
+            totalSkipped: 0,
+            jobType: 'Channel Downloads',
+            completedAt,
+          },
+        });
+      });
+
+      const expectedTime = new Intl.DateTimeFormat('fr-FR', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(completedAt));
+      expect(await screen.findByText(`Channel update • ${expectedTime}`)).toBeInTheDocument();
+    } finally {
+      localeSpy.mockRestore();
+    }
+  });
+
   describe('jobs that found nothing new', () => {
     const showSummary = async (payload: Record<string, unknown>) => {
       renderWithContext(
