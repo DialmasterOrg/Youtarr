@@ -125,18 +125,16 @@ class YtdlpCommandBuilder {
       break;
 
     case 'av1':
-      // Prefer AV1 (YouTube serves AV1 in MP4 up to 4K, so keep the MP4
-      // constraint), fallback to any codec at preferred resolution, then best
-      videoFormat = `bestvideo[height<=${res}][ext=mp4][vcodec^=av01]+${audioFmt}/bestvideo[height<=${res}][ext=mp4]+${audioFmt}/${fallbackMp4}/${ultimateFallback}`;
-      break;
-
     case 'default':
     default: {
-      // At 1080p and below, H.264 MP4 is available on YouTube so we keep the
-      // [ext=mp4] constraint for maximum Plex client compatibility (direct-play
-      // on Apple TV HD, older Rokus, iOS, etc.). Above 1080p, YouTube only
-      // serves VP9/AV1, so we drop the constraint and rely on
-      // --merge-output-format mp4 to keep the output container MP4.
+      // Both default and AV1 use the broadest selector: at or below 1080p,
+      // H.264 MP4 is available on YouTube so we keep the [ext=mp4] constraint
+      // for maximum Plex client compatibility (direct-play on Apple TV HD,
+      // older Rokus, iOS, etc.). Above 1080p, YouTube only serves VP9/AV1,
+      // so we drop the constraint and rely on --merge-output-format mp4 to
+      // keep the output container MP4. AV1 is preferred via the sort args
+      // instead of a format filter so a missing AV1 stream falls back to
+      // VP9 at the same resolution rather than dropping to 1080p H.264.
       const primarySelector = this.resolutionRequiresNonMp4Source(res)
         ? `bestvideo[height<=${res}]+${audioFmt}`
         : `bestvideo[height<=${res}][ext=mp4]+${audioFmt}`;
@@ -155,13 +153,15 @@ class YtdlpCommandBuilder {
    * yt-dlp's default sort ranks av01 above avc1, so bestvideo picks AV1. That
    * hits the h265 selector too, since YouTube rarely has HEVC and it falls
    * through to plain [ext=mp4]. Sort on resolution first and codec second so
-   * the requested resolution still wins and AVC is only preferred between
-   * formats of equal resolution. Sorting on codec alone would pick 1080p AVC
-   * over 2160p AV1.
+   * the requested resolution still wins and the preferred codec (AVC, or AV01
+   * when AV1 is selected) is only preferred between formats of equal
+   * resolution. Sorting on codec alone would pick 1080p AVC over 2160p AV1.
+   * @param {string} videoCodec - Video codec preference ('h264', 'h265', 'av1', 'default')
    * @returns {string[]} - Array of yt-dlp args
    */
-  static buildFormatSortArgs() {
-    return ['-S', 'res,vcodec:avc'];
+  static buildFormatSortArgs(videoCodec = 'default') {
+    const codec = videoCodec === 'av1' ? 'av01' : 'avc';
+    return ['-S', `res,vcodec:${codec}`];
   }
 
   // Build Sponsorblock args based on configuration
@@ -669,7 +669,7 @@ class YtdlpCommandBuilder {
       // Clean @ prefix from uploader_id when it's used as fallback
       '--replace-in-metadata', 'uploader_id', '^@', '',
       '-f', this.buildFormatString(res, videoCodec, audioFormat),
-      ...(audioFormat === 'mp3_only' ? [] : this.buildFormatSortArgs()),
+      ...(audioFormat === 'mp3_only' ? [] : this.buildFormatSortArgs(videoCodec)),
       // Only force MP4 remux when sources might be webm (1440p+).
       // At <=1080p the format selector already picks MP4 sources.
       ...(this.resolutionRequiresNonMp4Source(res) ? ['--merge-output-format', 'mp4'] : []),
