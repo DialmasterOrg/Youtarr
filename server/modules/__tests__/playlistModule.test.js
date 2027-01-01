@@ -140,6 +140,19 @@ describe('playlistModule', () => {
       });
     });
 
+    test('rejects a page that lists playlists instead of videos', async () => {
+      ytdlpProcess.spawnYtDlp.mockImplementation((args) => completedChild({
+        id: 'UCabc123',
+        title: 'Some Channel - Playlists',
+        entries: args[args.indexOf('--playlist-items') + 1] === '0'
+          ? []
+          : [{ _type: 'url', ie_key: 'YoutubeTab', url: 'https://www.youtube.com/playlist?list=PLabc123' }],
+      }));
+
+      await expect(playlistModule.getPlaylistInfo('https://www.youtube.com/@SomeChannel/playlists'))
+        .rejects.toThrow('NOT_A_VIDEO_PLAYLIST');
+    });
+
     test('rejects a non-YouTube URL without starting yt-dlp', async () => {
       for (const url of ['http://127.0.0.1:9911/probe', '127.0.0.1:9911/probe', '--exec=id', '']) {
         await expect(playlistModule.getPlaylistInfo(url)).rejects.toThrow('INVALID_PLAYLIST_URL');
@@ -194,7 +207,7 @@ describe('playlistModule', () => {
       await playlistModule.getPlaylistInfo('https://www.youtube.com/playlist?list=WL');
 
       const args = ytdlpProcess.spawnYtDlp.mock.calls[0][0];
-      expect(args).toEqual(expect.arrayContaining(['--cookies', '/config/cookies.user.txt', '--playlist-items', '0']));
+      expect(args).toEqual(expect.arrayContaining(['--cookies', '/config/cookies.user.txt', '--playlist-items', '1']));
       expect(args).not.toContain('--sleep-requests');
     });
 
