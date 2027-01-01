@@ -294,6 +294,10 @@ describe('GET /api/videos/:youtubeId/stream', () => {
     res.set = jest.fn(() => res);
     res.end = jest.fn(() => res);
     res.destroy = jest.fn();
+    res.on = jest.fn((event, handler) => {
+      if (event === 'close') res.closeHandler = handler;
+      return res;
+    });
     return res;
   };
 
@@ -580,6 +584,41 @@ describe('GET /api/videos/:youtubeId/stream', () => {
       })
     );
     expect(fs.createReadStream).toHaveBeenCalledWith('/data/channel/video [audio1].mp3');
+  });
+
+  test.each([
+    ['full-file', undefined, 5000],
+    ['ranged', 'bytes=0-999', 10000],
+  ])('destroys the read stream when the response closes during a %s response', async (_label, range, fileSize) => {
+    const videoMetadataModuleMock = {
+      getVideoStreamInfo: jest.fn().mockResolvedValue({
+        filePath: '/data/channel/video [aborted1].mp4',
+        contentType: 'video/mp4',
+        fileSize,
+      }),
+    };
+
+    const mockStream = {
+      on: jest.fn().mockReturnThis(),
+      pipe: jest.fn(),
+      destroy: jest.fn(),
+    };
+    fs.createReadStream.mockReturnValue(mockStream);
+
+    const handler = getHandler(videoMetadataModuleMock);
+    const req = {
+      params: { youtubeId: 'aborted1' },
+      query: {},
+      headers: range ? { range } : {},
+      log: loggerMock,
+    };
+    const res = createResponse();
+
+    await handler(req, res);
+    expect(res.closeHandler).toEqual(expect.any(Function));
+
+    res.closeHandler();
+    expect(mockStream.destroy).toHaveBeenCalledTimes(1);
   });
 
   test('queryTokenToHeader copies query token to header', () => {
