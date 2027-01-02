@@ -144,6 +144,16 @@ Youtarr must be running at the scheduled time; missed occurrences are not replay
   - `av1`: Best compression, requires AV1 decode on the playback device; falls back to the default codec at the preferred resolution when AV1 is unavailable
   - `default`: H.264 at 1080p and below, and usually VP9 without HDR above that, where YouTube has no H.264. H.264 files are noticeably larger than the AV1 equivalent at the same resolution, which is the cost of direct play on clients without AV1 decode. (VP9 is not a selectable value for this key.)
 
+### Preferred Audio Codec
+- **Config Key**: `audioCodec`
+- **Type**: `string`
+- **Default**: `"aac"`
+- **Options**: `"aac"`, `"opus"`
+- **Description**: Audio codec for the audio track muxed into downloaded videos. `"aac"` uses YouTube's AAC/M4A stream for maximum playback compatibility. `"opus"` prefers YouTube's Opus stream (better quality at a similar bitrate) and falls back to AAC when Opus is unavailable; the merged file stays in an MP4 container. The MP3 Download Type modes (`video_mp3`, `mp3_only`) still produce MP3 audio and are not affected by this setting.
+- **Compatibility**:
+  - `aac`: Plays on virtually every device
+  - `opus`: Better quality at a similar bitrate; requires a player that can decode Opus
+
 ### Default Subfolder
 - **Config Key**: `defaultSubfolder`
 - **Type**: `string`

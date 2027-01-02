@@ -92,37 +92,64 @@ class YtdlpCommandBuilder {
   }
 
   /**
-   * Build format string based on resolution, codec preference, and audio format
+   * Build audio selectors for a video download. AAC (m4a) is the compatibility
+   * default; Opus prefers YouTube's WebM Opus stream and falls back to AAC when
+   * no Opus audio is available.
+   * @param {string} audioCodec - Audio codec preference ('aac', 'opus')
+   * @returns {string[]} - Ordered audio format selectors
+   */
+  static buildAudioSelectors(audioCodec = 'aac') {
+    const aac = 'bestaudio[ext=m4a]';
+    if (audioCodec === 'opus') {
+      return ['bestaudio[acodec^=opus]', aac];
+    }
+    return [aac];
+  }
+
+  /**
+   * Build format string based on resolution, codec preferences, and audio format
    * @param {string} resolution - Video resolution (e.g., '1080', '720')
    * @param {string} videoCodec - Video codec preference ('h264', 'h265', 'av1', 'default')
    * @param {string|null} audioFormat - Audio format ('mp3_only' for audio-only, null for video)
+   * @param {string} audioCodec - Audio codec preference ('aac', 'opus')
    * @returns {string} - Format string for yt-dlp -f argument
    */
-  static buildFormatString(resolution, videoCodec = 'default', audioFormat = null) {
+  static buildFormatString(resolution, videoCodec = 'default', audioFormat = null, audioCodec = 'aac') {
     // For MP3-only mode, we just need best audio
     if (audioFormat === 'mp3_only') {
       return 'bestaudio[ext=m4a]/bestaudio/best';
     }
 
     const res = resolution || '1080';
-
-    // Base format components
-    const audioFmt = 'bestaudio[ext=m4a]';
+    const audioSelectors = this.buildAudioSelectors(audioCodec);
     const fallbackMp4 = 'best[ext=mp4]';
     const ultimateFallback = 'best';
 
-    let videoFormat;
+    const buildFormat = (videoSelectors) => {
+      const branches = [];
+      for (const videoSelector of videoSelectors) {
+        for (const audioSelector of audioSelectors) {
+          branches.push(`${videoSelector}+${audioSelector}`);
+        }
+      }
+      branches.push(fallbackMp4, ultimateFallback);
+      return branches.join('/');
+    };
 
     switch (videoCodec) {
     case 'h264':
       // Prefer H.264/AVC codec, fallback to any codec at preferred resolution, then fallback to best
-      videoFormat = `bestvideo[height<=${res}][ext=mp4][vcodec^=avc]+${audioFmt}/bestvideo[height<=${res}][ext=mp4]+${audioFmt}/${fallbackMp4}/${ultimateFallback}`;
-      break;
+      return buildFormat([
+        `bestvideo[height<=${res}][ext=mp4][vcodec^=avc]`,
+        `bestvideo[height<=${res}][ext=mp4]`,
+      ]);
 
     case 'h265':
       // Prefer H.265/HEVC codec, fallback to any codec at preferred resolution, then fallback to best
-      videoFormat = `bestvideo[height<=${res}][ext=mp4][vcodec^=hev]+${audioFmt}/bestvideo[height<=${res}][ext=mp4]+${audioFmt}/${fallbackMp4}/${ultimateFallback}`;
-      break;
+      return buildFormat([
+        `bestvideo[height<=${res}][ext=mp4][vcodec^=hev]`,
+        `bestvideo[height<=${res}][ext=mp4]`,
+      ]);
 
     case 'av1':
     case 'default':
@@ -136,14 +163,11 @@ class YtdlpCommandBuilder {
       // instead of a format filter so a missing AV1 stream falls back to
       // VP9 at the same resolution rather than dropping to 1080p H.264.
       const primarySelector = this.resolutionRequiresNonMp4Source(res)
-        ? `bestvideo[height<=${res}]+${audioFmt}`
-        : `bestvideo[height<=${res}][ext=mp4]+${audioFmt}`;
-      videoFormat = `${primarySelector}/${fallbackMp4}/${ultimateFallback}`;
-      break;
+        ? `bestvideo[height<=${res}]`
+        : `bestvideo[height<=${res}][ext=mp4]`;
+      return buildFormat([primarySelector]);
     }
     }
-
-    return videoFormat;
   }
 
   /**
@@ -646,6 +670,7 @@ class YtdlpCommandBuilder {
     const config = configModule.getConfig();
     const res = resolution || config.preferredResolution || '1080';
     const videoCodec = config.videoCodec || 'default';
+    const audioCodec = config.audioCodec || 'aac';
 
     const outputPath = this.buildOutputPath(subFolder, skipVideoFolder);
     const thumbnailPath = this.buildThumbnailPath(subFolder, skipVideoFolder);
@@ -668,11 +693,12 @@ class YtdlpCommandBuilder {
       '--output-na-placeholder', 'Unknown Channel',
       // Clean @ prefix from uploader_id when it's used as fallback
       '--replace-in-metadata', 'uploader_id', '^@', '',
-      '-f', this.buildFormatString(res, videoCodec, audioFormat),
+      '-f', this.buildFormatString(res, videoCodec, audioFormat, audioCodec),
       ...(audioFormat === 'mp3_only' ? [] : this.buildFormatSortArgs(videoCodec)),
-      // Only force MP4 remux when sources might be webm (1440p+).
-      // At <=1080p the format selector already picks MP4 sources.
-      ...(this.resolutionRequiresNonMp4Source(res) ? ['--merge-output-format', 'mp4'] : []),
+      // Force MP4 remux when video sources might be webm (1440p+) or Opus
+      // audio is selected (its source is webm, but the output stays MP4).
+      ...(this.resolutionRequiresNonMp4Source(res) ||
+        (audioCodec === 'opus' && audioFormat !== 'mp3_only') ? ['--merge-output-format', 'mp4'] : []),
       '--write-thumbnail',
       '--convert-thumbnails', 'jpg',
     ];
