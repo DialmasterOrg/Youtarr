@@ -1015,6 +1015,21 @@ describe('YtdlpCommandBuilder', () => {
       expect(result.slice(sortIndex, sortIndex + 2)).toEqual(['-S', 'res,vcodec:av01']);
     });
 
+    it('should combine av1 videoCodec with opus audioCodec at 2160p', () => {
+      mockConfig.videoCodec = 'av1';
+      mockConfig.audioCodec = 'opus';
+      const result = YtdlpCommandBuilder.getBaseCommandArgs('2160');
+      const formatIndex = result.indexOf('-f');
+      expect(result[formatIndex + 1]).toBe(
+        'bestvideo[height<=2160]+bestaudio[acodec^=opus]/bestvideo[height<=2160]+bestaudio[ext=m4a]/best[ext=mp4]/best'
+      );
+      const sortIndex = result.indexOf('-S');
+      expect(result.slice(sortIndex, sortIndex + 2)).toEqual(['-S', 'res,vcodec:av01']);
+      const mergeIndex = result.indexOf('--merge-output-format');
+      expect(mergeIndex).toBeGreaterThanOrEqual(0);
+      expect(result[mergeIndex + 1]).toBe('mp4');
+    });
+
     it('should use opus audioCodec and force MP4 merge at 1080p', () => {
       mockConfig.audioCodec = 'opus';
       const result = YtdlpCommandBuilder.getBaseCommandArgs();
