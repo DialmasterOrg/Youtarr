@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/DialmasterOrg/Youtarr/discussions
+    about: 'Join the GitHub Discussions for support and discussions.'
+  - name: Discord
+    url: https://discord.gg/68rvWnYMtD
+    about: 'Join the Discord server for real-time support and discussions.'
