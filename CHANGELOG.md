@@ -1,5 +1,30 @@
 # Changelog
 
+## [v1.98.0](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.98.0) - 2027-01-02
+
+### Features
+
+* add AV1 preferred video codec option ([6502f55](https://github.com/DialmasterOrg/Youtarr/commit/6502f55ee752bcc94b576bd7776ecb0a1e10b887))
+
+
+### Bug Fixes
+
+* clear security audit failures ([513ceba](https://github.com/DialmasterOrg/Youtarr/commit/513cebaf0fae19e71b30f8255942b48114372e62))
+* **activity:** respect locale and show job hours ([a18cdd6](https://github.com/DialmasterOrg/Youtarr/commit/a18cdd65d0fec39dd24bf33575583710d3490e92)), closes [#1113](https://github.com/DialmasterOrg/Youtarr/issues/1113)
+* **docs:** add missing db:create-migration npm script referenced in DATABASE.md ([6cf1ab0](https://github.com/DialmasterOrg/Youtarr/commit/6cf1ab089efe277b343d478707e1785d44c21ffb))
+* **stream:** destroy file stream when response closes ([b30f3ca](https://github.com/DialmasterOrg/Youtarr/commit/b30f3ca453ce4c09999e5ab056233d63847b407a))
+* clear security audit failures ([c7734e3](https://github.com/DialmasterOrg/Youtarr/commit/c7734e38ed823f7e56313444b372300c2f09d9e8))
+* keep resolution when AV1 is unavailable ([09965d5](https://github.com/DialmasterOrg/Youtarr/commit/09965d5014697770ea8f76418d1ac4f46e15f16c))
+* refuse URLs that list playlists instead of videos ([d404961](https://github.com/DialmasterOrg/Youtarr/commit/d404961cf732ee221cf2e234ea60564406e43240))
+* report a download group when yt-dlp crashes in it ([944b31c](https://github.com/DialmasterOrg/Youtarr/commit/944b31c217cdb5c39946aee7cb6c3c115b242d34)), closes [#1132](https://github.com/DialmasterOrg/Youtarr/issues/1132)
+
+
+### Continuous Integration
+
+* bump the github-actions group across 1 directory with 3 updates ([d80470f](https://github.com/DialmasterOrg/Youtarr/commit/d80470f051c41627ce267ccb9344b38188a466f0))
+
+**Full Changelog**: https://github.com/DialmasterOrg/Youtarr/compare/v1.97.2...v1.98.0
+
 ## [v1.97.2](https://github.com/DialmasterOrg/Youtarr/releases/tag/v1.97.2) - 2026-11-30
 
 ### Bug Fixes
