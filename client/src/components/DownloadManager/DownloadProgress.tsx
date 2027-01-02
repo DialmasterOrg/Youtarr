@@ -203,7 +203,6 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
     }
   }, [currentProgress]);
 
-  // Format timestamp to 12-hour format
   const formatTimestamp = (isoString?: string): string => {
     if (!isoString) return '';
     const date = new Date(isoString);
@@ -211,10 +210,9 @@ const DownloadProgress: React.FC<DownloadProgressProps> = ({
       month: 'short',
       day: 'numeric',
       hour: 'numeric',
-      minute: '2-digit',
-      hour12: true
+      minute: '2-digit'
     };
-    return date.toLocaleString('en-US', options);
+    return date.toLocaleString(undefined, options);
   };
 
   const handleTerminate = async () => {

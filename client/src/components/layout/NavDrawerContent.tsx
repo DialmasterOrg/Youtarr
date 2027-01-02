@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Location } from 'react-router-dom';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
@@ -73,6 +73,7 @@ export const NavDrawerContent: React.FC<NavDrawerContentProps> = ({
 
   // Track expanded menu items on mobile
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
+  const scrolledRowRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const activeItem = navItems.find((item) =>
@@ -81,12 +82,18 @@ export const NavDrawerContent: React.FC<NavDrawerContentProps> = ({
 
     if (activeItem?.key) {
       setExpandedItems((prev) => ({ ...prev, [activeItem.key]: true }));
+    } else {
+      scrolledRowRef.current = null;
     }
   }, [location.pathname, navItems]);
 
-  // A long sub-item list (Settings) scrolls on a short window, so bring the current page's row into view
+  // A long sub-item list (Settings) scrolls on a short window, so bring the current page's row into view.
+  // React Router 7's Link re-attaches a callback ref on every render, so remember the row already
+  // scrolled to: a re-render (hovering a nav item) must not pull the list back to it.
   const scrollSelectedIntoView = useCallback((node: HTMLButtonElement | null) => {
-    node?.scrollIntoView?.({ block: 'nearest' });
+    if (!node || node === scrolledRowRef.current) return;
+    scrolledRowRef.current = node;
+    node.scrollIntoView?.({ block: 'nearest' });
   }, []);
 
   const toggleExpand = (key: string, e: React.MouseEvent) => {

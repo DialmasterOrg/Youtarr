@@ -119,7 +119,7 @@ function DownloadManager({ token }: DownloadManagerProps) {
           </Grid>
         }
       />
-      <Route path="*" element={<Navigate to="manual" replace />} />
+      <Route path="*" element={<Navigate to="../manual" replace />} />
     </Routes>
   );
 }

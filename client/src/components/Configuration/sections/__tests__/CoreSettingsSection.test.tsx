@@ -125,6 +125,7 @@ describe('CoreSettingsSection', () => {
   test('the codec info note is always shown', () => {
     renderCore();
     expect(screen.getByText(/H\.264 direct-plays on the most devices/)).toBeInTheDocument();
+    expect(screen.getByText(/AV1 gives the smallest files/)).toBeInTheDocument();
   });
 
   test('selects are described by their row description', () => {
@@ -139,6 +140,14 @@ describe('CoreSettingsSection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Videos per channel tab and playlist' }));
     await userEvent.click(await screen.findByRole('option', { name: '7 videos' }));
     expect(onConfigChange).toHaveBeenCalledWith({ channelFilesToDownload: 7 });
+  });
+
+  test('the preferred video codec select stores av1', async () => {
+    const onConfigChange = jest.fn();
+    renderCore({ config: { videoCodec: 'default' }, onConfigChange });
+    await userEvent.click(screen.getByRole('button', { name: 'Preferred video codec' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'AV1 (best compression)' }));
+    expect(onConfigChange).toHaveBeenCalledWith({ videoCodec: 'av1' });
   });
 
   test('subtitle languages nest under the switch', () => {

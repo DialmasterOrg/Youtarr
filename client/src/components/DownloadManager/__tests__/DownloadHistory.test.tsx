@@ -212,6 +212,45 @@ describe('DownloadHistory', () => {
     expect(cellTexts.some(text => text === '30m15s')).toBe(true);
   });
 
+  test('includes hours in the duration of a long-running job', () => {
+    const inProgressJob: Job[] = [{
+      ...sampleJobs[2],
+      timeInitiated: new Date('2024-01-15T10:00:00Z').getTime(),
+      data: undefined as any,
+    }];
+    const currentTime = new Date('2024-01-15T11:05:12Z');
+    render(<DownloadHistory {...defaultProps} jobs={inProgressJob} currentTime={currentTime} />);
+
+    expect(screen.getByText('1h05m12s')).toBeInTheDocument();
+  });
+
+  test('formats job dates using the browser locale instead of a fixed MM-DD 12-hour format', () => {
+    const localeSpy = jest
+      .spyOn(Date.prototype, 'toLocaleString')
+      .mockImplementation(function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+        return new Intl.DateTimeFormat(locales ?? 'fr-FR', options).format(this);
+      });
+    try {
+      const jobTime = new Date(2024, 0, 15, 21, 30);
+      const job: Job = {
+        ...makeMultiVideoJob('locale-job', [makeVideo({ youtubeId: 'locale-video' })]),
+        timeCreated: jobTime.getTime(),
+      };
+      render(<DownloadHistory {...defaultProps} jobs={[job]} />);
+
+      const expectedDate = new Intl.DateTimeFormat('fr-FR', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(jobTime);
+      expect(screen.getByText(expectedDate)).toBeInTheDocument();
+      expect(screen.queryByText(/01-15/)).not.toBeInTheDocument();
+    } finally {
+      localeSpy.mockRestore();
+    }
+  });
+
   test('handles show/hide jobs with no videos checkbox', async () => {
     const user = userEvent.setup();
 

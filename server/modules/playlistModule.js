@@ -68,7 +68,9 @@ class PlaylistModule {
       ? `https://www.youtube.com/playlist?list=${trimmed}`
       : toYoutubeUrl(trimmed);
     if (!url) throw new Error('INVALID_PLAYLIST_URL');
-    const data = await this._getPlaylistMetadata(url);
+    const data = await this._getPlaylistMetadata(url, { playlistItems: 1 });
+    // A channel's Playlists or Podcasts tab lists playlists, which cannot be downloaded as videos.
+    if (data.entries?.[0]?.ie_key === 'YoutubeTab') throw new Error('NOT_A_VIDEO_PLAYLIST');
     return {
       playlist_id: data.id,
       title: data.title,
@@ -81,11 +83,11 @@ class PlaylistModule {
     };
   }
 
-  async _getPlaylistMetadata(url, { skipWebpage = false } = {}) {
+  async _getPlaylistMetadata(url, { skipWebpage = false, playlistItems = 0 } = {}) {
     return new Promise((resolve, reject) => {
       const args = YtdlpCommandBuilder.buildMetadataFetchArgs(url, {
         flatPlaylist: true,
-        playlistItems: 0,
+        playlistItems,
         skipSleepRequests: true,
         extractorArgs: skipWebpage ? innertubeExtractorArgs() : null,
       });
@@ -291,7 +293,7 @@ class PlaylistModule {
     });
 
     // Backfill the playlist's own thumbnail from the first available entry's video
-    // id when it is missing. yt-dlp's `--playlist-items 0` mode used by
+    // id when it is missing. yt-dlp's metadata-only lookup in
     // getPlaylistInfo does not return a playlist-level thumbnail, leaving the
     // column null on initial subscribe. The first video's hqdefault is what
     // YouTube itself renders as the playlist cover.

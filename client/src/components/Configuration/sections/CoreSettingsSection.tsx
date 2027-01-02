@@ -29,7 +29,7 @@ type BooleanConfigKey = { [K in keyof ConfigState]: ConfigState[K] extends boole
 
 const PHONE_QUERY = '(max-width: 767px)';
 const RESOLUTIONS = [['2160', '4K (2160p)'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
-const CODECS = [['default', 'Default (no preference)'], ['h264', 'H.264/AVC (best compatibility)'], ['h265', 'H.265/HEVC (balanced)']];
+const CODECS = [['default', 'Default (no preference)'], ['h264', 'H.264/AVC (best compatibility)'], ['h265', 'H.265/HEVC (balanced)'], ['av1', 'AV1 (best compression)']];
 const MEDIA_FILES: Array<{ key: 'writeVideoNfoFiles' | 'writeChannelPosters' | 'writeVideoFanart' | 'writeBackdropImages'; label: string; description: string }> = [
   { key: 'writeVideoNfoFiles', label: 'Video .nfo files', description: 'Metadata for Kodi, Jellyfin and Emby.' },
   { key: 'writeChannelPosters', label: 'Channel poster.jpg', description: 'Copies the channel thumbnail into each channel folder.' },
@@ -101,7 +101,7 @@ export const CoreSettingsSection: React.FC<CoreSettingsSectionProps> = ({
           </SettingRow>
           <SettingRow controlId="videoCodec" label="Preferred video codec" controlSize="select" stackControlOnPhone
             description="Used when YouTube has it; otherwise Youtarr falls back."
-            tooltip="Default lets YouTube pick the best codec (typically VP9 or AV1 at 1440p and above)."
+            tooltip="Default prefers H.264 at 1080p and below, and VP9 above 1080p."
             control={(
               <Select id="videoCodec" size="small" inputProps={describedBy('videoCodec')}
                 value={config.videoCodec}
@@ -111,7 +111,7 @@ export const CoreSettingsSection: React.FC<CoreSettingsSectionProps> = ({
             )}>
             <SettingNote tone="info">
               H.264 direct-plays on the most devices (Apple TV HD, iOS, older Rokus), but YouTube only offers it up to 1080p, so it
-              overrides a 1440p or 4K resolution.
+              overrides a 1440p or 4K resolution. AV1 gives the smallest files but needs a player that can decode AV1.
             </SettingNote>
           </SettingRow>
           <SettingRow controlId="subtitlesEnabled" label="Subtitles"
