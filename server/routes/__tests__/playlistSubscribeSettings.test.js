@@ -10,12 +10,17 @@ const channelSettingsModule = {
 };
 // Real ratingMapper: pure module with no DB/IO deps.
 const ratingMapper = require('../../modules/ratingMapper');
+const folderChoice = {
+  videosFolderProblem: jest.fn(),
+};
+const MAIN_FOLDER_UNAVAILABLE_MESSAGE = 'The main folder is not available while TV shows folders exist.';
 
-const validate = createSubscribeSettingsValidator({ channelSettingsModule, ratingMapper });
+const validate = createSubscribeSettingsValidator({ channelSettingsModule, ratingMapper, folderChoice });
 
 beforeEach(() => {
   jest.clearAllMocks();
   Object.values(channelSettingsModule).forEach((fn) => fn.mockReturnValue({ valid: true }));
+  folderChoice.videosFolderProblem.mockReturnValue(null);
 });
 
 describe('createSubscribeSettingsValidator', () => {
@@ -65,6 +70,36 @@ describe('createSubscribeSettingsValidator', () => {
   test('accepts an empty default_sub_folder without validating it as a name', () => {
     expect(validate({ default_sub_folder: null })).toEqual({ ok: true, value: { default_sub_folder: null } });
     expect(channelSettingsModule.validateSubFolder).not.toHaveBeenCalled();
+  });
+
+  test('refuses a default_sub_folder the folder rules refuse, with their message', () => {
+    folderChoice.videosFolderProblem.mockReturnValue('TV shows folders are set per channel, in Channel Settings.');
+
+    expect(validate({ default_sub_folder: 'Shows' })).toEqual({
+      ok: false,
+      error: 'TV shows folders are set per channel, in Channel Settings.',
+    });
+    expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+  });
+
+  test('judges an empty default_sub_folder as the main folder', () => {
+    folderChoice.videosFolderProblem.mockReturnValue(MAIN_FOLDER_UNAVAILABLE_MESSAGE);
+
+    expect(validate({ default_sub_folder: null })).toEqual({ ok: false, error: MAIN_FOLDER_UNAVAILABLE_MESSAGE });
+    expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith(null, { emptyMeans: 'main' });
+  });
+
+  test('keeps a default_sub_folder the folder rules allow', () => {
+    expect(validate({ default_sub_folder: 'Shows' })).toEqual({ ok: true, value: { default_sub_folder: 'Shows' } });
+    expect(folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+  });
+
+  test('does not consult the folder rules for a name that fails validation', () => {
+    channelSettingsModule.validateSubFolder.mockReturnValue({ valid: false, error: 'bad' });
+
+    validate({ default_sub_folder: '../../etc' });
+
+    expect(folderChoice.videosFolderProblem).not.toHaveBeenCalled();
   });
 
   test('reports the channel validator error for an invalid video quality', () => {

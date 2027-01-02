@@ -11,6 +11,7 @@ jest.mock('../../youtubeApi', () => mockFactories.mockYoutubeApi());
 jest.mock('../../configModule', () => mockFactories.mockConfigModule());
 jest.mock('../../filesystem', () => mockFactories.mockFilesystem());
 jest.mock('../tabVideoCounts', () => ({ refreshChannel: jest.fn().mockResolvedValue({ status: 'refreshed' }) }));
+jest.mock('../../tvShows/newChannelStart', () => ({ newChannelTvFolder: jest.fn() }));
 
 describe('channelProvisioning', () => {
   let channelProvisioning;
@@ -533,6 +534,49 @@ describe('channelProvisioning', () => {
       expect(result.enabled).toBe(true);
       expect(result.sub_folder).toBe('MyFolder');
     });
+
+    test('adds the TV shows folder a new channel starts in, asked for the row, when requested', async () => {
+      const channel = makeExistingChannel(false);
+      Channel.findOne.mockResolvedValueOnce(channel);
+      const newChannelStart = require('../../tvShows/newChannelStart');
+      newChannelStart.newChannelTvFolder.mockResolvedValue('TV Shows');
+
+      const result = await channelProvisioning.getChannelInfo(
+        'https://www.youtube.com/@existing', false, false, {}, { withStartTvFolder: true }
+      );
+
+      expect(newChannelStart.newChannelTvFolder).toHaveBeenCalledWith(channel);
+      expect(result.start_tv_folder).toBe('TV Shows');
+    });
+
+    test('answers no start folder, with a warning, when the start folder lookup fails', async () => {
+      const channel = makeExistingChannel(false);
+      Channel.findOne.mockResolvedValueOnce(channel);
+      const newChannelStart = require('../../tvShows/newChannelStart');
+      const logger = require('../../../logger');
+      const failure = new Error('database gone');
+      newChannelStart.newChannelTvFolder.mockRejectedValue(failure);
+
+      const result = await channelProvisioning.getChannelInfo(
+        'https://www.youtube.com/@existing', false, false, {}, { withStartTvFolder: true }
+      );
+
+      expect(result.start_tv_folder).toBeNull();
+      expect(result.existing).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { err: failure, channelId: 'UC_EXISTING' }, expect.any(String)
+      );
+    });
+
+    test('leaves the start folder out unless requested', async () => {
+      Channel.findOne.mockResolvedValueOnce(makeExistingChannel(false));
+      const newChannelStart = require('../../tvShows/newChannelStart');
+
+      const result = await channelProvisioning.getChannelInfo('https://www.youtube.com/@existing', false, false);
+
+      expect(newChannelStart.newChannelTvFolder).not.toHaveBeenCalled();
+      expect(result).not.toHaveProperty('start_tv_folder');
+    });
   });
 
   describe('getChannelInfo with empty channel', () => {
@@ -687,6 +731,19 @@ describe('channelProvisioning', () => {
       await channelProvisioning.getChannelInfo(NEW_CHANNEL_URL, false, false);
 
       expect(tabVideoCounts.refreshChannel).not.toHaveBeenCalled();
+    });
+
+    test('adds the start folder for the row it just created, when requested', async () => {
+      arrangeNewChannel();
+      const created = { enabled: false, sub_folder: '##USE_GLOBAL_DEFAULT##', update: jest.fn() };
+      Channel.create.mockResolvedValue(created);
+      const newChannelStart = require('../../tvShows/newChannelStart');
+      newChannelStart.newChannelTvFolder.mockResolvedValue(null);
+
+      const result = await channelProvisioning.getChannelInfo(NEW_CHANNEL_URL, false, false, {}, { withStartTvFolder: true });
+
+      expect(newChannelStart.newChannelTvFolder).toHaveBeenCalledWith(created);
+      expect(result.start_tv_folder).toBeNull();
     });
 
     test('does not count tab videos when tab detection is skipped', async () => {

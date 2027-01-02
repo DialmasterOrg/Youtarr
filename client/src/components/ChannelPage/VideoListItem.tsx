@@ -14,6 +14,7 @@ import VideoStatusChip from '../shared/VideoStatusChip';
 import DownloadFormatIndicator from '../shared/DownloadFormatIndicator';
 import RatingBadge from '../shared/RatingBadge';
 import WatchedChip from '../shared/WatchedChip';
+import EpisodeChip from '../shared/EpisodeChip';
 
 interface VideoListItemProps {
   video: ChannelVideo;
@@ -137,6 +138,10 @@ function VideoListItem({
               variant="pill"
               showNA
               style={{ ...SHARED_STATUS_CHIP_SMALL_STYLE }}
+            />
+            <EpisodeChip
+              episode={video.episode ?? video.plannedEpisode}
+              planned={!video.episode && Boolean(video.plannedEpisode)}
             />
             <WatchedChip watchedBy={video.watchedBy || []} />
             <VideoStatusChip

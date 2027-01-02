@@ -12,12 +12,14 @@ const STRING_KEYS = ['default_sub_folder', 'video_quality', 'audio_format', 'tit
  * subscribe request can never write them. Each value is checked with the same
  * validators the channel settings use; the rating is normalized (NR -> null).
  */
-function createSubscribeSettingsValidator({ channelSettingsModule, ratingMapper }) {
+function createSubscribeSettingsValidator({ channelSettingsModule, ratingMapper, folderChoice }) {
   const checks = {
     default_sub_folder: (value) => {
-      if (value === null || value === '') return { valid: true };
-      const valid = channelSettingsModule.validateSubFolder(value).valid;
-      return valid ? { valid: true } : { valid: false, error: 'Invalid default_sub_folder' };
+      if (value !== null && value !== '' && !channelSettingsModule.validateSubFolder(value).valid) {
+        return { valid: false, error: 'Invalid default_sub_folder' };
+      }
+      const folderProblem = folderChoice.videosFolderProblem(value, { emptyMeans: 'main' });
+      return folderProblem ? { valid: false, error: folderProblem } : { valid: true };
     },
     video_quality: (value) => channelSettingsModule.validateVideoQuality(value),
     audio_format: (value) => channelSettingsModule.validateAudioFormat(value),

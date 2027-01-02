@@ -249,5 +249,68 @@ describe('useChannelVideoQuery', () => {
 
       expect(result.current).toMatchObject({ sortBy: 'title', filters: { maxRating: 'PG' } });
     });
+
+    test('keeps the chosen show', () => {
+      const { result } = renderQuery({ titleShowIds: [3, 4] });
+      act(() => result.current.setShowFilter(4));
+
+      act(() => result.current.resetForTabChange());
+
+      expect(result.current.showFilter).toBe(4);
+    });
+  });
+
+  describe('show filter', () => {
+    const withShows = { titleShowIds: [3, 4] };
+
+    test('lists every video until a show is chosen', () => {
+      const { result } = renderQuery(withShows);
+
+      expect(result.current.showFilter).toBeNull();
+    });
+
+    test('choosing a show returns to the first page', () => {
+      const { result } = renderQuery(withShows);
+      act(() => result.current.setPage(3));
+
+      act(() => result.current.setShowFilter(4));
+
+      expect(result.current).toMatchObject({ page: 1, showFilter: 4 });
+    });
+
+    test('choosing a show changes the reset key', () => {
+      const { result } = renderQuery(withShows);
+      const before = result.current.resetKey;
+
+      act(() => result.current.setShowFilter(3));
+
+      expect(result.current.resetKey).not.toBe(before);
+    });
+
+    test('reports the list as filtered by a show', () => {
+      const { result } = renderQuery(withShows);
+
+      act(() => result.current.setShowFilter(3));
+
+      expect(result.current.isFiltered).toBe(true);
+    });
+
+    test('goes back to every video when the chosen show is removed', () => {
+      const { result, rerender } = renderQuery(withShows);
+      act(() => result.current.setShowFilter(4));
+
+      rerender({ ...baseProps, titleShowIds: [3] });
+
+      expect(result.current).toMatchObject({ showFilter: null, isFiltered: false });
+    });
+
+    test('keeps the chosen show while the channel still has it', () => {
+      const { result, rerender } = renderQuery(withShows);
+      act(() => result.current.setShowFilter(4));
+
+      rerender({ ...baseProps, titleShowIds: [4, 5] });
+
+      expect(result.current.showFilter).toBe(4);
+    });
   });
 });

@@ -30,6 +30,9 @@ describe('importJobRunner.runImport', () => {
       subfolderModule: {
         register: jest.fn().mockResolvedValue(undefined),
       },
+      folderChoice: {
+        videosFolderProblem: jest.fn().mockReturnValue(null),
+      },
     };
   });
 
@@ -233,6 +236,56 @@ describe('importJobRunner.runImport', () => {
       expect.objectContaining({ sub_folder: '##USE_GLOBAL_DEFAULT##' }),
       { skipTabDetection: true }
     );
+  });
+
+  test('fails a row whose folder is a TV folder, without provisioning it', async () => {
+    const message = 'TV shows folders are set per channel, in Channel Settings.';
+    deps.folderChoice.videosFolderProblem.mockReturnValue(message);
+    const channels = [
+      {
+        channelId: 'UC_tv_folder',
+        url: 'https://www.youtube.com/channel/UC_tv_folder',
+        title: 'TV Folder Channel',
+        settings: { subFolder: 'Shows', autoDownloadEnabled: true, downloadType: 'videos' },
+      },
+    ];
+    activeJob = makeActiveJob(1);
+    await runImport(deps, activeJob, channels);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(activeJob.results).toEqual([
+      { channelId: 'UC_tv_folder', title: 'TV Folder Channel', state: 'error', error: message },
+    ]);
+    expect(deps.channelModule.getChannelInfo).not.toHaveBeenCalled();
+    expect(deps.subfolderModule.register).not.toHaveBeenCalled();
+    expect(deps.Channel.update).not.toHaveBeenCalled();
+    expect(deps.jobModule.updateJob).toHaveBeenCalledWith(
+      'job-123',
+      expect.objectContaining({ status: 'Complete with Warnings' })
+    );
+  });
+
+  test('imports a row whose folder the folder rules allow', async () => {
+    const channels = [
+      {
+        channelId: 'UC_allowed_folder',
+        url: 'https://www.youtube.com/channel/UC_allowed_folder',
+        title: 'Allowed Folder Channel',
+        settings: { subFolder: 'Shows', autoDownloadEnabled: true, downloadType: 'videos' },
+      },
+    ];
+    activeJob = makeActiveJob(1);
+    await runImport(deps, activeJob, channels);
+
+    expect(deps.folderChoice.videosFolderProblem).toHaveBeenCalledWith('Shows', { emptyMeans: 'main' });
+    expect(deps.channelModule.getChannelInfo).toHaveBeenCalledWith(
+      channels[0].url,
+      false,
+      true,
+      { sub_folder: 'Shows' },
+      { skipTabDetection: true }
+    );
+    expect(activeJob.results[0].state).toBe('success');
   });
 
   test('always enables channel even when autoDownloadEnabled is false', async () => {

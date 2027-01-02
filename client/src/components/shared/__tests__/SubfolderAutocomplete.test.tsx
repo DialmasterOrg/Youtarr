@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { SubfolderAutocomplete } from '../SubfolderAutocomplete';
@@ -390,6 +390,137 @@ describe('SubfolderAutocomplete', () => {
       await waitFor(() => expect(createSubfolder).toHaveBeenCalledWith('Sports'));
       expect(onChange).toHaveBeenCalledWith('Sports', { isNewlyCreated: true });
     });
+
+    describe('when persisting the new subfolder fails', () => {
+      const refusal = 'Videos are still saved directly in the downloads folder.';
+      let consoleError: jest.SpyInstance;
+
+      beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        consoleError.mockRestore();
+      });
+
+      interface FormState { sub_folder: string | null; other: string }
+
+      // Models Channel Settings: onChange writes the whole form state it closed over.
+      function ParentForm({ initial, createSubfolder }: {
+        initial: string | null;
+        createSubfolder: (name: string) => Promise<void>;
+      }) {
+        const [state, setState] = React.useState<FormState>({ sub_folder: initial, other: 'original' });
+        return (
+          <div>
+            <SubfolderAutocomplete
+              mode="channel"
+              value={state.sub_folder}
+              onChange={(next) => setState({ ...state, sub_folder: next })}
+              subfolders={['__Library1', '__Library2']}
+              createSubfolder={createSubfolder}
+            />
+            <button type="button" onClick={() => setState((prev) => ({ ...prev, other: 'edited' }))}>Edit other</button>
+            <output aria-label="form state">{`sub_folder=${String(state.sub_folder)} other=${state.other}`}</output>
+          </div>
+        );
+      }
+
+      const pendingCreate = () => {
+        let reject: (err: Error) => void = () => undefined;
+        const createSubfolder = jest.fn(() => new Promise<void>((_resolve, rej) => { reject = rej; }));
+        return { createSubfolder, rejectCreate: () => reject(new Error(refusal)) };
+      };
+
+      const addSports = () => {
+        fireEvent.click(screen.getByText('Add Subfolder'));
+        fireEvent.change(screen.getByLabelText('Subfolder Name'), { target: { value: 'Sports' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add Subfolder' }));
+      };
+
+      const rejectedAdd = async (initial: string | null = null) => {
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial={initial} createSubfolder={createSubfolder} />);
+        addSports();
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+      };
+
+      test("shows the server's text under the picker", async () => {
+        await rejectedAdd();
+
+        expect(screen.getByText(refusal)).toBeInTheDocument();
+      });
+
+      test('takes the optimistic option back out of the list', async () => {
+        await rejectedAdd();
+
+        fireEvent.click(screen.getByRole('combobox'));
+
+        expect(await screen.findByRole('option', { name: /__Library1/ })).toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: /__Sports/ })).not.toBeInTheDocument();
+      });
+
+      test('puts the value from before the add back', async () => {
+        await rejectedAdd('Library1');
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library1');
+      });
+
+      test('selects the main folder again when nothing was chosen before', async () => {
+        await rejectedAdd(null);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=null');
+      });
+
+      test('keeps a field edited while the create was pending', async () => {
+        const user = userEvent.setup();
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial="Library1" createSubfolder={createSubfolder} />);
+        addSports();
+
+        await user.click(screen.getByRole('button', { name: 'Edit other' }));
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library1 other=edited');
+      });
+
+      test('leaves a folder picked while the create was pending selected', async () => {
+        const user = userEvent.setup();
+        const { createSubfolder, rejectCreate } = pendingCreate();
+        render(<ParentForm initial={null} createSubfolder={createSubfolder} />);
+        addSports();
+
+        await user.click(screen.getByRole('combobox'));
+        await user.click(await screen.findByRole('option', { name: /__Library2/ }));
+        await act(async () => { rejectCreate(); });
+        await screen.findByText(refusal);
+
+        expect(screen.getByLabelText('form state')).toHaveTextContent('sub_folder=Library2');
+        await user.click(screen.getByRole('combobox'));
+        expect(screen.queryByRole('option', { name: /__Sports/ })).not.toBeInTheDocument();
+      });
+
+      test('logs the failure without the error object', async () => {
+        await rejectedAdd();
+
+        expect(consoleError).toHaveBeenCalledWith('Failed to persist subfolder:', { message: refusal });
+      });
+
+      test('clears the message when another subfolder is added', async () => {
+        const createSubfolder = jest.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(undefined);
+        render(<ParentForm initial={null} createSubfolder={createSubfolder} />);
+        addSports();
+        await screen.findByText(refusal);
+
+        fireEvent.click(screen.getByText('Add Subfolder'));
+        fireEvent.change(screen.getByLabelText('Subfolder Name'), { target: { value: 'Music' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add Subfolder' }));
+
+        await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+      });
+    });
   });
 
   describe('State and Props', () => {
@@ -510,6 +641,146 @@ describe('SubfolderAutocomplete', () => {
       await user.click(screen.getByText('__Music'));
 
       expect(mockOnChange).toHaveBeenCalledWith('Music');
+    });
+  });
+
+  describe('TV show folders', () => {
+    const TV_REASON = 'TV shows folders are set per channel, in Channel Settings.';
+    const MAIN_REASON = 'The main folder is not available while TV shows folders exist.';
+    const tvProps = {
+      onChange: mockOnChange,
+      subfolders: ['__Kids', '__TV Shows'],
+      tvSubfolders: ['__TV Shows'],
+    };
+
+    const openList = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('combobox'));
+    };
+
+    test('disables the TV folder with its reason and keeps other folders enabled (download mode)', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /__TV Shows/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText(TV_REASON)).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: '__Kids' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('disables the root directory option with the main folder reason (download mode)', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /Root directory \(no subfolder\)/ }))
+        .toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText(MAIN_REASON)).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /No override/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('choosing an enabled folder still calls onChange', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      await user.click(screen.getByText('__Kids'));
+
+      expect(mockOnChange).toHaveBeenCalledWith('Kids');
+    });
+
+    test('clicking a disabled TV folder or the disabled root does not call onChange', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={null} />);
+      await openList(user);
+
+      await user.click(screen.getByText('__TV Shows'));
+      await user.click(screen.getByText('Root directory (no subfolder)'));
+
+      expect(mockOnChange).not.toHaveBeenCalled();
+    });
+
+    test('disables only "No Subfolder (root)" in channel mode', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('option', { name: /Default Subfolder/ })).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('disables "No Subfolder (root)" in global mode', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="global" value="Kids" />);
+      await openList(user);
+
+      expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('leaves every option enabled and shows no reason without tvSubfolders', async () => {
+      const user = userEvent.setup();
+      render(
+        <SubfolderAutocomplete mode="download" value={null} onChange={mockOnChange} subfolders={tvProps.subfolders} />
+      );
+      await openList(user);
+
+      screen.getAllByRole('option').forEach((option) => {
+        expect(option).not.toHaveAttribute('aria-disabled', 'true');
+      });
+      expect(screen.queryByText(TV_REASON)).not.toBeInTheDocument();
+      expect(screen.queryByText(MAIN_REASON)).not.toBeInTheDocument();
+    });
+
+    test('closed picker shows only the label of a selected disabled option; the open list shows the reason', async () => {
+      const user = userEvent.setup();
+      render(<SubfolderAutocomplete {...tvProps} mode="download" value={ROOT_SENTINEL} />);
+
+      const trigger = screen.getAllByRole('button')[0];
+      expect(trigger).toHaveTextContent('Root directory (no subfolder)');
+      expect(trigger).not.toHaveTextContent(MAIN_REASON);
+
+      await user.click(screen.getByRole('combobox'));
+
+      expect(within(screen.getByRole('option', { name: /Root directory/ })).getByText(MAIN_REASON)).toBeInTheDocument();
+      expect(trigger).not.toHaveTextContent(MAIN_REASON);
+    });
+
+    describe('with tvFoldersSelectable', () => {
+      const TV_CAPTION = 'TV shows folder. This channel is saved as a TV show.';
+
+      test('enables the TV folder with the caption and chooses it', async () => {
+        const user = userEvent.setup();
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+        await openList(user);
+
+        expect(screen.getByRole('option', { name: /__TV Shows/ })).not.toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText(TV_CAPTION)).toBeInTheDocument();
+        expect(screen.queryByText(TV_REASON)).not.toBeInTheDocument();
+
+        await user.click(screen.getByText('__TV Shows'));
+
+        expect(mockOnChange).toHaveBeenCalledWith('TV Shows');
+      });
+
+      test('keeps the main folder disabled with its reason', async () => {
+        const user = userEvent.setup();
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value={GLOBAL_DEFAULT_SENTINEL} />);
+        await openList(user);
+
+        expect(screen.getByRole('option', { name: /No Subfolder \(root\)/ })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText(MAIN_REASON)).toBeInTheDocument();
+      });
+
+      test('keeps the caption out of the closed picker', () => {
+        render(<SubfolderAutocomplete {...tvProps} tvFoldersSelectable mode="channel" value="TV Shows" />);
+
+        expect(screen.getAllByRole('button')[0]).not.toHaveTextContent(TV_CAPTION);
+      });
+    });
+
+    test('still displays a selected value whose option is disabled', () => {
+      render(<SubfolderAutocomplete {...tvProps} mode="channel" value="TV Shows" />);
+
+      expect(screen.getByRole('combobox')).toHaveValue('__TV Shows');
     });
   });
 });

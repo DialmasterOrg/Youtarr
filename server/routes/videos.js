@@ -49,7 +49,7 @@ const apiKeyDownloadLimiter = createRateLimiter({
  */
 module.exports = function createVideoRoutes({
   verifyToken, videosModule, downloadModule, videoOembedEnricher, videoLocalStatus, storageGuard, scheduledTaskManager, ratingMapper,
-  youtubeUrlParser,
+  youtubeUrlParser, folderChoice,
 }) {
   if (!youtubeUrlParser || typeof youtubeUrlParser.normalizeUrlToVideoId !== 'function') {
     throw new Error('youtubeUrlParser dependency is required');
@@ -212,7 +212,7 @@ module.exports = function createVideoRoutes({
    *         description: Hide videos rated above this rating. Unrated videos are always included.
    *     responses:
    *       200:
-   *         description: Paginated list of videos. Each row carries `removed`, `removed_reason`, `removed_at` and `removed_detail`. `libraryWarning` is set when videos were not marked missing because the downloads folder looked unmounted.
+   *         description: Paginated list of videos. Each row carries `removed`, `removed_reason`, `removed_at` and `removed_detail`, and `episode` (`{ showName, season, episode, code }` when the downloaded file is a TV episode, else null). `libraryWarning` is set when videos were not marked missing because the downloads folder looked unmounted.
    *       400:
    *         description: Invalid maxRating
    *       500:
@@ -842,6 +842,10 @@ module.exports = function createVideoRoutes({
           error: validation.error
         });
       }
+      const folderProblem = folderChoice.videosFolderProblem(subfolder, { emptyMeans: 'none' });
+      if (folderProblem) {
+        return res.status(400).json({ success: false, error: folderProblem });
+      }
     }
 
     // Persist a real subfolder override so it is reusable in future downloads.
@@ -1000,6 +1004,10 @@ module.exports = function createVideoRoutes({
             error: validation.error
           });
         }
+        const folderProblem = folderChoice.videosFolderProblem(overrideSettings.subfolder, { emptyMeans: 'none' });
+        if (folderProblem) {
+          return res.status(400).json({ error: folderProblem });
+        }
       }
 
       // Validate subfolder soft fallback if provided. This field reaches the
@@ -1012,6 +1020,10 @@ module.exports = function createVideoRoutes({
           return res.status(400).json({
             error: validation.error
           });
+        }
+        const folderProblem = folderChoice.videosFolderProblem(overrideSettings.subfolderFallback, { emptyMeans: 'none' });
+        if (folderProblem) {
+          return res.status(400).json({ error: folderProblem });
         }
       }
 

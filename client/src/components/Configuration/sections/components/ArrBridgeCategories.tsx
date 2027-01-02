@@ -25,7 +25,7 @@ interface ArrBridgeCategoriesProps {
  * then. A name is not editable once added: the grabs already made carry it.
  */
 export const ArrBridgeCategories: React.FC<ArrBridgeCategoriesProps> = ({ token, categories, onChange }) => {
-  const { subfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
   const [newName, setNewName] = useState('');
   const [managing, setManaging] = useState(() => !hasOnlyDefaultCategories(categories));
   const managePanelId = useId();
@@ -63,6 +63,7 @@ export const ArrBridgeCategories: React.FC<ArrBridgeCategoriesProps> = ({ token,
               value={category.subfolder}
               onChange={(value) => setSubfolder(category.name, value)}
               subfolders={subfolders}
+              tvSubfolders={tvSubfolders}
               loading={subfoldersLoading}
               createSubfolder={createSubfolder}
             />

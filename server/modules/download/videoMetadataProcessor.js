@@ -177,6 +177,7 @@ class VideoMetadataProcessor {
           description: data.description,
           originalDate: data.upload_date,
           channel_id: data.channel_id,
+          owner_channel_id: data._owner_channel_id || null,
           media_type: data.media_type || 'video',
           content_rating: data.content_rating || null,
           age_limit: data.age_limit ?? null,

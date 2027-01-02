@@ -922,6 +922,31 @@ describe('VideoModal', () => {
     });
   });
 
+  describe('episode section', () => {
+    const episodeRequests = () => axios.get.mock.calls.filter(([url]: [string]) => String(url).endsWith('/episode'));
+
+    test('asks nothing about episodes for a page that does not name a TV channel, as the Videos page does', async () => {
+      renderModal();
+      await waitFor(() => expect(axios.get).toHaveBeenCalled());
+      expect(episodeRequests()).toHaveLength(0);
+    });
+
+    test('asks for the episode once for a TV channel\'s video', async () => {
+      renderModal({ tvChannel: true });
+      await waitFor(() => expect(episodeRequests()).toHaveLength(1));
+      expect(episodeRequests()[0][0]).toBe('/api/videos/test123/episode');
+    });
+
+    test('shows the episode row with its change button for a channel with shows', async () => {
+      axios.get.mockImplementation((url: string) => (String(url).endsWith('/episode')
+        ? Promise.resolve({ data: { channelId: 'UC123', assignable: true, classification: null, shows: [{ id: 3, name: 'Beyblade', seasonNames: {} }] } })
+        : Promise.resolve({ data: {} })));
+      renderModal({ tvChannel: true });
+      expect(await screen.findByRole('button', { name: 'Change episode...' })).toBeInTheDocument();
+      expect(screen.getByText('Not in a show')).toBeInTheDocument();
+    });
+  });
+
   describe('add-channel affordance', () => {
     test('affordance appears when the settings fetch 404s (unsubscribed channel)', async () => {
       axios.get.mockRejectedValue({ response: { status: 404 } });

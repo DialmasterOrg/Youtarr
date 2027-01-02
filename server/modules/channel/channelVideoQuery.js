@@ -4,6 +4,8 @@ const fileCheckModule = require('../fileCheckModule');
 const ratingMapper = require('../ratingMapper');
 const { PUBLISHED_AT_SOURCE } = require('../constants/publishedAtSource');
 const { buildVideoThumbnailUrl } = require('../constants/youtube');
+const episodeInfo = require('../tvShows/episodeInfo');
+const logger = require('../../logger');
 const { REMOVAL_STATES, removalState } = require('../videoRemovalState');
 
 class ChannelVideoQuery {
@@ -107,6 +109,14 @@ class ChannelVideoQuery {
       downloadedVideos.map((v) => v.id)
     );
 
+    // Episode details are decoration: a failed lookup must not fail the listing.
+    const episodesByVideoId = await episodeInfo.getEpisodeInfoMap(
+      downloadedVideos.map((v) => ({ youtubeId: v.youtubeId, filePath: v.filePath }))
+    ).catch((err) => {
+      logger.warn({ err }, 'Failed to read episode details for the channel listing');
+      return new Map();
+    });
+
     return videos.map((video) => {
       const plainVideoObject = video.toJSON ? video.toJSON() : video;
       const videoId = plainVideoObject.youtube_id || plainVideoObject.youtubeId;
@@ -133,6 +143,7 @@ class ChannelVideoQuery {
           ? new Date(status.last_downloaded_at).toISOString()
           : null;
         plainVideoObject.watchedBy = watchedByVideoId.get(status.id) || [];
+        plainVideoObject.episode = episodesByVideoId.get(videoId) || null;
       } else {
         // Video never downloaded
         plainVideoObject.added = false;
@@ -147,6 +158,7 @@ class ChannelVideoQuery {
         plainVideoObject.protected = false;
         plainVideoObject.video_resolution = null;
         plainVideoObject.watchedBy = [];
+        plainVideoObject.episode = null;
       }
 
       // Replace thumbnail with template format (unless video is removed from YouTube)
@@ -273,6 +285,17 @@ class ChannelVideoQuery {
   }
 
   /**
+   * Keep only a title show's videos (the channel page's show filter).
+   * @param {Array} videos - Array of enriched videos
+   * @param {Set<string>|null} showFilter - The show's video ids, or null for every video
+   * @returns {Array} - Filtered array of videos
+   */
+  _applyShowFilter(videos, showFilter) {
+    if (!showFilter) return videos;
+    return videos.filter((video) => showFilter.has(video.youtube_id || video.youtubeId));
+  }
+
+  /**
    * Fetch the newest videos for a channel from the database with search and sort.
    * Returns videos with download status.
    * @param {string} channelId - Channel ID to fetch videos for
@@ -289,9 +312,10 @@ class ChannelVideoQuery {
    * @param {string|null} dateFrom - Filter videos from this date (ISO string, default null)
    * @param {string|null} dateTo - Filter videos to this date (ISO string, default null)
    * @param {string} deletedFilter - Tri-state filter on videos Youtarr deleted: 'off' | 'only' | 'exclude' (default 'off')
+   * @param {Set<string>|null} showFilter - A title show's video ids, or null for every video (default null)
    * @returns {Promise<Array>} - Array of video objects with download status
    */
-  async fetchNewestVideosFromDb(channelId, limit = 50, offset = 0, downloadedFilter = 'off', searchQuery = '', sortBy = 'date', sortOrder = 'desc', checkFiles = false, mediaType = 'video', minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', ratingFilter = null, deletedFilter = 'off') {
+  async fetchNewestVideosFromDb(channelId, limit = 50, offset = 0, downloadedFilter = 'off', searchQuery = '', sortBy = 'date', sortOrder = 'desc', checkFiles = false, mediaType = 'video', minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', ratingFilter = null, deletedFilter = 'off', showFilter = null) {
     // First get all videos to enrich with download status
     const allChannelVideos = await ChannelVideo.findAll({
       where: {
@@ -327,6 +351,8 @@ class ChannelVideoQuery {
     filteredVideos = this._applyStatusFilters(filteredVideos, protectedFilter, missingFilter, ignoredFilter, watchedFilter, deletedFilter);
 
     filteredVideos = this._applyRatingFilter(filteredVideos, ratingFilter);
+
+    filteredVideos = this._applyShowFilter(filteredVideos, showFilter);
 
     // Apply sorting
     filteredVideos.sort((a, b) => {
@@ -414,11 +440,12 @@ class ChannelVideoQuery {
    * @param {string|null} dateFrom - Filter videos from this date (ISO string, default null)
    * @param {string|null} dateTo - Filter videos to this date (ISO string, default null)
    * @param {string} deletedFilter - Tri-state filter on videos Youtarr deleted: 'off' | 'only' | 'exclude' (default 'off')
+   * @param {Set<string>|null} showFilter - A title show's video ids, or null for every video (default null)
    * @returns {Promise<Object>} - Object with totalCount and oldestVideoDate
    */
-  async getChannelVideoStats(channelId, downloadedFilter = 'off', searchQuery = '', mediaType = 'video', minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', ratingFilter = null, deletedFilter = 'off') {
+  async getChannelVideoStats(channelId, downloadedFilter = 'off', searchQuery = '', mediaType = 'video', minDuration = null, maxDuration = null, dateFrom = null, dateTo = null, protectedFilter = 'off', missingFilter = 'off', ignoredFilter = 'off', watchedFilter = 'off', ratingFilter = null, deletedFilter = 'off', showFilter = null) {
     // If we have search or filter, we need to get all videos
-    if (downloadedFilter !== 'off' || searchQuery || minDuration !== null || maxDuration !== null || dateFrom || dateTo || protectedFilter !== 'off' || missingFilter !== 'off' || ignoredFilter !== 'off' || watchedFilter !== 'off' || ratingFilter || deletedFilter !== 'off') {
+    if (downloadedFilter !== 'off' || searchQuery || minDuration !== null || maxDuration !== null || dateFrom || dateTo || protectedFilter !== 'off' || missingFilter !== 'off' || ignoredFilter !== 'off' || watchedFilter !== 'off' || ratingFilter || deletedFilter !== 'off' || showFilter) {
       // Need to filter by download status and/or search
       const allChannelVideos = await ChannelVideo.findAll({
         where: {
@@ -453,6 +480,8 @@ class ChannelVideoQuery {
       filteredVideos = this._applyStatusFilters(filteredVideos, protectedFilter, missingFilter, ignoredFilter, watchedFilter, deletedFilter);
 
       filteredVideos = this._applyRatingFilter(filteredVideos, ratingFilter);
+
+      filteredVideos = this._applyShowFilter(filteredVideos, showFilter);
 
       // Estimated dates are ordering-only placeholders; never surface them.
       const oldest = filteredVideos.length > 0 ? filteredVideos[filteredVideos.length - 1] : null;

@@ -33,12 +33,21 @@ describe('PlexSubfolderMappings', () => {
     jest.clearAllMocks();
     mockUseSubfolders.mockReturnValue({
       subfolders: MOCK_SUBFOLDERS,
+      tvSubfolders: [],
       loading: false,
       error: null,
       refetch: jest.fn(),
       createSubfolder: jest.fn(),
       deleteSubfolder: jest.fn(),
     });
+  });
+
+  test('links to the Library folders page under the caption', () => {
+    renderWithProviders(<PlexSubfolderMappings {...DEFAULT_PROPS} />);
+    expect(screen.getByText(/checks which Plex library holds each folder/)).toHaveTextContent(
+      'The Library folders page checks which Plex library holds each folder.'
+    );
+    expect(screen.getByRole('link', { name: 'Library folders' })).toHaveAttribute('href', '/settings/library');
   });
 
   describe('when plexConnectionStatus is not connected', () => {
@@ -143,6 +152,7 @@ describe('PlexSubfolderMappings', () => {
     test('shows loading indicator while the subfolder fetch is in progress', () => {
       mockUseSubfolders.mockReturnValue({
         subfolders: [],
+        tvSubfolders: [],
         loading: true,
         error: null,
         refetch: jest.fn(),
@@ -156,6 +166,7 @@ describe('PlexSubfolderMappings', () => {
     test('shows error alert when the subfolder fetch fails', async () => {
       mockUseSubfolders.mockReturnValue({
         subfolders: [],
+        tvSubfolders: [],
         loading: false,
         error: new Error('Network error'),
         refetch: jest.fn(),
@@ -173,6 +184,7 @@ describe('PlexSubfolderMappings', () => {
     test('still shows mapping rows with resolved library titles when the subfolder fetch fails', async () => {
       mockUseSubfolders.mockReturnValue({
         subfolders: [],
+        tvSubfolders: [],
         loading: false,
         error: new Error('Subfolders failed'),
         refetch: jest.fn(),

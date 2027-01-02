@@ -9,9 +9,11 @@ import { renderWithProviders } from '../../../../test-utils';
 jest.mock('../../../../hooks/useConfig', () => ({
   useConfig: jest.fn(),
 }));
+let mockTvSubfolders: string[] = [];
 jest.mock('../../../../hooks/useSubfolders', () => ({
   useSubfolders: () => ({
-    subfolders: [],
+    subfolders: [...mockTvSubfolders],
+    tvSubfolders: mockTvSubfolders,
     loading: false,
     error: null,
     refetch: jest.fn(),
@@ -51,6 +53,7 @@ const renderDialog = (overrides: Partial<React.ComponentProps<typeof AddChannelS
 describe('AddChannelSettingsDialog', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockTvSubfolders = [];
     useConfig.mockReturnValue({
       config: { preferredResolution: '1080', defaultSubfolder: null, channelAutoDownload: true },
       loading: false,
@@ -138,6 +141,52 @@ describe('AddChannelSettingsDialog', () => {
 
     expect(onClose).toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  test('saves a new channel into a TV folder as a TV show', async () => {
+    mockTvSubfolders = ['__TV Shows'];
+    const user = userEvent.setup();
+    const { onConfirm } = renderDialog();
+
+    await user.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', { name: /__TV Shows/ })).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByText('__TV Shows'));
+
+    expect(screen.getByText('Saved as a TV show (season folders and episode NFO files).')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: 'TV Shows' }));
+  });
+
+  test('opens on the TV shows folder the lookup preselected, with the TV caption', async () => {
+    mockTvSubfolders = ['__TV Shows'];
+    const user = userEvent.setup();
+    const { onConfirm } = renderDialog({ channel: { ...channel, sub_folder: 'TV Shows' } });
+
+    expect(screen.getByRole('combobox')).toHaveValue('__TV Shows');
+    expect(screen.getByText('Saved as a TV show (season folders and episode NFO files).')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: 'TV Shows' }));
+  });
+
+  test('lets the user change a preselected TV shows folder back to the default subfolder', async () => {
+    mockTvSubfolders = ['__TV Shows'];
+    const user = userEvent.setup();
+    const { onConfirm } = renderDialog({ channel: { ...channel, sub_folder: 'TV Shows' } });
+
+    await user.click(screen.getByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /Default Subfolder/ }));
+
+    expect(screen.queryByText('Saved as a TV show (season folders and episode NFO files).')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ sub_folder: '##USE_GLOBAL_DEFAULT##' }));
+  });
+
+  test('opens on the default subfolder without the TV caption when nothing is preselected', () => {
+    mockTvSubfolders = ['__TV Shows'];
+    renderDialog();
+
+    expect(screen.getByRole('combobox')).toHaveValue('Default Subfolder (root)');
+    expect(screen.queryByText('Saved as a TV show (season folders and episode NFO files).')).not.toBeInTheDocument();
   });
 
   test('edit mode saves changes to the pending channel', async () => {

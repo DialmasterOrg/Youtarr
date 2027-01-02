@@ -1,6 +1,7 @@
 import { VideoStatus } from '../../../utils/videoStatus';
 import type { RemovalInfo } from '../../../utils/videoRemoval';
 import type { MembersAccessState } from '../../../types/ChannelVideo';
+import type { EpisodeInfo } from '../../../types/tvShows';
 
 export interface VideoModalData {
   youtubeId: string;
@@ -48,10 +49,16 @@ export interface VideoModalProps {
   onAvailabilityDetected?: (youtubeId: string, availability: string | null, membersAccess?: MembersAccessState | null) => void;
   onPublishedDateDetected?: (youtubeId: string, isoDate: string) => void;
   allowIgnore?: boolean;
+  // The video's channel is a TV show with an active show, so its episode can be assigned: only then
+  // does the modal ask for it.
+  tvChannel?: boolean;
+  // An episode was assigned by hand (or its move ended), so the page can reload its episode chips.
+  onEpisodeChanged?: (youtubeId: string) => void;
 }
 
 export interface VideoExtendedMetadata {
   description: string | null;
+  episode?: EpisodeInfo | null;
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;

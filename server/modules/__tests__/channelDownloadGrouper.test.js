@@ -16,9 +16,16 @@ jest.mock('../configModule', () => ({
   getDefaultSubfolder: jest.fn().mockReturnValue(null)
 }));
 
+jest.mock('../tvShows/titleShowStore', () => ({ showFiltersByChannel: jest.fn().mockResolvedValue(new Map()) }));
+jest.mock('../tvShows/channelFolders', () => ({ channelTvFolder: jest.fn(() => null) }));
+jest.mock('../../logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
 const channelDownloadGrouper = require('../channelDownloadGrouper');
 const Channel = require('../../models/channel');
 const configModule = require('../configModule');
+const titleShowStore = require('../tvShows/titleShowStore');
+const channelFolders = require('../tvShows/channelFolders');
+const logger = require('../../logger');
 const path = require('path');
 
 describe('ChannelDownloadGrouper', () => {
@@ -164,6 +171,40 @@ describe('ChannelDownloadGrouper', () => {
       });
     });
 
+    describe('title show filters', () => {
+      const SHOWS = [{ filterRegex: '(?i:a)', excludeRegexes: [] }];
+
+      it('counts title show filters as grouping criteria', () => {
+        expect(new ChannelFilterConfig(null, null, null, null, false, SHOWS).hasGroupingCriteria()).toBe(true);
+      });
+
+      it('tells channels with different show filters apart', () => {
+        const other = [{ filterRegex: '(?i:b)', excludeRegexes: [] }];
+        expect(new ChannelFilterConfig(null, null, null, null, false, SHOWS).buildFilterKey())
+          .not.toBe(new ChannelFilterConfig(null, null, null, null, false, other).buildFilterKey());
+      });
+
+      it('keeps the filter key of a channel without show filters as it was', () => {
+        expect(new ChannelFilterConfig(300, null, 'x', null, false, []).buildFilterKey())
+          .toBe('{"min":300,"max":null,"regex":"x","audio":null,"skipVF":false}');
+      });
+
+      it('applies show filters to a channel downloading only its title shows', () => {
+        const filterConfig = ChannelFilterConfig.fromChannel({ tv_show_only_downloads: true }, {}, SHOWS);
+        expect(filterConfig.showFilters).toEqual(SHOWS);
+      });
+
+      it('ignores show filters of a channel downloading every video', () => {
+        const filterConfig = ChannelFilterConfig.fromChannel({ tv_show_only_downloads: false }, {}, SHOWS);
+        expect(filterConfig.showFilters).toBeNull();
+      });
+
+      it('ignores the switch while the channel has no title shows', () => {
+        const filterConfig = ChannelFilterConfig.fromChannel({ tv_show_only_downloads: true }, {}, []);
+        expect(filterConfig.hasGroupingCriteria()).toBe(false);
+      });
+    });
+
     describe('fromChannel with global flat default', () => {
       const baseChannel = {
         min_duration: null,
@@ -238,7 +279,8 @@ describe('ChannelDownloadGrouper', () => {
           'max_duration',
           'title_filter_regex',
           'audio_format',
-          'skip_video_folder'
+          'skip_video_folder',
+          'tv_show_only_downloads'
         ]
       });
       expect(result).toEqual(mockChannels);
@@ -939,6 +981,182 @@ describe('ChannelDownloadGrouper', () => {
       expect(groups[0].filterConfig.minDuration).toBe(300);
       expect(groups[0].filterConfig.maxDuration).toBe(3600);
       expect(groups[0].filterConfig.titleFilterRegex).toBe('test.*');
+    });
+  });
+
+  describe('generateDownloadGroups with the show-only switch', () => {
+    const SHOWS = [{ filterRegex: '(?i:a)', excludeRegexes: [] }];
+    const channelRow = (channelId, overrides = {}) => ({
+      channel_id: channelId,
+      video_quality: null,
+      sub_folder: 'TV Shows',
+      min_duration: null,
+      max_duration: null,
+      title_filter_regex: null,
+      audio_format: null,
+      skip_video_folder: null,
+      tv_show_only_downloads: false,
+      ...overrides,
+    });
+    const summarize = (groups) => groups.map((group) => [
+      group.channels.map((channel) => channel.channel_id),
+      group.filterConfig.showFilters,
+    ]);
+
+    beforeEach(() => {
+      channelFolders.channelTvFolder.mockImplementation((channel) => (channel.sub_folder === 'TV Shows' ? 'TV Shows' : null));
+    });
+
+    afterEach(() => {
+      channelFolders.channelTvFolder.mockImplementation(() => null);
+    });
+
+    it('asks for no show filters while no channel has the switch on', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('tv'), channelRow('videos', { sub_folder: 'Tech' })]);
+
+      await channelDownloadGrouper.generateDownloadGroups();
+      await channelDownloadGrouper.generateDownloadGroups('480');
+
+      expect(titleShowStore.showFiltersByChannel).not.toHaveBeenCalled();
+    });
+
+    it('keeps the filter keys of channels without the switch as they were', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('tv'), channelRow('videos', { sub_folder: 'Tech', min_duration: 60 })]);
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(groups.map((group) => group.filterConfig.buildFilterKey())).toEqual([
+        '{"min":null,"max":null,"regex":null,"audio":null,"skipVF":false}',
+        '{"min":60,"max":null,"regex":null,"audio":null,"skipVF":false}',
+      ]);
+    });
+
+    it('loads the show filters of TV channels with the switch on, and only theirs', async () => {
+      Channel.findAll.mockResolvedValue([
+        channelRow('shows', { tv_show_only_downloads: true }),
+        channelRow('all'),
+        channelRow('resting', { sub_folder: 'Tech', tv_show_only_downloads: true }),
+      ]);
+
+      await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(titleShowStore.showFiltersByChannel).toHaveBeenCalledWith(['shows']);
+    });
+
+    it('downloads a channel limited to its title shows in its own group', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true }), channelRow('all')]);
+      titleShowStore.showFiltersByChannel.mockResolvedValueOnce(new Map([['shows', SHOWS]]));
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(summarize(groups)).toEqual([[['shows'], SHOWS], [['all'], null]]);
+    });
+
+    it('keeps the show filters when a quality override groups by folder only', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true }), channelRow('all')]);
+      titleShowStore.showFiltersByChannel.mockResolvedValueOnce(new Map([['shows', SHOWS]]));
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups('480');
+
+      expect(summarize(groups)).toEqual([[['shows'], SHOWS], [['all'], null]]);
+    });
+
+    it('downloads a TV channel with the switch on and no active show as usual', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true }), channelRow('all')]);
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(summarize(groups)).toEqual([[['shows', 'all'], null]]);
+    });
+
+    it('downloads a channel resting as Videos with the switch on as usual', async () => {
+      Channel.findAll.mockResolvedValue([
+        channelRow('resting', { sub_folder: 'Tech', tv_show_only_downloads: true }),
+        channelRow('other', { sub_folder: 'Tech' }),
+      ]);
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect([titleShowStore.showFiltersByChannel.mock.calls, summarize(groups)]).toEqual([[], [[['resting', 'other'], null]]]);
+    });
+
+    describe('when the show filters cannot be read', () => {
+      const error = new Error('Database unavailable');
+      const channels = () => [
+        channelRow('shows', { tv_show_only_downloads: true }),
+        channelRow('all'),
+        channelRow('videos', { sub_folder: 'Tech', min_duration: 60 }),
+      ];
+      const keysOf = (groups) => groups.map((group) => [
+        group.channels.map((channel) => channel.channel_id),
+        group.filterConfig.buildFilterKey(),
+      ]);
+      const EXPECTED = [
+        [['all'], '{"min":null,"max":null,"regex":null,"audio":null,"skipVF":false}'],
+        [['videos'], '{"min":60,"max":null,"regex":null,"audio":null,"skipVF":false}'],
+      ];
+
+      beforeEach(() => {
+        Channel.findAll.mockResolvedValue(channels());
+        titleShowStore.showFiltersByChannel.mockRejectedValueOnce(error);
+      });
+
+      it('leaves the switch channels out and groups the others as usual', async () => {
+        const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+        expect(keysOf(groups)).toEqual(EXPECTED);
+      });
+
+      it('leaves the switch channels out with a quality override too', async () => {
+        const groups = await channelDownloadGrouper.generateDownloadGroups('480');
+
+        expect(keysOf(groups)).toEqual(EXPECTED);
+      });
+
+      it('logs one warning with the error and the channels left out', async () => {
+        await channelDownloadGrouper.generateDownloadGroups();
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith({ err: error, channelIds: ['shows'] }, expect.any(String));
+      });
+
+      it('names the channels left out on the groups it returns', async () => {
+        const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+        expect(groups.channelsLeftOut).toEqual(['shows']);
+      });
+
+      it('names the channels left out with a quality override too', async () => {
+        const groups = await channelDownloadGrouper.generateDownloadGroups('480');
+
+        expect(groups.channelsLeftOut).toEqual(['shows']);
+      });
+
+      it('names the channels left out when no channel is left to group', async () => {
+        Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true })]);
+
+        const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+        expect([groups.length, groups.channelsLeftOut]).toEqual([0, ['shows']]);
+      });
+    });
+
+    it('names no channel left out when the show filters are read', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true }), channelRow('all')]);
+      titleShowStore.showFiltersByChannel.mockResolvedValueOnce(new Map([['shows', SHOWS]]));
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(groups.channelsLeftOut).toBeUndefined();
+    });
+
+    it('gives a lone switch channel with show filters a group that needs grouping', async () => {
+      Channel.findAll.mockResolvedValue([channelRow('shows', { tv_show_only_downloads: true })]);
+      titleShowStore.showFiltersByChannel.mockResolvedValueOnce(new Map([['shows', SHOWS]]));
+
+      const groups = await channelDownloadGrouper.generateDownloadGroups();
+
+      expect(groups.map((group) => [group.subFolder, group.filterConfig.hasGroupingCriteria()])).toEqual([['TV Shows', true]]);
     });
   });
 });

@@ -11,6 +11,7 @@ describe('VideoMetadataModule', () => {
   let mockYoutubeApi;
   let mockChannelVideoReanchor;
   let mockCommandBuilder;
+  let mockEpisodeInfo;
 
   beforeEach(() => {
     jest.resetModules();
@@ -87,6 +88,8 @@ describe('VideoMetadataModule', () => {
       ]),
     };
 
+    mockEpisodeInfo = { getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) };
+    jest.doMock('../tvShows/episodeInfo', () => mockEpisodeInfo);
     jest.doMock('fs', () => ({ promises: mockFs }));
     jest.doMock('../../models', () => ({ Video: mockVideo }));
     jest.doMock('../../models/channelvideo', () => mockChannelVideo);
@@ -622,6 +625,44 @@ describe('VideoMetadataModule', () => {
       expect(mockChannelVideo.update).not.toHaveBeenCalled();
       expect(mockChannelVideoReanchor.applyExactDateForVideo).not.toHaveBeenCalled();
       expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('episode details', () => {
+    const EPISODE = { showName: 'Show', season: 2024, episode: 3151200, code: 'S2024E03151200' };
+    const info = JSON.stringify({ description: 'd', _actual_filepath: '/data/Show/Season 2024/ep.mp4' });
+
+    beforeEach(() => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readFile.mockResolvedValue(info);
+      mockVideo.findOne.mockResolvedValue(null);
+    });
+
+    test.each(['getVideoMetadata', 'getCachedVideoMetadata'])('%s returns episode from the map', async (method) => {
+      mockEpisodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map([['abc123', EPISODE]]));
+
+      const result = await videoMetadataModule[method]('abc123');
+
+      expect(mockEpisodeInfo.getEpisodeInfoMap).toHaveBeenCalledWith([
+        { youtubeId: 'abc123', filePath: '/data/Show/Season 2024/ep.mp4' }
+      ]);
+      expect(result.episode).toEqual(EPISODE);
+    });
+
+    test.each(['getVideoMetadata', 'getCachedVideoMetadata'])('%s returns episode null when the video is not an episode', async (method) => {
+      const result = await videoMetadataModule[method]('abc123');
+
+      expect(result.episode).toBeNull();
+    });
+
+    test.each(['getVideoMetadata', 'getCachedVideoMetadata'])('%s leaves episode null and warns when the lookup rejects', async (method) => {
+      mockEpisodeInfo.getEpisodeInfoMap.mockRejectedValue(new Error('db down'));
+
+      const result = await videoMetadataModule[method]('abc123');
+
+      expect(result.episode).toBeNull();
+      expect(result.description).toBe('d');
+      expect(mockLogger.warn).toHaveBeenCalled();
     });
   });
 

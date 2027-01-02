@@ -4,16 +4,33 @@
 const storageGuard = require('../storageGuard');
 const { JOB_NOT_STARTED } = require('../constants/jobOutputPrefixes');
 const logger = require('../../logger');
+const { isDownloadJob } = require('../download/jobTypes');
+const reorganizeLock = require('../reorganize/reorganizeLock');
 const jobRegistry = require('./jobRegistry');
 const jobLifecycle = require('./jobLifecycle');
 
 class JobQueue {
+  constructor() {
+    // Awaited before the queue starts its next job; see onBeforeNextJob.
+    this.beforeNextJobListeners = new Set();
+  }
+
   // Jobs held while downloads were paused for storage start once it clears.
   listenForDownloadsResumed() {
     storageGuard.on('resumed', () => {
       if (jobRegistry.getInProgressJobId()) return;
       this.startNextJob().catch((err) => {
         logger.error({ err }, 'Failed to start queued job after downloads resumed');
+      });
+    });
+  }
+
+  // Download jobs held while a move of downloaded files ran start once it ends.
+  listenForReorganizeEnd() {
+    reorganizeLock.on('released', () => {
+      if (jobRegistry.getInProgressJobId()) return;
+      this.startNextJob().catch((err) => {
+        logger.error({ err }, 'Failed to start queued job after the move of downloads finished');
       });
     });
   }
@@ -52,6 +69,11 @@ class JobQueue {
       logger.info('Downloads are paused for storage; holding queued jobs');
       return;
     }
+    if (reorganizeLock.isActive()) {
+      logger.info('Downloads are being moved; holding queued jobs');
+      return;
+    }
+    if (this.beforeNextJobListeners.size > 0) await this.runBeforeNextJob();
     const jobs = jobRegistry.getAllJobs();
     for (let id in jobs) {
       if (jobs[id].status !== 'Pending') continue;
@@ -101,12 +123,54 @@ class JobQueue {
     await this.startNextJob();
   }
 
+  /** Whether a download job waits in the queue. */
+  hasPendingDownloadJobs() {
+    return Object.values(jobRegistry.getAllJobs())
+      .some((job) => job.status === 'Pending' && isDownloadJob(job.jobType));
+  }
+
+  /**
+   * Run work that must happen between download jobs (title shows write
+   * complete.list only while no job runs). Awaited before any job starts,
+   * queued or new; a failing listener never holds the queue. With no
+   * listener nothing is awaited.
+   * @param {Function} listener - async, called with no arguments
+   * @returns {Function} unsubscribe
+   */
+  onBeforeNextJob(listener) {
+    this.beforeNextJobListeners.add(listener);
+    return () => this.beforeNextJobListeners.delete(listener);
+  }
+
+  async runBeforeNextJob() {
+    for (const listener of this.beforeNextJobListeners) {
+      try {
+        await listener();
+      } catch (err) {
+        logger.warn({ err }, 'Before-next-job listener failed');
+      }
+    }
+  }
+
   async addOrUpdateJob(jobData, isNextJob = false, preferredJobId = null) {
+    // Work that must happen between jobs finishes before a job starts here
+    // too, and the queue state is read after it. The check-and-set below
+    // stays synchronous (addJob records the job before its first await).
+    if (this.beforeNextJobListeners.size > 0 && !jobRegistry.getInProgressJobId()) {
+      await this.runBeforeNextJob();
+    }
     let jobId;
     const inProgressJobId = jobRegistry.getInProgressJobId();
+    // A move of downloaded files touches what the download would write next
+    // to, so download jobs wait for it in the queue.
+    const heldForReorganize = reorganizeLock.isActive() && isDownloadJob(jobData.jobType);
     if (!isNextJob) {
-      if (inProgressJobId) {
-        logger.info({ jobType: jobData.jobType }, 'A job is already in progress. Adding job to the queue');
+      if (inProgressJobId || heldForReorganize) {
+        if (inProgressJobId) {
+          logger.info({ jobType: jobData.jobType }, 'A job is already in progress. Adding job to the queue');
+        } else {
+          logger.info({ jobType: jobData.jobType }, 'Downloads are being moved. Adding job to the queue until the move finishes');
+        }
         jobData.status = 'Pending';
         jobId = preferredJobId
           ? await jobLifecycle.addJob(jobData, preferredJobId)
@@ -118,7 +182,7 @@ class JobQueue {
           ? await jobLifecycle.addJob(jobData, preferredJobId)
           : await jobLifecycle.addJob(jobData);
       }
-    } else if (isNextJob && !inProgressJobId) {
+    } else if (isNextJob && !inProgressJobId && !heldForReorganize) {
       logger.info('This is a "next job", flipping from Pending to In Progress');
       await jobLifecycle.updateJob(jobData.id, {
         status: 'In Progress',
@@ -126,6 +190,8 @@ class JobQueue {
       });
       jobId = jobData.id;
       jobLifecycle.emitJobsUpdated(jobId, 'In Progress');
+    } else if (heldForReorganize) {
+      logger.info({ jobId: jobData.id }, 'Downloads are being moved; the queued job stays Pending');
     } else {
       logger.warn('Cannot start next job as a job is already in progress');
     }

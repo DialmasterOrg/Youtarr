@@ -5,6 +5,8 @@ const { channelDownloadAllJobLabel } = require('./download/jobTypes');
 const { MEDIA_TAB_TYPE_MAP } = require('./tabsUtils');
 const logger = require('../logger');
 const videoActivity = require('./download/videoActivity');
+const titleShowQueries = require('./tvShows/titleShowQueries');
+const { channelTvFolder } = require('./tvShows/channelFolders');
 const { findArchiveOnlyIds } = require('./archiveOnlyIds');
 const membersAccess = require('./membersAccess');
 const { buildWatchUrl } = require('./constants/youtube');
@@ -12,7 +14,13 @@ const { buildWatchUrl } = require('./constants/youtube');
 // "Download all videos for a channel" (one tab at a time). Assumes the caller
 // already ran the fetch-all ("Load More") flow, so channelvideos is complete.
 class ChannelDownloadAllModule {
-  async getDownloadableVideos(channelId, tabType) {
+  /**
+   * @param {string} channelId
+   * @param {string} tabType
+   * @param {Object|null} [channel] - channels row; a TV channel with tv_show_only_downloads gets only
+   *   title show episodes (while it has an active title show)
+   */
+  async getDownloadableVideos(channelId, tabType, channel = null) {
     const mediaType = MEDIA_TAB_TYPE_MAP[tabType] || 'video';
 
     const rows = await ChannelVideo.findAll({
@@ -60,14 +68,21 @@ class ChannelDownloadAllModule {
       candidates.map((row) => row.youtube_id).filter((id) => !downloaded.has(id))
     );
 
-    return candidates
-      .filter((row) => !downloaded.has(row.youtube_id) && !archiveOnly.has(row.youtube_id) && !videoActivity.isActive(row.youtube_id))
+    const downloadable = candidates
+      .filter((row) => !downloaded.has(row.youtube_id) && !archiveOnly.has(row.youtube_id) && !videoActivity.isActive(row.youtube_id));
+    // The show-only switch counts only while the channel's own folder is a
+    // TV shows folder; null from showEpisodeIds means no active title show.
+    const episodes = channel && channel.tv_show_only_downloads && channelTvFolder(channel)
+      ? await titleShowQueries.showEpisodeIds(channelId, downloadable.map((row) => row.youtube_id))
+      : null;
+    return downloadable
+      .filter((row) => !episodes || episodes.has(row.youtube_id))
       .map((row) => ({ youtube_id: row.youtube_id, duration: row.duration }));
   }
 
   async getPreview(channelId, tabType) {
-    await this.findChannelOrThrow(channelId);
-    const videos = await this.getDownloadableVideos(channelId, tabType);
+    const channel = await this.findChannelOrThrow(channelId);
+    const videos = await this.getDownloadableVideos(channelId, tabType, channel);
 
     let totalDurationSeconds = 0;
     let missingDurations = 0;
@@ -84,7 +99,7 @@ class ChannelDownloadAllModule {
 
   async startDownloadAll(channelId, tabType, overrideSettings = {}) {
     const channel = await this.findChannelOrThrow(channelId);
-    const videos = await this.getDownloadableVideos(channelId, tabType);
+    const videos = await this.getDownloadableVideos(channelId, tabType, channel);
 
     if (videos.length === 0) {
       return { queued: 0 };

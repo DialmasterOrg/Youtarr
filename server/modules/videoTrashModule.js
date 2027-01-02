@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { Op } = require('sequelize');
 const { sequelize } = require('../db.js');
-const { Video, JobVideo, VideoWatchStatus, PlaylistVideo } = require('../models');
+const { Video, JobVideo, VideoWatchStatus, WatchStatusHold, PlaylistVideo } = require('../models');
 const configModule = require('./configModule');
 const messageEmitter = require('./messageEmitter');
 const archiveModule = require('./archiveModule');
@@ -244,6 +244,8 @@ class VideoTrashModule {
         linkedJobIds = links.map((link) => link.job_id);
         // jobvideos.video_id has a restricting foreign key: children first.
         await VideoWatchStatus.destroy({ where: { video_id: ids }, transaction });
+        // A move's watch state holds go with the video, or a pending one would be pushed for 14 days.
+        await WatchStatusHold.destroy({ where: { video_id: ids }, transaction });
         await JobVideo.destroy({ where: { video_id: ids }, transaction });
         await PlaylistVideo.update({ downloaded_at: null }, { where: { youtube_id: youtubeIds }, transaction });
         await Video.destroy({ where: { id: ids, [Op.or]: stateClauses }, transaction });

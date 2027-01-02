@@ -238,6 +238,30 @@ function getCachedYtDlpVersion() {
   return cachedYtDlpVersion;
 }
 
+// A move a restart interrupted is resumed before the startup rescan: the
+// rescan would read the half-moved library and repoint the rows the resume
+// relies on. recover() reuses guardInterrupted's startup read, so with no
+// interrupted move it queries nothing.
+function resumeMovesThenRescan({ reorganizeRunner, videosModule }) {
+  return reorganizeRunner.recover()
+    .catch((err) => {
+      logger.error({ err }, 'Could not resume a move a restart interrupted');
+    })
+    .then(() => {
+      logger.info('Starting async video metadata backfill');
+      return videosModule.backfillVideoMetadata({ trigger: 'startup' });
+    })
+    .then((result) => {
+      // A failed run resolves with status 'error' and has already logged why.
+      if (!result || result.status !== 'error') {
+        logger.info('Video metadata backfill completed successfully');
+      }
+    })
+    .catch((err) => {
+      logger.error({ err }, 'Video metadata backfill failed');
+    });
+}
+
 const isWslEnvironment = (() => {
   if (process.platform !== 'linux') {
     return false;
@@ -272,6 +296,12 @@ const initialize = async () => {
     logLevelSync.subscribe();
     const channelModule = require('./modules/channelModule');
     const subfolderModule = require('./modules/subfolderModule');
+    const { libraryLayouts, folderChoice, titleShowStore } = require('./modules/tvShows');
+    const archiveSuppressor = require('./modules/tvShows/archiveSuppressor');
+    await libraryLayouts.load();
+    // Not awaited: until it loads every channel answers "no title shows", and
+    // it never rejects (a failed load is logged and retried on its own).
+    void titleShowStore.loadChannelsWithShows();
     const plexModule = require('./modules/plexModule');
     const downloadModule = require('./modules/downloadModule');
     const jobModule = require('./modules/jobModule');
@@ -300,6 +330,11 @@ const initialize = async () => {
     const { downloadsFolderBlock } = require('./modules/libraryRootCheck');
     const membersAccess = require('./modules/membersAccess');
     const cookieHealth = require('./modules/cookieHealth');
+    const channelSettingsModule = require('./modules/channelSettingsModule');
+    const mediaServerSync = require('./modules/mediaServers/mediaServerSync');
+    const watchStatusSync = require('./modules/mediaServers/watchStatusSync');
+    const watchStatusHolds = require('./modules/mediaServers/watchStatusHolds');
+    const { runner: reorganizeRunner, lock: reorganizeLock } = require('./modules/reorganize');
 
     // Downloads wait while the downloads folder looks unmounted or is not the
     // library: they would land where the library is not, and a file in an
@@ -314,11 +349,36 @@ const initialize = async () => {
     cookieHealth.useRunHistory(scheduledTaskRuns);
     tabVideoCounts.setDownloadActivityCheck(() => jobModule.getInProgressJobId() !== null);
     autoDownloadScheduler.setRunTracker(downloadRunTracker);
+    // Read before the first watch status sync can run: the sync skips held
+    // watch state handling while no hold exists.
+    await watchStatusHolds.loadHasHolds();
+    // A move of downloaded files starts only while none of these touches them.
+    reorganizeRunner.initialize({
+      jobModule, scheduledTaskManager, videosModule, mediaServerSync, watchStatusSync, channelSettingsModule,
+    });
+    // A move a restart interrupted holds the lock from here, before the
+    // routes are registered and the server listens, until recover() resumes
+    // or closes it after listen (released then if the database is unhealthy).
+    await reorganizeRunner.guardInterrupted();
+    // And while it runs, the scheduled tasks that read or write downloaded
+    // files wait: a manual run is refused, a timed one recorded as skipped.
+    const moveExclusiveTaskIds = new Set(reorganizeRunner.EXCLUSIVE_TASK_IDS);
+    scheduledTaskManager.setExclusiveBlocker((id) => (moveExclusiveTaskIds.has(id) ? reorganizeLock.runBlocker() : null));
     // A queued job abandoned before it started still counts toward its run.
     jobModule.onJobAbandoned((event) => downloadRunTracker.handleAbandonedJob(event));
     // Every final status, whichever path set it, so a run never waits on a
     // job that ended without reporting its results.
     jobModule.onJobEnded((event) => downloadRunTracker.handleJobEnded(event));
+    // Title shows suppress duplicate episodes in complete.list, which must not
+    // change under a running download job: writes wait for the queue to idle.
+    // The hook is registered before the startup flush, so a job that starts
+    // meanwhile waits for that flush to finish. Only a TV shows folder can
+    // hold title shows, so without one no job pays for a flush.
+    archiveSuppressor.initialize({ isDownloadRunning: () => Boolean(jobModule.getInProgressJobId()) });
+    jobModule.onBeforeNextJob(() => (libraryLayouts.hasTvFolders() ? archiveSuppressor.flush() : undefined));
+    archiveSuppressor.flush().catch((err) => {
+      logger.error({ err }, 'Could not apply pending complete.list changes for duplicate episodes');
+    });
     // External API requests run in the background: approvals wake the
     // executor, its sweep retries held work, and finished downloads close
     // their requests through the job-ended hook.
@@ -433,6 +493,7 @@ const initialize = async () => {
       messageEmitter,
       Channel,
       subfolderModule,
+      folderChoice,
     });
 
     logger.info({ directoryPath: configModule.directoryPath }, 'YouTube downloads directory configured');
@@ -886,19 +947,10 @@ const initialize = async () => {
               });
           }, 2000); // Delay 2 seconds to let other startup tasks complete
 
-          // Run video metadata backfill asynchronously after server starts
+          // Run video metadata backfill asynchronously after server starts,
+          // once a move a restart interrupted has been resumed
           setTimeout(() => {
-            logger.info('Starting async video metadata backfill');
-            videosModule.backfillVideoMetadata({ trigger: 'startup' })
-              .then((result) => {
-                // A failed run resolves with status 'error' and has already logged why.
-                if (!result || result.status !== 'error') {
-                  logger.info('Video metadata backfill completed successfully');
-                }
-              })
-              .catch(err => {
-                logger.error({ err }, 'Video metadata backfill failed');
-              });
+            resumeMovesThenRescan({ reorganizeRunner, videosModule });
           }, 5000); // Delay 5 seconds to avoid blocking startup
 
           // Count channel tabs whose counts are missing or old (first run
@@ -911,6 +963,8 @@ const initialize = async () => {
           }, STARTUP_TAB_COUNT_REFRESH_DELAY_MS);
         } else {
           logger.warn('Skipping cron jobs and background tasks - database is not healthy');
+          // Nothing resumes a move a restart interrupted now, so its lock is let go.
+          reorganizeRunner.releaseGuard();
         }
       });
     }
@@ -963,5 +1017,6 @@ module.exports = {
   app,
   initialize,
   parseTrustProxySetting,
-  getClientAddress
+  getClientAddress,
+  resumeMovesThenRescan
 };

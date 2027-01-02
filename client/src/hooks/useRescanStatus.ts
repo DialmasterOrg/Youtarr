@@ -4,6 +4,8 @@ import { serverErrorMessage } from '../utils/requestError';
 import { useSocketEvents } from './useSocketEvents';
 
 const RESCAN_MESSAGE_TYPES = ['rescanStatus'];
+// The 409 reason that means a rescan is already running (scheduledTaskManager).
+const RESCAN_RUNNING_REASON = 'running';
 
 export type RescanTrigger = 'manual' | 'scheduled' | 'startup';
 // timed-out: only runs from releases before the disk walk was exempt from the time limit.
@@ -155,8 +157,10 @@ export function useRescanStatus(token: string | null): UseRescanStatusReturn {
       await axios.post('/api/maintenance/rescan-files', body, { headers });
       return { started: true };
     } catch (err: unknown) {
-      if (axios.isAxiosError(err) && err.response?.status === 409) {
+      if (axios.isAxiosError<{ reason?: string }>(err) && err.response?.status === 409) {
         setTriggerError(serverErrorMessage(err, 'Rescan already in progress'));
+        // Any other refusal (a move of downloads, for one) started nothing.
+        if (err.response.data?.reason !== RESCAN_RUNNING_REASON) setRunning(false);
         return { started: false };
       }
       // No version bump here, on purpose: a status load sent during this

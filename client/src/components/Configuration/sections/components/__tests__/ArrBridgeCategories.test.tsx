@@ -6,7 +6,7 @@ import { renderWithProviders } from '../../../../../test-utils';
 import { ArrCategory } from '../../../utils/arrBridgeSetup';
 
 jest.mock('../../../../../hooks/useSubfolders', () => ({
-  useSubfolders: () => ({ subfolders: ['__Shows'], loading: false, createSubfolder: jest.fn() }),
+  useSubfolders: () => ({ subfolders: ['__Shows'], tvSubfolders: [], loading: false, createSubfolder: jest.fn() }),
 }));
 
 // The real control is a Select with its own tests; here it only has to show

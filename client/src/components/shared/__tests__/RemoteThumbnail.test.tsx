@@ -15,6 +15,12 @@ describe('RemoteThumbnail', () => {
     expect(screen.getByText('4:10')).toBeInTheDocument();
   });
 
+  test('names the image when given an alternative text', () => {
+    render(<RemoteThumbnail src="https://i.ytimg.com/vi/abc/mqdefault.jpg" alt="Thumbnail of Final Life" />);
+
+    expect(screen.getByRole('img', { name: 'Thumbnail of Final Life' })).toHaveAttribute('src', 'https://i.ytimg.com/vi/abc/mqdefault.jpg');
+  });
+
   test('leaves the placeholder box when there is no thumbnail', () => {
     render(<RemoteThumbnail src={null} />);
 

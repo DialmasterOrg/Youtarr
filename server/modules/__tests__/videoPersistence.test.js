@@ -166,6 +166,22 @@ describe('videoPersistence', () => {
 
       expect(data.video_resolution).toBe(1080);
     });
+
+    test.each([
+      ['create', true, 'UCartist'],
+      ['create', true, null],
+      ['update', false, 'UCartist'],
+      ['update', false, null],
+    ])('passes owner_channel_id through on %s (new video: %s, owner: %s)', (_label, isNewVideo, owner) => {
+      const data = videoPersistence.prepareVideoDataForSave({
+        youtubeId: 'abc123',
+        filePath: '/videos/a.mp4',
+        fileSize: '1000',
+        owner_channel_id: owner,
+      }, isNewVideo);
+
+      expect(data).toHaveProperty('owner_channel_id', owner);
+    });
   });
 
   describe('upsertVideoForJob', () => {

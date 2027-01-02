@@ -4,6 +4,10 @@ const mockFactories = require('./mockFactories');
 
 jest.mock('../../../logger');
 jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoModel());
+jest.mock('../../../models/channel', () => ({ findOne: jest.fn() }));
+// No channel has a title show unless a test says otherwise.
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
+jest.mock('../../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
 
 describe('channelVideoWriter', () => {
   let channelVideoWriter;
@@ -399,6 +403,98 @@ describe('channelVideoWriter', () => {
 
       // Consistent fetched dates need no phase-2 rewrite.
       expect(ChannelVideo.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('title show classification of new videos', () => {
+    let Channel;
+    let titleShowStore;
+    let titleShowSaver;
+    let logger;
+
+    beforeEach(() => {
+      Channel = require('../../../models/channel');
+      titleShowStore = require('../../tvShows/titleShowStore');
+      titleShowSaver = require('../../tvShows/titleShowSaver');
+      logger = require('../../../logger');
+      let nextId = 1;
+      ChannelVideo.findOrCreate.mockImplementation(async ({ where, defaults }) => (
+        where.youtube_id === 'old'
+          ? [{ id: 0, publishedAt: '2020-01-01T00:00:00Z', published_at_source: 'approximate', update: jest.fn() }, false]
+          : [{ id: nextId++, publishedAt: defaults.publishedAt, published_at_source: defaults.published_at_source, update: jest.fn() }, true]
+      ));
+    });
+
+    test('classifies the videos the refresh added for a channel with title shows', async () => {
+      const channel = { channel_id: 'UC123', sub_folder: 'TV Shows', enabled: true };
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      Channel.findOne.mockResolvedValue(channel);
+
+      await channelVideoWriter.insertVideosIntoDb([
+        { ...mockVideoData, youtube_id: 'new' }, { ...mockVideoData, youtube_id: 'old' },
+      ], 'UC123');
+
+      expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith('UC123');
+      expect(Channel.findOne).toHaveBeenCalledWith({ where: { channel_id: 'UC123' } });
+      expect(titleShowSaver.classifyNew).toHaveBeenCalledWith({ channel, youtubeIds: ['new'] });
+    });
+
+    test('passes an unsubscribed channel too: its shows stay', async () => {
+      const channel = { channel_id: 'UC123', sub_folder: 'TV Shows', enabled: false };
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      Channel.findOne.mockResolvedValue(channel);
+
+      await channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'new' }], 'UC123');
+
+      expect(titleShowSaver.classifyNew).toHaveBeenCalledWith({ channel, youtubeIds: ['new'] });
+    });
+
+    test('loads no channel and classifies nothing for a channel without title shows', async () => {
+      titleShowStore.hasActiveShows.mockReturnValue(false);
+
+      const result = await channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'new' }], 'UC123');
+
+      expect(result).toEqual({ created: 1 });
+      expect(Channel.findOne).not.toHaveBeenCalled();
+      expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+    });
+
+    test('loads no channel when the refresh added no video', async () => {
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+
+      await channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'old' }], 'UC123');
+
+      expect(Channel.findOne).not.toHaveBeenCalled();
+      expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+    });
+
+    test('classifies nothing when the channel row is gone', async () => {
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      Channel.findOne.mockResolvedValue(null);
+
+      await channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'new' }], 'UC123');
+
+      expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
+    });
+
+    test('never fails the refresh when classification fails, and logs the error', async () => {
+      const failure = new Error('python crashed');
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      Channel.findOne.mockResolvedValue({ channel_id: 'UC123', sub_folder: 'TV Shows', enabled: true });
+      titleShowSaver.classifyNew.mockRejectedValue(failure);
+
+      await expect(channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'new' }], 'UC123'))
+        .resolves.toEqual({ created: 1 });
+      expect(logger.warn).toHaveBeenCalledWith({ err: failure, channelId: 'UC123' }, expect.any(String));
+    });
+
+    test('never fails the refresh when the channel cannot be loaded', async () => {
+      titleShowStore.hasActiveShows.mockReturnValue(true);
+      Channel.findOne.mockRejectedValue(new Error('db down'));
+
+      await expect(channelVideoWriter.insertVideosIntoDb([{ ...mockVideoData, youtube_id: 'new' }], 'UC123'))
+        .resolves.toEqual({ created: 1 });
+      expect(titleShowSaver.classifyNew).not.toHaveBeenCalled();
     });
   });
 });

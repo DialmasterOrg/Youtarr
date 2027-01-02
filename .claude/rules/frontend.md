@@ -14,6 +14,7 @@ Apply these when creating or substantially rewriting client code. Scope Discipli
 - `Configuration/` has no top-level component: it holds the settings sections, hooks and shared settings UI that `Settings/Settings.tsx` mounts.
 - `components/ui/` holds theme-neutral primitives (Button, Card, Dialog, Select, Box, Typography, Chip and so on) built on Radix and styled with CSS variables plus Tailwind. Use these; MUI is not installed.
 - `ui/Menu` and `ui/Popover` portal to `document.body`: a transformed ancestor (a Card's hover lift) would otherwise become the containing block for their fixed positioning. Neither is used inside a modal Dialog, which disables pointer events outside its content.
+- `ui/TextField` keeps an empty field's label on the border and shows its placeholder only with `shrinkLabel` (opt-in). `InputLabelProps.shrink` is typed but ignored, and callers pass it, so honouring it would change their fields.
 - `ui/AccordionContent` stays mounted when collapsed (tests can query it) but is `invisible`, so its controls leave the tab order and the accessibility tree.
 - `ui/Tooltip` adds no element around its trigger, on touch or with a mouse (controlled `open` aside): a wrapper span became the containing block of absolutely positioned triggers and moved thumbnail buttons on phones.
 - `components/layout/`: `AppShell.tsx` is the outer frame, `NavSidebar.tsx` and `NavHeader.tsx` own desktop and mobile nav, `navLayoutConstants.ts` the shared sizing, `layoutFallback.css` fallback variables for themes that skip layout overrides.

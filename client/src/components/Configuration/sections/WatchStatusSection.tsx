@@ -110,8 +110,8 @@ export function WatchStatusSection({ config, token, onConfigChange }: WatchStatu
       <Typography variant="body2" color="text.secondary" className="mb-4">
         Periodically pulls each video&apos;s watch status
         from your connected media servers into Youtarr. By default every server user is included;
-        other Plex users are read from the server&apos;s play history. Sync is one-way: nothing is
-        written back to your media servers.
+        other Plex users are read from the server&apos;s play history. Youtarr only reads watch status,
+        with one exception: after it moves downloaded files, it restores the watch state those videos had.
       </Typography>
 
       <Accordion className="mb-4">

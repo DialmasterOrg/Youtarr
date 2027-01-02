@@ -1,7 +1,7 @@
 import { useLocation } from 'react-router-dom';
 import React from 'react';
 import { act } from 'react-dom/test-utils';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import ChannelListRow from '../ChannelListRow';
@@ -113,6 +113,15 @@ jest.mock('../chips', () => ({
       autoRemovalProtected ? 'Protected (All)' : `Protected (${keepRecentCount})`
     );
   },
+  TvChip: function MockTvChip() {
+    const React = require('react');
+    return React.createElement('div', { 'data-testid': 'tv-chip' }, 'TV');
+  },
+  ShowsChip: function MockShowsChip({ count }: { count: number }) {
+    const React = require('react');
+    if (!count) return null;
+    return React.createElement('div', { 'data-testid': 'shows-chip' }, `${count} shows`);
+  },
 }));
 
 describe('ChannelListRow', () => {
@@ -203,6 +212,69 @@ describe('ChannelListRow', () => {
       renderWithProviders(<ChannelListRow {...defaultProps} />);
 
       expect(screen.queryByTestId('protected-chip')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Type column', () => {
+    const tvChannel: Channel = { ...mockChannel, layout: 'tv' };
+
+    test('renders no Type column by default', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={tvChannel} />);
+
+      expect(screen.queryByTestId('channel-type-cell')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+
+    test('renders TvChip in the Type column for a TV channel', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={tvChannel} showTypeColumn />);
+
+      expect(within(screen.getByTestId('channel-type-cell')).getByTestId('tv-chip')).toBeInTheDocument();
+    });
+
+    test('leaves the Type column empty for a channel in a Videos folder', () => {
+      renderWithProviders(
+        <ChannelListRow {...defaultProps} channel={{ ...mockChannel, layout: 'videos' }} showTypeColumn />
+      );
+
+      expect(screen.getByTestId('channel-type-cell')).toBeEmptyDOMElement();
+      expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+
+    test('renders TvChip with the quality and folder chips on mobile', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} isMobile channel={tvChannel} />);
+
+      expect(screen.getByTestId('tv-chip')).toBeInTheDocument();
+    });
+
+    test('does not render TvChip on mobile for a channel in a Videos folder', () => {
+      renderWithProviders(
+        <ChannelListRow {...defaultProps} isMobile channel={{ ...mockChannel, layout: 'videos' }} />
+      );
+
+      expect(screen.queryByTestId('tv-chip')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Shows chip', () => {
+    const showsChannel: Channel = { ...mockChannel, layout: 'tv', titleShows: 2 };
+
+    test('counts a TV channel\'s shows beside its folder on desktop', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={showsChannel} showTypeColumn />);
+
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+      expect(within(screen.getByTestId('channel-type-cell')).queryByTestId('shows-chip')).not.toBeInTheDocument();
+    });
+
+    test('counts a TV channel\'s shows with the quality and folder chips on mobile', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} isMobile channel={showsChannel} />);
+
+      expect(screen.getByTestId('shows-chip')).toHaveTextContent('2 shows');
+    });
+
+    test('renders no shows chip for a channel without shows', () => {
+      renderWithProviders(<ChannelListRow {...defaultProps} channel={{ ...mockChannel, layout: 'tv' }} showTypeColumn />);
+
+      expect(screen.queryByTestId('shows-chip')).not.toBeInTheDocument();
     });
   });
 

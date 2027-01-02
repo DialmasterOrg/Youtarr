@@ -9,11 +9,13 @@ const SIZE = { width: REMOTE_THUMB_WIDTH, height: REMOTE_THUMB_HEIGHT };
 interface RemoteThumbnailProps {
   // A thumbnail YouTube serves; a missing one leaves the placeholder box.
   src?: string | null;
+  // Left out, the image is decorative (a list row names the video beside it).
+  alt?: string;
   className?: string;
   children?: React.ReactNode;
 }
 
-function RemoteThumbnail({ src, className = 'inline-block', children }: RemoteThumbnailProps) {
+function RemoteThumbnail({ src, alt = '', className = 'inline-block', children }: RemoteThumbnailProps) {
   return (
     <div
       className={cn(
@@ -25,7 +27,7 @@ function RemoteThumbnail({ src, className = 'inline-block', children }: RemoteTh
       {src && (
         <img
           src={src}
-          alt=""
+          alt={alt}
           className="block object-cover rounded-[var(--radius-thumb)]"
           style={SIZE}
           loading="lazy"

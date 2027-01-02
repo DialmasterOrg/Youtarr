@@ -4,6 +4,8 @@ import { FormControl, FormHelperText, InputLabel, Select, MenuItem } from '../ui
 export interface OptionSelectItem {
   value: string;
   label: React.ReactNode;
+  /** Listed but not selectable */
+  disabled?: boolean;
 }
 
 export interface OptionSelectProps {
@@ -57,7 +59,7 @@ export function OptionSelect({
           </MenuItem>
         )}
         {options.map((option) => (
-          <MenuItem key={option.value} value={option.value}>
+          <MenuItem key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}
           </MenuItem>
         ))}

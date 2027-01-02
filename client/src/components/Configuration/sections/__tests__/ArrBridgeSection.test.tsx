@@ -14,7 +14,7 @@ jest.mock('../../hooks/useArrBridgeGrabRetry', () => ({ useArrBridgeGrabRetry: j
 jest.mock('../../hooks/useArrBridgeSearches', () => ({ useArrBridgeSearches: jest.fn() }));
 jest.mock('../../hooks/useArrBridgeFolderCheck', () => ({ useArrBridgeFolderCheck: jest.fn() }));
 jest.mock('../../../../hooks/useSubfolders', () => ({
-  useSubfolders: () => ({ subfolders: [], loading: false, createSubfolder: jest.fn() }),
+  useSubfolders: () => ({ subfolders: [], tvSubfolders: [], loading: false, createSubfolder: jest.fn() }),
 }));
 
 const { useArrBridgeKey } = require('../../hooks/useArrBridgeKey');

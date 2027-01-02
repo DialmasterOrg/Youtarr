@@ -44,7 +44,11 @@ import { Channel } from '../types/Channel';
 import { useChannelList } from './Subscriptions/hooks/useChannelList';
 import { ChannelLookupResult, useChannelMutations } from './Subscriptions/hooks/useChannelMutations';
 import ChannelCard from './Subscriptions/components/ChannelCard';
-import ChannelListRow, { CHANNEL_LIST_DESKTOP_TEMPLATE } from './Subscriptions/components/ChannelListRow';
+import ChannelListRow, {
+  CHANNEL_LIST_DESKTOP_TEMPLATE,
+  CHANNEL_LIST_DESKTOP_TEMPLATE_WITH_TYPE,
+} from './Subscriptions/components/ChannelListRow';
+import { LibraryLayout } from '../types/tvShows';
 import {
   channelMatchesFilter,
   isExplicitChannelReference,
@@ -80,6 +84,11 @@ type ViewMode = 'list' | 'grid';
 type SortOrder = 'asc' | 'desc';
 
 const AUTO_DOWNLOADS_COLUMN_LABEL = 'Auto downloads';
+const TYPE_COLUMN_LABEL = 'Type';
+const LAYOUT_FILTER_OPTIONS: Array<{ value: LibraryLayout; label: string }> = [
+  { value: 'tv', label: 'TV shows only' },
+  { value: 'videos', label: 'Videos only' },
+];
 const CHANNEL_SEARCH_DEBOUNCE_MS = 300;
 const CHANNEL_LIST_MESSAGE_TYPES = ['channelsUpdated'];
 const CHANNEL_REFRESH_DEBOUNCE_MS = 1000;
@@ -105,6 +114,8 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
   const [newSubscriptionUrl, setNewSubscriptionUrl] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [selectedSubFolder, setSelectedSubFolder] = useState<string | null>(null);
+  // One single-select with the folder filter: setting either clears the other.
+  const [selectedLayout, setSelectedLayout] = useState<LibraryLayout | null>(null);
   const [typeFilter, setTypeFilter] = useState<SubscriptionsFilterValue>(() => {
     const navState = location.state as { tab?: unknown } | null;
     return navState?.tab === 'playlists' ? 'playlists' : 'channels';
@@ -146,8 +157,9 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
     searchTerm: channelSearch,
     sortOrder,
     subFolder: selectedSubFolder || undefined,
+    layout: selectedLayout || undefined,
     append: useInfiniteScroll,
-  }), [token, page, effectivePageSize, channelSearch, sortOrder, selectedSubFolder, useInfiniteScroll]);
+  }), [token, page, effectivePageSize, channelSearch, sortOrder, selectedSubFolder, selectedLayout, useInfiniteScroll]);
 
   const {
     channels: serverChannels,
@@ -157,6 +169,8 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
     error,
     refetch,
     subFolders: apiSubFolders,
+    // The Type column and filter exist only while a TV show folder does.
+    hasTvFolders,
   } = useChannelList(channelListParams);
 
   const {
@@ -231,8 +245,12 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
   const hasNextPage = page < pageCount;
 
   const showDesktopListColumns = !isMobile && viewMode === 'list';
-  const listColumnLabels = ['Channel', 'Quality / Folder', AUTO_DOWNLOADS_COLUMN_LABEL, 'Filters'];
-  const folderControlActive = Boolean(selectedSubFolder);
+  const listColumnLabels = hasTvFolders
+    ? ['Channel', TYPE_COLUMN_LABEL, 'Quality / Folder', AUTO_DOWNLOADS_COLUMN_LABEL, 'Filters']
+    : ['Channel', 'Quality / Folder', AUTO_DOWNLOADS_COLUMN_LABEL, 'Filters'];
+  const folderControlActive = Boolean(selectedSubFolder || selectedLayout);
+  // An active type filter stays listed so it can be seen and turned off.
+  const showTypeFilter = hasTvFolders || selectedLayout !== null;
   const availableFolderOptions = useMemo(() => {
     const folderSet = new Set<string>([DEFAULT_SUBFOLDER_KEY]);
     (apiSubFolders || []).forEach((folder) => folderSet.add(folder));
@@ -243,14 +261,17 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
       return a.localeCompare(b);
     });
   }, [apiSubFolders, pendingAdditions]);
-  const folderTooltip = selectedSubFolder
-    ? `Filtering by ${formatSubFolderLabel(selectedSubFolder)}` :
-    'Filter or group by folder';
+  const selectedLayoutLabel = LAYOUT_FILTER_OPTIONS.find((option) => option.value === selectedLayout)?.label;
+  const folderTooltip = selectedLayoutLabel
+    ? `Filtering by ${selectedLayoutLabel}`
+    : selectedSubFolder
+      ? `Filtering by ${formatSubFolderLabel(selectedSubFolder)}`
+      : 'Filter or group by folder';
   let listRowIndex = 0;
 
   useEffect(() => {
     setPage(1);
-  }, [channelSearch, sortOrder, viewMode, isMobile, selectedSubFolder]);
+  }, [channelSearch, sortOrder, viewMode, isMobile, selectedSubFolder, selectedLayout]);
 
   useEffect(() => {
     if (page > pageCount) {
@@ -417,6 +438,13 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
 
   const handleSubFolderSelect = (value: string | null) => {
     setSelectedSubFolder(value);
+    setSelectedLayout(null);
+    setFolderMenuAnchor(null);
+  };
+
+  const handleLayoutSelect = (value: LibraryLayout) => {
+    setSelectedLayout(value);
+    setSelectedSubFolder(null);
     setFolderMenuAnchor(null);
   };
 
@@ -539,9 +567,9 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
                     secondary={sortOrder === 'asc' ? 'Currently A → Z' : 'Currently Z → A'}
                   />
                 </MenuItem>
-                {availableFolderOptions.length > 1 && [
+                {(availableFolderOptions.length > 1 || showTypeFilter) && [
                   <Divider key="folder-divider" style={{ margin: '4px 0' }} />,
-                  <MenuItem key="folder-all" selected={!selectedSubFolder} onClick={() => { handleSubFolderSelect(null); handleMobileActionsClose(); }}>
+                  <MenuItem key="folder-all" selected={!selectedSubFolder && !selectedLayout} onClick={() => { handleSubFolderSelect(null); handleMobileActionsClose(); }}>
                     <ListItemText primary="All folders" secondary="Show every channel" />
                   </MenuItem>,
                   ...availableFolderOptions.map((folder) => (
@@ -551,6 +579,18 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
                       onClick={() => { handleSubFolderSelect(folder); handleMobileActionsClose(); }}
                     >
                       <ListItemText primary={formatSubFolderLabel(folder)} />
+                    </MenuItem>
+                  )),
+                ]}
+                {showTypeFilter && [
+                  <Divider key="type-divider" className="my-1">{TYPE_COLUMN_LABEL}</Divider>,
+                  ...LAYOUT_FILTER_OPTIONS.map((option) => (
+                    <MenuItem
+                      key={`layout-${option.value}`}
+                      selected={selectedLayout === option.value}
+                      onClick={() => { handleLayoutSelect(option.value); handleMobileActionsClose(); }}
+                    >
+                      <ListItemText primary={option.label} />
                     </MenuItem>
                   )),
                 ]}
@@ -671,7 +711,7 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: CHANNEL_LIST_DESKTOP_TEMPLATE,
+                          gridTemplateColumns: hasTvFolders ? CHANNEL_LIST_DESKTOP_TEMPLATE_WITH_TYPE : CHANNEL_LIST_DESKTOP_TEMPLATE,
                           columnGap: 16,
                           padding: '4px 16px',
                           color: 'var(--muted-foreground)',
@@ -711,6 +751,7 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
                           isPendingAddition={pendingAdditionSet.has(channel.url)}
                           onEditPending={() => setChannelSettingsDialog({ channel, mode: 'edit' })}
                           rowIndex={rowIndex}
+                          showTypeColumn={hasTvFolders}
                         />
                       );
                     })}
@@ -778,7 +819,7 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
       </div>
 
       <Menu anchorEl={folderMenuAnchor} open={Boolean(folderMenuAnchor)} onClose={handleFolderMenuClose}>
-        <MenuItem selected={!selectedSubFolder} onClick={() => handleSubFolderSelect(null)}>
+        <MenuItem selected={!selectedSubFolder && !selectedLayout} onClick={() => handleSubFolderSelect(null)}>
           <ListItemText primary="All folders" secondary="Show every channel" />
         </MenuItem>
         <Divider style={{ margin: '4px 0' }} />
@@ -797,6 +838,18 @@ const Subscriptions: React.FC<SubscriptionsProps> = ({ token }) => {
             </MenuItem>
           ))
         )}
+        {showTypeFilter && [
+          <Divider key="type-divider" className="my-1">{TYPE_COLUMN_LABEL}</Divider>,
+          ...LAYOUT_FILTER_OPTIONS.map((option) => (
+            <MenuItem
+              key={`layout-${option.value}`}
+              selected={selectedLayout === option.value}
+              onClick={() => handleLayoutSelect(option.value)}
+            >
+              <ListItemText primary={option.label} />
+            </MenuItem>
+          )),
+        ]}
       </Menu>
 
       <Dialog open={dialogOpen} onClose={() => { setDialogOpen(false); setDialogMessage(null); }}>

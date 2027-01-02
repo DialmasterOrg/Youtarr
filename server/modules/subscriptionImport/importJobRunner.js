@@ -35,7 +35,7 @@ function broadcast(messageEmitter, jobId, type, data) {
  * @param {object} ch - Channel descriptor { channelId, url, title, settings }
  */
 async function processOneChannel(deps, activeJob, ch) {
-  const { channelModule, messageEmitter, Channel, subfolderModule } = deps;
+  const { channelModule, messageEmitter, Channel, subfolderModule, folderChoice } = deps;
 
   // Check cancellation before starting
   if (activeJob.cancelRequested) {
@@ -95,6 +95,10 @@ async function processOneChannel(deps, activeJob, ch) {
     // Only undefined (older clients) stays absent, so upsertChannel applies the fallback.
     if (frontendSettings.subFolder !== undefined) initialSettings.sub_folder = frontendSettings.subFolder;
     if (frontendSettings.defaultRating) initialSettings.default_rating = frontendSettings.defaultRating;
+
+    // Imported channels are Videos-only: a channel becomes a TV show in Channel Settings.
+    const folderProblem = folderChoice.videosFolderProblem(initialSettings.sub_folder, { emptyMeans: 'main' });
+    if (folderProblem) throw new Error(folderProblem);
 
     // Imported channels are always visible (enabled = true).
     // The autoDownloadEnabled toggle only controls auto_download_enabled_tabs (handled below).

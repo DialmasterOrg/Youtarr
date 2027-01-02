@@ -4,6 +4,20 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import DownloadSettingsDialog from '../DownloadSettingsDialog';
 
+// Without a token the real hook lists no folders; the TV tests need one to choose.
+let mockSubfolders: string[] = [];
+jest.mock('../../../../hooks/useSubfolders', () => ({
+  useSubfolders: () => ({
+    subfolders: mockSubfolders,
+    tvSubfolders: [],
+    loading: false,
+    error: null,
+    refetch: () => Promise.resolve(),
+    createSubfolder: () => Promise.resolve(),
+    deleteSubfolder: () => Promise.resolve(),
+  }),
+}));
+
 describe('DownloadSettingsDialog', () => {
   const mockOnClose = jest.fn();
   const mockOnConfirm = jest.fn();
@@ -1400,6 +1414,120 @@ describe('DownloadSettingsDialog', () => {
 
       expect(screen.queryByText(/already exists? on disk/)).not.toBeInTheDocument();
       expect(screen.queryByText(/no longer available on YouTube/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('TV show channel', () => {
+    const EPISODE_LINE = 'Saves as an episode of My Show.';
+    const REGULAR_LINE = 'Saves as a regular video in __Kids, not as an episode. It will not appear in My Show '
+      + 'on your media server until this channel\'s videos are next moved.';
+    const EPISODE_LINE_WITH_SHOWS = 'Saves as an episode of My Show or one of its shows.';
+    const REGULAR_LINE_WITH_SHOWS = 'Saves as a regular video in __Kids, not as an episode. It will not appear in My Show '
+      + 'or its shows on your media server until this channel\'s videos are next moved.';
+
+    beforeEach(() => {
+      mockSubfolders = ['__Kids'];
+    });
+
+    afterEach(() => {
+      mockSubfolders = [];
+    });
+
+    const openCustomSettings = () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: /Use custom settings/i }));
+    };
+
+    const openDownloadTypeOptions = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByLabelText('Download Type'));
+      const listbox = await screen.findByRole('listbox');
+      return {
+        videoAndMp3: within(listbox).getByRole('option', { name: 'Video + MP3' }),
+        mp3Only: within(listbox).getByRole('option', { name: 'MP3 Only' }),
+      };
+    };
+
+    test('says the download is saved as an episode and disables the MP3 types', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+
+      expect(screen.getByText(EPISODE_LINE)).toBeInTheDocument();
+      openCustomSettings();
+      expect(screen.getByText('TV shows are video-only.')).toBeInTheDocument();
+      const { videoAndMp3, mp3Only } = await openDownloadTypeOptions(user);
+      expect(videoAndMp3).toHaveAttribute('aria-disabled', 'true');
+      expect(mp3Only).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('says a chosen folder saves a regular video and enables the MP3 types', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getByText(REGULAR_LINE)).toBeInTheDocument();
+      expect(screen.queryByText(EPISODE_LINE)).not.toBeInTheDocument();
+      expect(screen.queryByText('TV shows are video-only.')).not.toBeInTheDocument();
+      const { videoAndMp3, mp3Only } = await openDownloadTypeOptions(user);
+      expect(videoAndMp3).not.toHaveAttribute('aria-disabled', 'true');
+      expect(mp3Only).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    test('warns that a video saved in a chosen folder is not an episode', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getAllByRole('alert').find((alert) => alert.textContent === REGULAR_LINE)).toBeDefined();
+    });
+
+    test('keeps the episode line a plain line, not a warning', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" />);
+
+      expect(screen.queryAllByRole('alert').filter((alert) => alert.textContent?.includes(EPISODE_LINE))).toHaveLength(0);
+    });
+
+    test('says the download can be an episode of one of the channel\'s shows when it has shows', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows />);
+
+      expect(screen.getByText(EPISODE_LINE_WITH_SHOWS)).toBeInTheDocument();
+      expect(screen.queryByText(EPISODE_LINE)).not.toBeInTheDocument();
+    });
+
+    test('warns that a video in a chosen folder will not appear in the channel or its shows when it has shows', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows />);
+      openCustomSettings();
+
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getAllByRole('alert').find((alert) => alert.textContent === REGULAR_LINE_WITH_SHOWS)).toBeDefined();
+      expect(screen.queryByText(REGULAR_LINE)).not.toBeInTheDocument();
+    });
+
+    test('keeps the lines without shows when the channel has none', async () => {
+      const user = userEvent.setup();
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" tvShowName="My Show" tvHasShows={false} />);
+
+      expect(screen.getByText(EPISODE_LINE)).toBeInTheDocument();
+      openCustomSettings();
+      await user.click(screen.getByRole('combobox', { name: 'Override Destination' }));
+      await user.click(within(screen.getByRole('listbox')).getByText('__Kids'));
+
+      expect(screen.getByText(REGULAR_LINE)).toBeInTheDocument();
+    });
+
+    test('shows neither line without a show name', () => {
+      render(<DownloadSettingsDialog {...defaultProps} mode="manual" />);
+      openCustomSettings();
+
+      expect(screen.queryByText(/Saves as an episode of/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Saves as a regular video in/)).not.toBeInTheDocument();
     });
   });
 });

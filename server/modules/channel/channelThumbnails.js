@@ -12,6 +12,8 @@ const {
   resolveChannelFolderName,
 } = require('../filesystem');
 const channelYtdlpExecutor = require('./channelYtdlpExecutor');
+const { channelTvFolder, showDirectory } = require('../tvShows/channelFolders');
+const { findChannelShow } = require('../tvShows/showStore');
 const { CHANNEL_THUMBNAIL_SCALE_FILTER } = require('../constants/channelThumbnail');
 
 // How long the channel list skips a channel whose folder images it has checked.
@@ -277,10 +279,17 @@ class ChannelThumbnails {
 
         // Channels can live under a __subfolder (explicit or via the global
         // default); resolve the real folder path the same way downloads do.
+        // A TV channel's art belongs in its show folder, once it has a show.
         let channelFolderPath;
         try {
-          const subfolder = resolveEffectiveSubfolder(channel.sub_folder, configModule.getDefaultSubfolder());
-          channelFolderPath = buildChannelPath(outputDir, subfolder, channelFolderName);
+          if (channelTvFolder(channel)) {
+            const show = await findChannelShow(channel.channel_id);
+            if (!show) continue;
+            channelFolderPath = showDirectory(show);
+          } else {
+            const subfolder = resolveEffectiveSubfolder(channel.sub_folder, configModule.getDefaultSubfolder());
+            channelFolderPath = buildChannelPath(outputDir, subfolder, channelFolderName);
+          }
         } catch (pathErr) {
           logger.warn({ err: pathErr, channelId: channel.channel_id }, 'Skipping channel with unresolvable folder path during image backfill');
           continue;

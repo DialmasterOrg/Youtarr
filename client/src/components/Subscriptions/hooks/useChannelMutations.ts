@@ -29,6 +29,8 @@ interface AddChannelInfoResponse {
     existing?: boolean;
     // The row's actual enabled state; false means soft-deleted (restorable).
     enabled?: boolean;
+    // The TV shows folder the Add channel dialog preselects ("New channels start as"); missing from older servers.
+    start_tv_folder?: string | null;
   };
 }
 
@@ -89,7 +91,8 @@ export const useChannelMutations = ({ token, onRefresh }: UseChannelMutationsOpt
         channel_id: channelInfo.channel_id || channelInfo.id,
         auto_download_enabled_tabs: channelInfo.auto_download_enabled_tabs,
         available_tabs: channelInfo.available_tabs,
-        sub_folder: channelInfo.sub_folder,
+        // Only the server's answer preselects a TV shows folder: it alone knows the channel has no downloads.
+        sub_folder: channelInfo.start_tv_folder || channelInfo.sub_folder,
         video_quality: channelInfo.video_quality,
         audio_format: channelInfo.audio_format,
         min_duration: channelInfo.min_duration,

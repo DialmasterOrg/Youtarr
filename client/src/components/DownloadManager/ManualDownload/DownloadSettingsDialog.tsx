@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -23,17 +23,28 @@ import {
   Settings as SettingsIcon,
   FolderOpen as FolderIcon,
   Gauge as QualityIcon,
-  Video as VideocamIcon
+  Video as VideocamIcon,
+  Tv as TvIcon
 } from '../../../lib/icons';
 import { DownloadSettings } from './types';
 import { SubfolderAutocomplete } from '../../shared/SubfolderAutocomplete';
 import { ResolutionSelect } from '../../shared/ResolutionSelect';
-import { OptionSelect } from '../../shared/OptionSelect';
+import { OptionSelect, OptionSelectItem } from '../../shared/OptionSelect';
 import { RatingSelect } from '../../shared/RatingSelect';
 import { useSubfolders } from '../../../hooks/useSubfolders';
 import { RESOLUTION_OPTIONS, AUDIO_FORMAT_OPTIONS, SelectOption } from '../../../utils/downloadOptions';
+import { GLOBAL_DEFAULT_SENTINEL, ROOT_SENTINEL } from '../../../utils/channelHelpers';
+import { addSubfolderPrefix } from '../../../utils/subfolderDisplay';
 
 const LARGE_DOWNLOAD_WARNING_THRESHOLD = 50;
+const TV_VIDEO_ONLY_HELPER = 'TV shows are video-only.';
+
+// The destination override in a sentence, named as the picker shows it.
+function describeOverrideFolder(value: string): string {
+  if (value === GLOBAL_DEFAULT_SENTINEL) return 'the global default subfolder';
+  if (value === ROOT_SENTINEL) return 'the root directory';
+  return addSubfolderPrefix(value);
+}
 
 type FileStructureChoice = 'inherit' | 'flat' | 'subfolders';
 
@@ -69,6 +80,11 @@ interface DownloadSettingsDialogProps {
   // Starting state of the "Protect this download" switch (manual mode only),
   // from the global protectManualDownloads setting.
   defaultProtect?: boolean;
+  // The show of a channel saved as a TV show (channel page only). Without a
+  // destination override its videos are saved as episodes, which are video-only.
+  tvShowName?: string | null;
+  // The channel has at least one active show inside it, so an episode may land in one.
+  tvHasShows?: boolean;
 }
 
 const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
@@ -87,7 +103,9 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
   defaultAudioFormatSource = 'global',
   token = null,
   hideRedownloadOption = false,
-  defaultProtect = false
+  defaultProtect = false,
+  tvShowName = null,
+  tvHasShows = false
 }) => {
   const [useCustomSettings, setUseCustomSettings] = useState(false);
   // Override controls default to "no override" (null) so that simply opening
@@ -103,7 +121,7 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
   const [protect, setProtect] = useState(false);
 
   // Fetch available subfolders
-  const { subfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
+  const { subfolders, tvSubfolders, loading: subfoldersLoading, createSubfolder } = useSubfolders(token);
 
   const selectedDefaultOption = RESOLUTION_OPTIONS.find((option) => option.value === defaultResolution);
   const defaultQualityLabel = selectedDefaultOption
@@ -133,12 +151,24 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
         ? `No override (per channel, else playlist setting: ${downloadTypeSettingLabel})`
         : 'No override (per channel, else Video Only)';
 
+  // The override is sent only with custom settings on (handleConfirm).
+  const chosenFolder = useCustomSettings ? subfolderOverride : null;
+  const savesAsEpisode = Boolean(tvShowName) && chosenFolder === null;
+  const downloadTypeOptions = useMemo<OptionSelectItem[]>(
+    () => (savesAsEpisode
+      ? DOWNLOAD_TYPE_OPTIONS.map((option) => ({ ...option, disabled: option.value !== VIDEO_ONLY_CHOICE }))
+      : DOWNLOAD_TYPE_OPTIONS),
+    [savesAsEpisode]
+  );
+
   const isMp3Format = audioFormat === 'video_mp3' || audioFormat === 'mp3_only';
-  const downloadTypeHelperText = isMp3Format
-    ? 'MP3 files are saved at 192kbps in the same folder as videos.'
-    : audioFormat === null && defaultAudioFormatSource === 'global'
-      ? 'Configured channels use their Download Type setting; all other videos download as Video Only.'
-      : undefined;
+  const downloadTypeHelperText = savesAsEpisode
+    ? TV_VIDEO_ONLY_HELPER
+    : isMp3Format
+      ? 'MP3 files are saved at 192kbps in the same folder as videos.'
+      : audioFormat === null && defaultAudioFormatSource === 'global'
+        ? 'Configured channels use their Download Type setting; all other videos download as Video Only.'
+        : undefined;
 
   // Auto-detect re-download need
   useEffect(() => {
@@ -366,6 +396,22 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
             </Box>
           )}
 
+          {tvShowName && chosenFolder === null && (
+            <Box className="flex items-center gap-2 mb-4">
+              <TvIcon size={16} className="shrink-0 text-muted-foreground" />
+              <Typography variant="body2">
+                {tvHasShows ? `Saves as an episode of ${tvShowName} or one of its shows.` : `Saves as an episode of ${tvShowName}.`}
+              </Typography>
+            </Box>
+          )}
+          {tvShowName && chosenFolder !== null && (
+            <Alert severity="warning" className="mb-4">
+              {`Saves as a regular video in ${describeOverrideFolder(chosenFolder)}, not as an episode. `
+                + `It will not appear in ${tvShowName}${tvHasShows ? ' or its shows' : ''} `
+                + 'on your media server until this channel\'s videos are next moved.'}
+            </Alert>
+          )}
+
           {/* Settings card: the switch is the header, the body swaps between the summary and the override fields. */}
           <Paper variant="outlined" className="border-border">
             <Box className="px-3 py-2.5 border-b border-border">
@@ -487,6 +533,7 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
                           setHasUserInteracted(true);
                         }}
                         subfolders={subfolders}
+                        tvSubfolders={tvSubfolders}
                         loading={subfoldersLoading}
                         createSubfolder={createSubfolder}
                         label="Override Destination"
@@ -496,7 +543,7 @@ const DownloadSettingsDialog: React.FC<DownloadSettingsDialogProps> = ({
 
                     <OptionSelect
                       className="mb-4 audio-control audio-control--download-type"
-                      options={DOWNLOAD_TYPE_OPTIONS}
+                      options={downloadTypeOptions}
                       label="Download Type"
                       emptyLabel={downloadTypeEmptyLabel}
                       value={audioFormat}

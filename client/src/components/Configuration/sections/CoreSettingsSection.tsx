@@ -23,6 +23,8 @@ interface CoreSettingsSectionProps {
   token: string | null;
   filenameTemplateSaveRequirement?: string | null;
   onFilenameTemplatePreviewSuccess?: (prefix: string) => void;
+  /** The saved newChannelTvFolder (the draft is `config`) */
+  savedNewChannelTvFolder?: string;
 }
 
 type BooleanConfigKey = { [K in keyof ConfigState]: ConfigState[K] extends boolean ? K : never }[keyof ConfigState];
@@ -40,7 +42,7 @@ const MEDIA_FILES: Array<{ key: 'writeVideoNfoFiles' | 'writeChannelPosters' | '
 /** Settings > Core: folders, downloads, media server files, naming, interface, advanced. */
 export const CoreSettingsSection: React.FC<CoreSettingsSectionProps> = ({
   config, deploymentEnvironment, isPlatformManaged, onConfigChange, token,
-  filenameTemplateSaveRequirement, onFilenameTemplatePreviewSuccess,
+  filenameTemplateSaveRequirement, onFilenameTemplatePreviewSuccess, savedNewChannelTvFolder,
 }) => {
   const { hash } = useLocation();
   const phone = useMediaQuery(PHONE_QUERY);
@@ -64,7 +66,7 @@ export const CoreSettingsSection: React.FC<CoreSettingsSectionProps> = ({
       <p className="text-sm text-muted-foreground">How Youtarr downloads videos, and the files it writes next to them.</p>
       <div className="mt-6 flex flex-col gap-8 lg:gap-12">
         <CoreFoldersSection token={token} config={config} deploymentEnvironment={deploymentEnvironment}
-          onConfigChange={onConfigChange} />
+          onConfigChange={onConfigChange} savedNewChannelTvFolder={savedNewChannelTvFolder} />
 
         <SettingsSection id="downloads" title="Downloads" description="What Youtarr downloads, and when.">
           <SettingRow controlId="channelAutoDownload" label="Automatic downloads"

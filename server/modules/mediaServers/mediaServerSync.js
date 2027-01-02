@@ -4,6 +4,7 @@ const serverRegistry = require('./serverRegistry');
 const messageEmitter = require('../messageEmitter');
 const { MediaServerUnavailableError, describeHttpError, extractBasename } = require('./adapters/baseAdapter');
 const { Playlist, PlaylistVideo, PlaylistSyncState, Video } = require('../../models');
+const reorganizeLock = require('../reorganize/reorganizeLock');
 const { REMOVAL_STATES, removalState } = require('../videoRemovalState');
 
 // Backoff retry for resolving items after library scan. Tuned for typical Plex/Jellyfin
@@ -65,6 +66,19 @@ class MediaServerSync {
     // Tradeoff: if the initial run rejects, joiners share that rejection and
     // any rerun they requested is dropped (a later call starts fresh).
     this._inFlight = new Map();
+    // Playlists whose sync was put off while a move of downloaded files ran.
+    this._deferred = new Set();
+    reorganizeLock.on('released', () => this._runDeferred());
+  }
+
+  _runDeferred() {
+    const ids = [...this._deferred];
+    this._deferred.clear();
+    for (const playlistId of ids) {
+      this.syncPlaylist(playlistId).catch((err) => {
+        logger.error({ err, playlistId }, 'Deferred media server playlist sync failed');
+      });
+    }
   }
 
   syncPlaylist(playlistId) {
@@ -107,6 +121,11 @@ class MediaServerSync {
     }
   }
 
+  /** Whether a sync of any playlist is running. */
+  isAnySyncInFlight() {
+    return this._inFlight.size > 0;
+  }
+
   // The last recorded result per server plus whether a sync is running now,
   // for the playlist page.
   async getSyncStatus(playlist) {
@@ -120,6 +139,12 @@ class MediaServerSync {
   }
 
   async _doSync(playlistId) {
+    // Paths are mid-move; the sync runs once the move ends.
+    if (reorganizeLock.isActive()) {
+      logger.info({ playlistId }, 'Downloads are being moved; deferring the media server playlist sync');
+      this._deferred.add(playlistId);
+      return;
+    }
     const playlist = await Playlist.findByPk(playlistId);
     if (!playlist) return;
 

@@ -3,6 +3,7 @@ const {
   buildWatchUrl,
   buildChannelUrl,
   buildVideoThumbnailUrl,
+  WIDE_VIDEO_THUMBNAIL_SIZES,
 } = require('../youtube');
 
 describe('constants/youtube', () => {
@@ -25,5 +26,11 @@ describe('constants/youtube', () => {
     expect(buildVideoThumbnailUrl('dQw4w9WgXcQ')).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
     expect(buildVideoThumbnailUrl('dQw4w9WgXcQ', 'mqdefault'))
       .toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg');
+  });
+
+  it('lists the 16:9 thumbnail sizes, largest first', () => {
+    expect(WIDE_VIDEO_THUMBNAIL_SIZES).toEqual(['maxresdefault', 'hq720', 'mqdefault']);
+    expect(buildVideoThumbnailUrl('dQw4w9WgXcQ', WIDE_VIDEO_THUMBNAIL_SIZES[1]))
+      .toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg');
   });
 });

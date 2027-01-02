@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { OptionSelect } from './OptionSelect';
 import { AUDIO_FORMAT_OPTIONS } from '../../utils/downloadOptions';
 
@@ -11,15 +11,33 @@ export interface AudioFormatSelectProps {
   disabled?: boolean;
   className?: string;
   labelId?: string;
+  /** TV shows are video-only: the MP3 options stay listed but disabled */
+  videoOnly?: boolean;
 }
+
+const VIDEO_ONLY_HELPER = 'TV shows are video-only.';
 
 /** Download-type dropdown (video only / video + MP3 / MP3 only). */
 export function AudioFormatSelect({
   label = 'Download Type',
   emptyLabel = 'Video Only (default)',
+  videoOnly = false,
+  helperText,
   ...rest
 }: AudioFormatSelectProps) {
-  return <OptionSelect options={AUDIO_FORMAT_OPTIONS} label={label} emptyLabel={emptyLabel} {...rest} />;
+  const options = useMemo(
+    () => (videoOnly ? AUDIO_FORMAT_OPTIONS.map((option) => ({ ...option, disabled: true })) : AUDIO_FORMAT_OPTIONS),
+    [videoOnly]
+  );
+  return (
+    <OptionSelect
+      options={options}
+      label={label}
+      emptyLabel={emptyLabel}
+      helperText={videoOnly ? VIDEO_ONLY_HELPER : helperText}
+      {...rest}
+    />
+  );
 }
 
 export default AudioFormatSelect;

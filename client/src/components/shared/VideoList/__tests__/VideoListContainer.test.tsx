@@ -13,6 +13,8 @@ interface HarnessProps {
   paginationMode?: 'pages' | 'infinite';
   filters?: FilterConfig[];
   isMobile?: boolean;
+  customFiltersActive?: boolean;
+  onClearCustomFilters?: () => void;
 }
 
 function Harness({
@@ -21,6 +23,8 @@ function Harness({
   paginationMode = 'pages',
   filters,
   isMobile = false,
+  customFiltersActive,
+  onClearCustomFilters,
 }: HarnessProps) {
   const state = useVideoListState({ initialViewMode: 'grid' });
   return (
@@ -35,6 +39,8 @@ function Harness({
         <div data-testid="content">{itemCount} items</div>
       )}
       isMobile={isMobile}
+      customFiltersActive={customFiltersActive}
+      onClearCustomFilters={onClearCustomFilters}
     />
   );
 }
@@ -75,6 +81,25 @@ describe('VideoListContainer', () => {
     );
     expect(screen.queryByTestId('video-list-loading-bar-top')).not.toBeInTheDocument();
     expect(screen.queryByTestId('video-list-loading-bar-bottom')).not.toBeInTheDocument();
+  });
+
+  test("hands an active custom filter to the panel's Clear All", async () => {
+    const user = userEvent.setup();
+    const onClearCustomFilters = jest.fn();
+    const onMissing = jest.fn();
+    renderWithProviders(
+      <Harness
+        filters={[{ id: 'missing', value: 'off', onChange: onMissing }]}
+        customFiltersActive
+        onClearCustomFilters={onClearCustomFilters}
+      />
+    );
+
+    await user.click(screen.getByTestId('video-list-filters-button'));
+    await user.click(screen.getByTestId('video-list-clear-filters'));
+
+    expect(onMissing).toHaveBeenCalledWith('off');
+    expect(onClearCustomFilters).toHaveBeenCalledTimes(1);
   });
 
   describe('active filter chips', () => {

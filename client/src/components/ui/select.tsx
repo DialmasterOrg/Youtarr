@@ -152,7 +152,9 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
             className
           )}
         >
-          <SelectPrimitive.Value placeholder={placeholder} />
+          <SelectPrimitive.Value placeholder={placeholder}>
+            {renderValue ? renderValue(String(value ?? defaultValue ?? '')) : undefined}
+          </SelectPrimitive.Value>
           <SelectPrimitive.Icon asChild>
             <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
           </SelectPrimitive.Icon>

@@ -24,6 +24,8 @@ export interface TextFieldProps extends Omit<React.InputHTMLAttributes<HTMLInput
   onChange?: React.ChangeEventHandler<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>;
   margin?: string;
   InputLabelProps?: React.LabelHTMLAttributes<HTMLLabelElement> & { shrink?: boolean };
+  /** Keep the label on the border of an empty field and show its placeholder */
+  shrinkLabel?: boolean;
 }
 
 /**
@@ -54,6 +56,7 @@ const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
       onChange,
       margin: _margin,
       InputLabelProps: inputLabelProps,
+      shrinkLabel = false,
       ...rest
     },
     ref
@@ -70,7 +73,8 @@ const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
     };
 
     const baseInputClass = cn(
-      'peer w-full bg-transparent text-foreground outline-none placeholder-transparent',
+      'peer w-full bg-transparent text-foreground outline-none',
+      shrinkLabel ? 'placeholder:text-muted-foreground' : 'placeholder-transparent',
       'border border-[var(--input-border)] hover:border-[var(--input-border-hover)]',
       'focus:border-primary focus:ring-1 focus:ring-primary',
       'rounded-[var(--radius-input)] transition-colors',
@@ -92,9 +96,9 @@ const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
       'peer-focus:text-primary',
       error && 'peer-focus:text-destructive',
       // When input is empty and unfocused, label goes to mid-height
-      'peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2',
-      'peer-placeholder-shown:text-base peer-placeholder-shown:font-normal',
-      isSmall && 'peer-placeholder-shown:text-sm',
+      !shrinkLabel && 'peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2',
+      !shrinkLabel && 'peer-placeholder-shown:text-base peer-placeholder-shown:font-normal',
+      !shrinkLabel && isSmall && 'peer-placeholder-shown:text-sm',
       // Transition
       'transition-all duration-150 pointer-events-none',
       // When focused, go back to floated

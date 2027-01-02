@@ -90,6 +90,9 @@ class DownloadSettingsResolver {
    * Param contract: `globalDefault` must already be a resolved value, not a sentinel.
    * `hardOverride` is expected to be null/absent (not an empty string) when there is no
    * override; callers coerce e.g. `process.env.YOUTARR_SUBFOLDER_OVERRIDE || null`.
+   *
+   * `tvShows/routing.resolveDestination` is the one caller: it decides TV placement and
+   * keeps a Videos answer out of TV folders and, while TV folders exist, the main folder.
    */
   resolveFinalSubfolder({ hardOverride = null, channelRecord = null, softFallback = null, globalDefault = null } = {}) {
     if (hardOverride) {

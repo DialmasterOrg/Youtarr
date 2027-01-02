@@ -4,6 +4,7 @@
 const mockFactories = require('./mockFactories');
 
 jest.mock('../../membersAccess');
+jest.mock('../../tvShows/episodeInfo', () => ({ getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) }));
 jest.mock('../../../logger');
 jest.mock('../../../models/channel', () => mockFactories.mockChannelModel());
 jest.mock('../../../models/channelvideo', () => mockFactories.mockChannelVideoModel());
@@ -14,7 +15,11 @@ jest.mock('../../mediaServers/watchStatusQueries', () => ({
 jest.mock('../../configModule', () => mockFactories.mockConfigModule());
 jest.mock('../../fileCheckModule', () => mockFactories.mockFileCheckModule());
 jest.mock('../../youtubeApi', () => mockFactories.mockYoutubeApi());
+jest.mock('../../tvShows/titleShowStore', () => ({ hasActiveShows: jest.fn(() => false) }));
+jest.mock('../../tvShows/titleShowSaver', () => ({ classifyNew: jest.fn() }));
 jest.mock('../../archiveModule', () => ({ filterArchivedVideoIds: jest.fn() }));
+jest.mock('../../tvShows/titleShowQueries', () => ({ youtubeIdsForShow: jest.fn(), plannedEpisodes: jest.fn() }));
+jest.mock('../../tvShows/channelFolders', () => ({ channelTvFolder: jest.fn(() => null) }));
 jest.mock('../../../db', () => mockFactories.mockDb());
 jest.mock('../../youtubeExistenceCheck', () => ({
   check: jest.fn().mockResolvedValue('exists'),
@@ -302,6 +307,158 @@ describe('channelVideosService', () => {
 
       expect(result.videos.map((v) => v.youtube_id)).toEqual(['video1']);
       expect(result.totalCount).toBe(1);
+    });
+
+    describe('show filter', () => {
+      let titleShowQueries;
+
+      beforeEach(() => {
+        const Video = require('../../../models/video');
+        const fileCheckModule = require('../../fileCheckModule');
+        fileCheckModule.checkVideoFiles.mockImplementation(async (videos) => ({ videos, updates: [] }));
+        titleShowQueries = require('../../tvShows/titleShowQueries');
+        Channel.findOne.mockResolvedValue({
+          ...mockChannelData,
+          lastFetchedByTab: JSON.stringify({ video: new Date().toISOString() }),
+          auto_download_enabled_tabs: 'video',
+        });
+        const checkedAt = new Date();
+        ChannelVideo.findAll.mockResolvedValue([
+          { youtube_id: 'episode1', publishedAt: new Date().toISOString(), youtube_removed_checked_at: checkedAt, toJSON() { return this; } },
+          { youtube_id: 'other', publishedAt: new Date().toISOString(), youtube_removed_checked_at: checkedAt, toJSON() { return this; } },
+        ]);
+        ChannelVideo.count.mockResolvedValue(2);
+        ChannelVideo.findOne.mockResolvedValue({ publishedAt: '2023-01-01' });
+        Video.findAll = jest.fn().mockResolvedValue([]);
+      });
+
+      test('limits the list and the count to a title show\'s videos', async () => {
+        titleShowQueries.youtubeIdsForShow.mockResolvedValue(new Set(['episode1']));
+
+        const result = await channelVideosService.getChannelVideos(
+          'UC123', 1, 50, 'off', '', 'date', 'desc', 'videos',
+          null, null, null, null, 'off', 'off', 'off', 'off', null, 'off', 3
+        );
+
+        expect(titleShowQueries.youtubeIdsForShow).toHaveBeenCalledTimes(1);
+        expect(titleShowQueries.youtubeIdsForShow).toHaveBeenCalledWith(3);
+        expect([result.videos.map((v) => v.youtube_id), result.totalCount]).toEqual([['episode1'], 1]);
+      });
+
+      test('asks for no show\'s videos without a show', async () => {
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(titleShowQueries.youtubeIdsForShow).not.toHaveBeenCalled();
+        expect(result.totalCount).toBe(2);
+      });
+    });
+
+    describe('planned episodes', () => {
+      const PLANNED = { showName: 'Beyblade', season: 1, episode: 20, code: 'S01E20' };
+      let titleShowQueries;
+      let titleShowStore;
+      let channelFolders;
+      let rows;
+
+      beforeEach(() => {
+        const Video = require('../../../models/video');
+        const fileCheckModule = require('../../fileCheckModule');
+        fileCheckModule.checkVideoFiles.mockImplementation(async (videos) => ({ videos, updates: [] }));
+        titleShowQueries = require('../../tvShows/titleShowQueries');
+        titleShowQueries.plannedEpisodes.mockResolvedValue(new Map([['newest', PLANNED]]));
+        titleShowStore = require('../../tvShows/titleShowStore');
+        channelFolders = require('../../tvShows/channelFolders');
+        Channel.findOne.mockResolvedValue({
+          ...mockChannelData,
+          sub_folder: 'TV Shows',
+          lastFetchedByTab: JSON.stringify({ video: new Date().toISOString() }),
+          auto_download_enabled_tabs: 'video',
+        });
+        const checkedAt = new Date();
+        // Newest first: the newest-video probe sees a video that is not downloaded.
+        rows = [
+          { youtube_id: 'newest', publishedAt: '2024-01-03T00:00:00Z', youtube_removed_checked_at: checkedAt, toJSON() { return this; } },
+          { youtube_id: 'downloaded', publishedAt: '2024-01-02T00:00:00Z', youtube_removed_checked_at: checkedAt, toJSON() { return this; } },
+          { youtube_id: 'missing', publishedAt: '2024-01-01T00:00:00Z', youtube_removed_checked_at: checkedAt, toJSON() { return this; } },
+        ];
+        ChannelVideo.findAll.mockResolvedValue(rows);
+        ChannelVideo.count.mockResolvedValue(3);
+        ChannelVideo.findOne.mockResolvedValue({ publishedAt: '2024-01-01' });
+        Video.findAll = jest.fn().mockResolvedValue([
+          { id: 1, youtubeId: 'downloaded', removed: false, filePath: '/path/d.mp4' },
+          { id: 2, youtubeId: 'missing', removed: true, removed_reason: 'not_found', filePath: '/path/m.mp4' },
+        ]);
+      });
+
+      const tvChannelWithShows = () => {
+        channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+        titleShowStore.hasActiveShows.mockReturnValue(true);
+      };
+      const plannedOf = (result) => result.videos.map((video) => [video.youtube_id, video.plannedEpisode]);
+
+      test('a TV channel with shows gets them for the page\'s videos not downloaded, asked once', async () => {
+        tvChannelWithShows();
+
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(titleShowStore.hasActiveShows).toHaveBeenCalledWith(mockChannelData.channel_id);
+        expect(titleShowQueries.plannedEpisodes).toHaveBeenCalledTimes(1);
+        expect(titleShowQueries.plannedEpisodes).toHaveBeenCalledWith(['newest', 'missing']);
+        expect(plannedOf(result)).toEqual([['newest', PLANNED], ['downloaded', undefined], ['missing', null]]);
+        expect(result.videos[1]).not.toHaveProperty('plannedEpisode');
+      });
+
+      test('a channel resting as Videos with stored shows gets none and asks nothing', async () => {
+        titleShowStore.hasActiveShows.mockReturnValue(true);
+
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(titleShowQueries.plannedEpisodes).not.toHaveBeenCalled();
+        expect(result.videos.some((video) => 'plannedEpisode' in video)).toBe(false);
+      });
+
+      test('a TV channel without an active show asks nothing', async () => {
+        channelFolders.channelTvFolder.mockReturnValue('TV Shows');
+
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(titleShowQueries.plannedEpisodes).not.toHaveBeenCalled();
+        expect(result.videos.some((video) => 'plannedEpisode' in video)).toBe(false);
+      });
+
+      test('the cached page served after a failed refresh gets them too', async () => {
+        tvChannelWithShows();
+        ChannelVideo.findAll.mockRejectedValueOnce(new Error('db hiccup'));
+
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(plannedOf(result)[0]).toEqual(['newest', PLANNED]);
+      });
+
+      test('the page a full listing answers gets them too', async () => {
+        tvChannelWithShows();
+        Channel.findOne.mockResolvedValue({ ...mockChannelData, sub_folder: 'TV Shows', save: jest.fn(), reload: jest.fn(), url: 'https://youtube.com/@test' });
+        const channelYtdlpExecutor = require('../channelYtdlpExecutor');
+        jest.spyOn(channelYtdlpExecutor, 'executeYtDlpCommand').mockResolvedValue(toEntryLines([
+          { id: 'newest', title: 'Newest', timestamp: 1704240000, playlist_uploader_id: '@test' },
+        ]));
+        ChannelVideo.findOrCreate.mockResolvedValue([{}, true]);
+
+        const result = await channelVideosService.fetchAllChannelVideos('UC123', 1, 50);
+
+        expect(plannedOf(result)[0]).toEqual(['newest', PLANNED]);
+      });
+
+      test('a failed lookup logs a warning and still answers the page', async () => {
+        tvChannelWithShows();
+        const error = new Error('db down');
+        titleShowQueries.plannedEpisodes.mockRejectedValue(error);
+
+        const result = await channelVideosService.getChannelVideos('UC123', 1, 50);
+
+        expect(result.videos).toHaveLength(3);
+        expect(logger.warn).toHaveBeenCalledWith({ err: error, channelId: mockChannelData.channel_id }, expect.any(String));
+      });
     });
 
     describe('YouTube existence check', () => {

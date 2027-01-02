@@ -26,6 +26,10 @@ const createFeedRoutes = require('./feeds');
 const createArrBridgeRoutes = require('./arrBridge');
 const createArrBridgeSettingsRoutes = require('./arrBridgeSettings');
 const createExternalRequestReviewRoutes = require('./externalRequests');
+const createTvShowRoutes = require('./tvShows');
+const createLibraryFolderRoutes = require('./libraryFolders');
+const createTvReorganizeRoutes = require('./tvReorganize');
+const createTvTitleShowRoutes = require('./tvTitleShows');
 const { createExternalApiRoutes } = require('./externalApi');
 const { sendExternalError } = require('../modules/externalApi/externalApiResponse');
 const videoMetadataModule = require('../modules/videoMetadataModule');
@@ -35,10 +39,20 @@ const videoOembedEnricher = require('../modules/videoOembedEnricher');
 const playlistModule = require('../modules/playlistModule');
 const m3uGenerator = require('../modules/m3uGenerator');
 const mediaServers = require('../modules/mediaServers');
+const libraryCheck = require('../modules/mediaServers/libraryCheck');
+const libraryScanRequest = require('../modules/mediaServers/libraryScanRequest');
 const channelSettingsModule = require('../modules/channelSettingsModule');
 const channelDownloadAllModule = require('../modules/channelDownloadAllModule');
 const ratingMapper = require('../modules/ratingMapper');
 const subfolderModule = require('../modules/subfolderModule');
+const libraryLayouts = require('../modules/tvShows/libraryLayouts');
+const folderChoice = require('../modules/tvShows/folderChoice');
+const channelLayout = require('../modules/tvShows/channelLayout');
+const libraryFolders = require('../modules/tvShows/libraryFolders');
+const folderDetail = require('../modules/tvShows/folderDetail');
+const titleShowService = require('../modules/tvShows/titleShowService');
+const reorganizeRunner = require('../modules/reorganize/runner');
+const watchStatusHolds = require('../modules/mediaServers/watchStatusHolds');
 const supportPromptModule = require('../modules/supportPromptModule');
 const playlistVideoFilters = require('../modules/playlistVideoFilters');
 const playlistDownloadModule = require('../modules/playlistDownloadModule');
@@ -127,16 +141,25 @@ function registerRoutes(app, deps) {
   // Config routes
   app.use(createConfigRoutes({
     verifyToken, configModule, validateEnvAuthCredentials, isWslEnvironment, filenamePreviewRateLimiter,
-    cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus: logger.getLoggingStatus,
+    cookieDetails, cookieTest, cookieTestRateLimiter, getLoggingStatus: logger.getLoggingStatus, folderChoice,
   }));
 
   // Channel routes
-  app.use(createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard }));
+  app.use(createChannelRoutes({ verifyToken, channelModule, archiveModule, channelDownloadAllModule, ratingMapper, storageGuard, folderChoice, jobModule }));
+
+  // A channel's TV show state and its switch between Videos and TV show
+  app.use(createTvShowRoutes({ verifyToken, channelLayout, channelSettingsModule, jobModule, models, reorganizeRunner }));
+
+  // Moving downloaded files between Videos and TV show folders
+  app.use(createTvReorganizeRoutes({ verifyToken, reorganizeRunner, watchStatusHolds }));
+
+  // A TV channel's title shows, their preview, and each video's episode
+  app.use(createTvTitleShowRoutes({ verifyToken, titleShowService, models }));
 
   // Video routes
   app.use(createVideoRoutes({
     verifyToken, videosModule, downloadModule, videoOembedEnricher, videoLocalStatus, storageGuard, scheduledTaskManager, ratingMapper,
-    youtubeUrlParser,
+    youtubeUrlParser, folderChoice,
   }));
 
   // Trash routes: deleted and missing videos (counts, mark as deleted, purge)
@@ -180,7 +203,7 @@ function registerRoutes(app, deps) {
   app.use(createVideoDetailRoutes({ verifyToken, videosModule, videoMetadataModule, mediaServers }));
 
   // Playlist routes
-  app.use(createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, membersAccess }));
+  app.use(createPlaylistRoutes({ verifyToken, playlistModule, downloadModule, m3uGenerator, mediaServers, models, channelSettingsModule, ratingMapper, subfolderModule, playlistVideoFilters, playlistDownloadModule, playlistOutputRefresh, storageGuard, folderChoice, membersAccess }));
 
   // Media server routes
   app.use(createMediaServerRoutes({ verifyToken, configModule, mediaServers, scheduledTaskManager }));
@@ -191,7 +214,10 @@ function registerRoutes(app, deps) {
   }));
 
   // Subfolder registry routes
-  app.use(createSubfolderRoutes({ verifyToken, subfolderModule }));
+  app.use(createSubfolderRoutes({ verifyToken, subfolderModule, libraryLayouts }));
+
+  // Library folder listing, detail, media server library check and scan request routes
+  app.use(createLibraryFolderRoutes({ verifyToken, libraryFolders, folderDetail, libraryCheck, libraryScanRequest }));
 
   // One-time support prompt routes
   app.use(createSupportPromptRoutes({ verifyToken, supportPromptModule }));

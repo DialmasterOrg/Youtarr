@@ -26,6 +26,10 @@ interface UseChannelVideosControllerParams {
   onVideosLoaded?: (channelId: string) => void;
   // The debounced search text.
   search: string;
+  // The ids of the channel's active title shows, for the show filter.
+  titleShowIds?: number[];
+  // A new value reloads the list (Channel Settings closed: show edits change planned episodes).
+  refreshKey?: number;
 }
 
 // Wires together the hooks behind the channel video list: which tab and
@@ -38,6 +42,8 @@ export function useChannelVideosController({
   channelAvailableTabs,
   onVideosLoaded,
   search,
+  titleShowIds,
+  refreshKey = 0,
 }: UseChannelVideosControllerParams) {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -61,7 +67,7 @@ export function useChannelVideosController({
     channelAvailableTabs,
   });
 
-  const query = useChannelVideoQuery({ channelId, selectedTab, search, useInfiniteScroll });
+  const query = useChannelVideoQuery({ channelId, selectedTab, search, useInfiniteScroll, titleShowIds });
   const { page, setPage, effectivePageSize, filters, resetKey } = query;
 
   const {
@@ -89,9 +95,17 @@ export function useChannelVideosController({
     resetKey,
     onFirstLoad: onVideosLoaded,
     ...filters,
+    showId: query.showFilter,
   });
 
   useDownloadListingsRefresh(refetchVideos);
+
+  const loadedRefreshKey = useRef(refreshKey);
+  useEffect(() => {
+    if (loadedRefreshKey.current === refreshKey) return;
+    loadedRefreshKey.current = refreshKey;
+    void refetchVideos();
+  }, [refreshKey, refetchVideos]);
 
   const { data: tabStats, refetch: refetchTabStats } = useChannelTabStats(channelId, token);
   useDownloadListingsRefresh(refetchTabStats);

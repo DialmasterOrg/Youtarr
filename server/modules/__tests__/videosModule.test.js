@@ -26,6 +26,8 @@ describe('VideosModule', () => {
   let mockInfoJsonCachePruner;
   let mockScheduledTaskRuns;
   let mockExecFile;
+  let mockEpisodeInfo;
+  let mockEpisodePlacement;
 
   beforeEach(() => {
     jest.resetModules();
@@ -166,6 +168,11 @@ describe('VideosModule', () => {
     jest.doMock('../storageGuard', () => mockStorageGuard);
 
     jest.doMock('../nfoGenerator', () => mockNfoGenerator);
+
+    mockEpisodeInfo = { getEpisodeInfoMap: jest.fn().mockResolvedValue(new Map()) };
+    jest.doMock('../tvShows/episodeInfo', () => mockEpisodeInfo);
+    mockEpisodePlacement = { rewriteEpisodeNfo: jest.fn().mockResolvedValue(false) };
+    jest.doMock('../tvShows/episodePlacement', () => mockEpisodePlacement);
 
     jest.doMock('../messageEmitter', () => mockMessageEmitter);
 
@@ -1054,6 +1061,42 @@ describe('VideosModule', () => {
       expect(result.videos[1].watchedBy).toEqual([]);
     });
 
+    test('attaches episode details from the episode map, null otherwise', async () => {
+      const episode = { showName: 'Show', season: 2024, episode: 3151200, code: 'S2024E03151200' };
+      const row = (id, youtubeId) => ({
+        id, youtubeId, youTubeChannelName: 'C', youTubeVideoName: 'V', filePath: `/d/${youtubeId}.mp4`,
+        fileSize: null, removed: false, youtube_removed: false, youtube_removed_checked_at: null
+      });
+      mockVideo.count.mockResolvedValue(2);
+      mockVideo.findAll.mockResolvedValue([row(1, 'abc123'), row(2, 'def456')]);
+      mockVideo.aggregate.mockResolvedValue([]);
+      mockEpisodeInfo.getEpisodeInfoMap.mockResolvedValue(new Map([['abc123', episode]]));
+
+      const result = await VideosModule.getVideosPaginated({ page: 1, limit: 12 });
+
+      expect(mockEpisodeInfo.getEpisodeInfoMap).toHaveBeenCalledWith([
+        { youtubeId: 'abc123', filePath: '/d/abc123.mp4' },
+        { youtubeId: 'def456', filePath: '/d/def456.mp4' }
+      ]);
+      expect(result.videos[0].episode).toEqual(episode);
+      expect(result.videos[1].episode).toBeNull();
+    });
+
+    test('leaves episode null, warns and still resolves when the episode lookup fails', async () => {
+      mockVideo.count.mockResolvedValue(1);
+      mockVideo.findAll.mockResolvedValue([{
+        id: 1, youtubeId: 'abc123', youTubeChannelName: 'C', youTubeVideoName: 'V', filePath: null,
+        fileSize: null, removed: false, youtube_removed: false, youtube_removed_checked_at: null
+      }]);
+      mockVideo.aggregate.mockResolvedValue([]);
+      mockEpisodeInfo.getEpisodeInfoMap.mockRejectedValue(new Error('db down'));
+
+      const result = await VideosModule.getVideosPaginated({ page: 1, limit: 12 });
+
+      expect(result.videos[0].episode).toBeNull();
+      expect(mockLogger.warn).toHaveBeenCalled();
+    });
+
     test('passes an empty id list when the page has no videos', async () => {
       mockVideo.count.mockResolvedValue(0);
       mockVideo.findAll.mockResolvedValue([]);
@@ -1117,6 +1160,24 @@ describe('VideosModule', () => {
       expect(mockFs.readdir).not.toHaveBeenCalledWith('/test/dir/.arr-staging', expect.anything());
       expect(fileMap.get('abc123').videoFilePath).toBe('/test/dir/Channel1/video [abc123].mp4');
       expect(duplicates.size).toBe(0);
+    });
+
+    test('never walks the staging copy of a folder a move is copying across drives', async () => {
+      mockFs.readdir.mockImplementation(async (dir) => {
+        if (dir === '/test/dir') {
+          return [
+            { name: 'Channel1.reorganize.part', isDirectory: () => true, isFile: () => false },
+            { name: 'Channel1', isDirectory: () => true, isFile: () => false },
+          ];
+        }
+        return [{ name: 'video [abc123].mp4', isDirectory: () => false, isFile: () => true }];
+      });
+      mockFs.stat.mockResolvedValue({ size: 2000 });
+
+      const { fileMap } = await VideosModule.scanForVideoFiles('/test/dir');
+
+      expect(mockFs.readdir).not.toHaveBeenCalledWith('/test/dir/Channel1.reorganize.part', expect.anything());
+      expect(fileMap.get('abc123').videoFilePath).toBe('/test/dir/Channel1/video [abc123].mp4');
     });
 
     test('should handle duplicate files and keep larger one', async () => {
@@ -2160,6 +2221,21 @@ describe('VideosModule', () => {
       VideosModule._backfillRunning = false;
     });
 
+    test('skips the scan while downloads are being moved', async () => {
+      const reorganizeLock = require('../reorganize/reorganizeLock');
+      const token = reorganizeLock.acquire({ label: 'Chan' });
+
+      try {
+        const result = await VideosModule.backfillVideoMetadata({ trigger: 'startup' });
+
+        expect(result).toEqual({ skipped: true, reason: 'moving-downloads' });
+        expect(mockFs.readdir).not.toHaveBeenCalled();
+        expect(VideosModule._backfillRunning).toBeFalsy();
+      } finally {
+        reorganizeLock.release(token);
+      }
+    });
+
     test('should release lock on success', async () => {
       mockFs.readdir.mockResolvedValueOnce([]);
       mockVideo.count.mockResolvedValueOnce(0);
@@ -2635,6 +2711,66 @@ describe('VideosModule', () => {
       expect(result.warnings).toEqual([
         { id: 101, warning: 'Database updated but NFO not regenerated (could not write the NFO file)' }
       ]);
+    });
+
+    describe('episodes', () => {
+      test('rewrites the episode NFO instead of the movie NFO', async () => {
+        const video = givenVideo();
+        mockEpisodePlacement.rewriteEpisodeNfo.mockResolvedValue(true);
+
+        const result = await VideosModule.bulkUpdateVideoRatings([101], 'PG-13');
+
+        expect(mockEpisodePlacement.rewriteEpisodeNfo).toHaveBeenCalledWith({
+          youtubeId: 'abc123',
+          mediaPath: video.filePath,
+          info: expect.objectContaining({ normalized_rating: 'PG-13' })
+        });
+        expect(mockNfoGenerator.writeVideoNfoFile).not.toHaveBeenCalled();
+        expect(result.success).toEqual([101]);
+        expect(result.warnings).toEqual([]);
+      });
+
+      test('writes the episode NFO even when NFO files are turned off', async () => {
+        givenVideo();
+        mockConfigModule.getConfig.mockReturnValue({ writeVideoNfoFiles: false });
+        mockEpisodePlacement.rewriteEpisodeNfo.mockResolvedValue(true);
+
+        await VideosModule.bulkUpdateVideoRatings([101], 'PG-13');
+
+        expect(mockEpisodePlacement.rewriteEpisodeNfo).toHaveBeenCalledTimes(1);
+        expect(mockNfoGenerator.writeVideoNfoFile).not.toHaveBeenCalled();
+      });
+
+      test('does not look for an episode when the video is removed', async () => {
+        givenVideo({ removed: true });
+
+        await VideosModule.bulkUpdateVideoRatings([101], 'PG-13');
+
+        expect(mockEpisodePlacement.rewriteEpisodeNfo).not.toHaveBeenCalled();
+      });
+
+      test('keeps the movie NFO path when the video is not an episode', async () => {
+        givenVideo();
+
+        await VideosModule.bulkUpdateVideoRatings([101], 'PG-13');
+
+        expect(mockEpisodePlacement.rewriteEpisodeNfo).toHaveBeenCalledTimes(1);
+        expect(mockNfoGenerator.writeVideoNfoFile).toHaveBeenCalledTimes(1);
+      });
+
+      test('warns, and still counts a success, when the episode NFO cannot be written', async () => {
+        givenVideo();
+        mockEpisodePlacement.rewriteEpisodeNfo.mockRejectedValue(new Error('EACCES'));
+
+        const result = await VideosModule.bulkUpdateVideoRatings([101], 'PG-13');
+
+        expect(result.success).toEqual([101]);
+        expect(result.failed).toEqual([]);
+        expect(result.warnings).toEqual([
+          { id: 101, warning: 'Database updated but NFO not regenerated (could not write the NFO file)' }
+        ]);
+        expect(mockNfoGenerator.writeVideoNfoFile).not.toHaveBeenCalled();
+      });
     });
 
     test('slims the cached info.json while rewriting it', async () => {

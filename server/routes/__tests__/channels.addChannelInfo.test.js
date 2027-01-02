@@ -59,6 +59,27 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+describe('POST /addchannelinfo lookup', () => {
+  test('asks for the start folder and returns it on channelInfo', async () => {
+    const deps = buildDeps();
+    deps.channelModule.getChannelInfo.mockResolvedValue({ id: 'UC1', enabled: false, start_tv_folder: 'TV Shows' });
+
+    const handler = getHandler(deps);
+    const req = { body: { url: 'https://www.youtube.com/@chan' }, log: loggerMock };
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(deps.channelModule.getChannelInfo).toHaveBeenCalledWith(
+      'https://www.youtube.com/@chan', false, false, {}, { withStartTvFolder: true }
+    );
+    expect(res.json).toHaveBeenCalledWith({
+      status: 'success',
+      channelInfo: expect.objectContaining({ channel_id: 'UC1', start_tv_folder: 'TV Shows' }),
+    });
+  });
+});
+
 describe('POST /addchannelinfo error mapping', () => {
   test('returns 400 for a URL that is not YouTube', async () => {
     const deps = buildDeps();

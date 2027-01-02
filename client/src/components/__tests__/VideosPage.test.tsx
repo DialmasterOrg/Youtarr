@@ -117,6 +117,7 @@ jest.mock('../shared/VideoModal', () => ({
     return React.createElement('div', {
       'data-testid': 'video-modal',
       'data-video-title': props.video?.title,
+      'data-tv-channel': String(Boolean(props.tvChannel)),
     }, props.video?.title, React.createElement('button', {
       type: 'button',
       onClick: () => props.onMarkedDeleted?.(props.video?.youtubeId),
@@ -660,6 +661,16 @@ describe('VideosPage Component', () => {
       await user.click(screen.getByRole('button', { name: 'How to Code' }));
 
       expect(screen.getByTestId('video-modal')).toHaveAttribute('data-video-title', 'How to Code');
+    });
+
+    test('opens the video modal without naming a TV channel, so it asks for no episode', async () => {
+      const user = setupUser();
+      axios.get.mockResolvedValueOnce({ data: mockPaginatedResponse([mockVideos[0]]) });
+
+      render(<VideosPage token={mockToken} />);
+      await user.click(await screen.findByRole('button', { name: 'How to Code' }));
+
+      expect(screen.getByTestId('video-modal')).toHaveAttribute('data-tv-channel', 'false');
     });
 
     describe('video named in the URL', () => {

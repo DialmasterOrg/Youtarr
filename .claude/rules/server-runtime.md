@@ -8,6 +8,7 @@ paths:
   - "server/modules/logLevelSync.js"
   - "server/modules/databaseSocket.js"
   - "server/modules/youtubeExistenceCheck.js"
+  - "server/modules/tvShows/thumbnailFetch.js"
   - "server/modules/webSocketServer.js"
   - "server/modules/webSocketAuth.js"
   - "server/modules/messageEmitter.js"
@@ -47,6 +48,7 @@ Process lifecycle, logging, DNS and database connections, the WebSocket, session
 - `databaseSocket` is mysql2's `stream` factory (`db.js` `dialectOptions.stream`): it reuses the last address a connection reached and looks the host up again only after a connection fails before connecting.
 - `youtubeExistenceCheck` (the oEmbed HEAD "does this video still exist" check behind the channel and Videos listings) resolves through c-ares (`dns.Resolver`, off the threadpool; A and AAAA in parallel, IPv4 first, so an IPv6-only host still connects).
 - It answers `exists`/`removed`/`unknown`; callers leave `youtube_removed_checked_at` alone on `unknown`, so the check runs again later. After a request gets no answer it pauses checks for 5 minutes, then lets one request at a time test whether YouTube answers.
+- The show poster thumbnail fetch (`tvShows/thumbnailFetch`, `i.ytimg.com`, server and post-processor) resolves through that c-ares lookup, and a request with no answer stops it and pauses its fetches 5 minutes, but with no one-request probe afterwards.
 
 ## Logging
 
@@ -69,6 +71,6 @@ Process lifecycle, logging, DNS and database connections, the WebSocket, session
 - Clients never send data (`maxPayload` 1 KB), and every socket has an `error` listener, because ws rethrows an invalid frame's `error` without one and that crashed the process.
 - The server pings clients every 30 s and terminates unresponsive ones (proxy idle-timeout guard).
 - On connect the server replays only the last stored final-state message, never in-flight progress; the activity page seeds over REST instead (`.claude/rules/downloads.md`). The provider emits a local `connectionRestored` message after every reconnect.
-- Broadcast types: `videoActivityUpdated`, `downloadProgress`, `downloadComplete`, `jobsUpdated` (a job is enqueued or flips to In Progress), `videosUpdated` (per video mid-batch, after its rows persist), `rescanStatus`, `scheduledTaskStatus`, `downloadPauseChanged`, `playlistSyncUpdated`, `channelsUpdated`. Listing pages refetch through `client/src/hooks/useDownloadListingsRefresh.ts`.
+- Broadcast types: `videoActivityUpdated`, `downloadProgress`, `downloadComplete`, `jobsUpdated` (a job is enqueued or flips to In Progress), `videosUpdated` (per video mid-batch, after its rows persist), `rescanStatus`, `scheduledTaskStatus`, `downloadPauseChanged`, `playlistSyncUpdated`, `channelsUpdated`, `reorganizeProgress` (a move of downloads; `.claude/rules/reorganize.md`). Listing pages refetch through `client/src/hooks/useDownloadListingsRefresh.ts`.
 - Client code listens through `hooks/useSocketEvents`, never `subscribe` directly: its reconnect handler is a required argument, because four hand-written subscriptions had none and showed stale state after a reconnect until a reload.
 - `useSocketEvents` makes one provider subscription per message type, since the provider hands a callback the payload without its type.

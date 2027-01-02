@@ -653,6 +653,77 @@ describe('useChannelList', () => {
         }),
       });
     });
+
+    test('sends the layout filter as the layout query parameter', async () => {
+      axios.get.mockResolvedValue({ data: { channels: [], total: 0, totalPages: 0 } });
+
+      renderHook(() => useChannelList({ ...defaultParams, layout: 'videos' }));
+
+      await waitFor(() => {
+        expect(axios.get).toHaveBeenCalledTimes(1);
+      });
+      expect(axios.get).toHaveBeenCalledWith('/getchannels', {
+        headers: expect.any(Object),
+        params: expect.objectContaining({ layout: 'videos' }),
+      });
+    });
+
+    test('sends no layout query parameter without a layout filter', async () => {
+      axios.get.mockResolvedValue({ data: { channels: [], total: 0, totalPages: 0 } });
+
+      renderHook(() => useChannelList(defaultParams));
+
+      await waitFor(() => {
+        expect(axios.get).toHaveBeenCalledTimes(1);
+      });
+      expect(axios.get.mock.calls[0][1].params.layout).toBeUndefined();
+    });
+
+    test('exposes hasTvFolders from the response', async () => {
+      axios.get.mockResolvedValue({ data: { channels: [], total: 0, totalPages: 0, hasTvFolders: true } });
+
+      const { result } = renderHook(() => useChannelList(defaultParams));
+
+      expect(result.current.hasTvFolders).toBe(false);
+      await waitFor(() => {
+        expect(result.current.hasTvFolders).toBe(true);
+      });
+    });
+
+    test('reports hasTvFolders false when the response leaves it out', async () => {
+      axios.get.mockResolvedValue({ data: { channels: [], total: 0, totalPages: 0 } });
+
+      const { result } = renderHook(() => useChannelList(defaultParams));
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(result.current.hasTvFolders).toBe(false);
+    });
+
+    test('refetches when the layout filter changes', async () => {
+      axios.get.mockResolvedValue({ data: { channels: [], total: 0, totalPages: 0 } });
+
+      const { rerender } = renderHook(
+        ({ layout }: { layout?: 'tv' | 'videos' }) => useChannelList({ ...defaultParams, layout }),
+        { initialProps: { layout: undefined as 'tv' | 'videos' | undefined } }
+      );
+
+      await waitFor(() => {
+        expect(axios.get).toHaveBeenCalledTimes(1);
+      });
+
+      rerender({ layout: 'tv' });
+
+      await waitFor(() => {
+        expect(axios.get).toHaveBeenCalledTimes(2);
+      });
+      expect(axios.get).toHaveBeenLastCalledWith('/getchannels', {
+        headers: expect.any(Object),
+        params: expect.objectContaining({ layout: 'tv' }),
+      });
+    });
   });
 
   describe('Out-of-order responses', () => {
@@ -687,6 +758,22 @@ describe('useChannelList', () => {
       });
 
       expect(result.current.channels[0].uploader).toBe('Newer');
+    });
+
+    test('takes hasTvFolders from the newest response only', async () => {
+      const { result, resolvers } = renderWithTwoPendingSearches();
+      await waitFor(() => {
+        expect(resolvers).toHaveLength(2);
+      });
+
+      await act(async () => {
+        resolvers[1]({ data: { ...responseFor('Newer').data, hasTvFolders: true } });
+      });
+      await act(async () => {
+        resolvers[0]({ data: { ...responseFor('Older').data, hasTvFolders: false } });
+      });
+
+      expect(result.current.hasTvFolders).toBe(true);
     });
 
     test('keeps loading until the newest request answers', async () => {

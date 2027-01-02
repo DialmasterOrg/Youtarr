@@ -1,15 +1,41 @@
 /* eslint-env jest */
 
 jest.mock('../../../logger');
+jest.mock('../../tvShows/channelFolders', () => ({ channelTvFolder: jest.fn() }));
 
 describe('channelMappers', () => {
   let channelMappers;
+  let channelFolders;
 
   beforeEach(() => {
     jest.resetModules();
     jest.clearAllMocks();
 
+    channelFolders = require('../../tvShows/channelFolders');
+    channelFolders.channelTvFolder.mockReturnValue(null);
     channelMappers = require('../channelMappers');
+  });
+
+  describe('layout', () => {
+    const channel = { id: 1, channel_id: 'UC1', url: 'u', sub_folder: 'Shows' };
+
+    test('mapChannelToResponse reports tv when the channel has a TV folder', () => {
+      channelFolders.channelTvFolder.mockReturnValue('Shows');
+      expect(channelMappers.mapChannelToResponse(channel).layout).toBe('tv');
+    });
+
+    test('mapChannelToResponse reports videos when it has none', () => {
+      expect(channelMappers.mapChannelToResponse(channel).layout).toBe('videos');
+    });
+
+    test('mapChannelListEntry reports tv when the channel has a TV folder', () => {
+      channelFolders.channelTvFolder.mockReturnValue('Shows');
+      expect(channelMappers.mapChannelListEntry(channel).layout).toBe('tv');
+    });
+
+    test('mapChannelListEntry reports videos when it has none', () => {
+      expect(channelMappers.mapChannelListEntry(channel).layout).toBe('videos');
+    });
   });
 
   describe('mapChannelToResponse', () => {
@@ -43,6 +69,7 @@ describe('channelMappers', () => {
         max_duration: null,
         title_filter_regex: null,
         terminated_at: null,
+        layout: 'videos',
       });
     });
 

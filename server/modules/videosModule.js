@@ -6,6 +6,8 @@ const path = require('path');
 const configModule = require('./configModule');
 const fileCheckModule = require('./fileCheckModule');
 const watchStatusQueries = require('./mediaServers/watchStatusQueries');
+const episodeInfo = require('./tvShows/episodeInfo');
+const episodePlacement = require('./tvShows/episodePlacement');
 const ratingMapper = require('./ratingMapper');
 const logger = require('../logger');
 const messageEmitter = require('./messageEmitter');
@@ -14,7 +16,9 @@ const infoJsonCachePruner = require('./infoJsonCachePruner');
 const { slimInfoJson } = require('./infoJsonSlimmer');
 const scheduledTaskRuns = require('./scheduledTaskRuns');
 const rescanRunSummary = require('./rescanRunSummary');
-const { AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, ARR_STAGING_DIR_NAME } = require('./filesystem/constants');
+const {
+  AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, ARR_STAGING_DIR_NAME, NO_CLOBBER_STAGING_SUFFIX,
+} = require('./filesystem/constants');
 const { probeVideoDimensions } = require('./resolutionTier');
 const createLimiter = require('./subscriptionImport/concurrencyLimiter');
 const { isRescanCandidate, resolveRescanUpdate } = require('./rescanRowUpdate');
@@ -25,6 +29,7 @@ const {
 } = require('./libraryRootCheck');
 const { loadMissingGate } = require('./rescanMissingGate');
 const storageGuard = require('./storageGuard');
+const reorganizeLock = require('./reorganize/reorganizeLock');
 const { REMOVAL_STATES, stateWhere, notStateWhere } = require('./videoRemovalState');
 
 const { EXISTENCE } = youtubeExistenceCheck;
@@ -293,8 +298,16 @@ class VideosModule {
       // Watched-servers summary for the list UI, honoring the configured
       // watched rule; per-server detail lives behind /api/videos/:id/watch-status.
       const watchedByVideoId = await watchStatusQueries.getWatchedByMap(videos.map((v) => v.id));
+      // Episode details are decoration: a failed lookup must not fail the list.
+      const episodesByVideoId = await episodeInfo.getEpisodeInfoMap(
+        videos.map((v) => ({ youtubeId: v.youtubeId, filePath: v.filePath }))
+      ).catch((err) => {
+        logger.warn({ err }, 'Failed to read episode details for the videos list');
+        return new Map();
+      });
       for (const video of videos) {
         video.watchedBy = watchedByVideoId.get(video.id) || [];
+        video.episode = episodesByVideoId.get(video.youtubeId) || null;
       }
 
       // Get all unique channels for the filter dropdown
@@ -429,6 +442,16 @@ class VideosModule {
       return `Database updated but ${notDone} (could not write .info.json)`;
     }
 
+    // An episode keeps its episode NFO whatever writeVideoNfoFiles says; a movie NFO must never replace it.
+    if (!video.removed && mediaPath) {
+      try {
+        if (await episodePlacement.rewriteEpisodeNfo({ youtubeId: video.youtubeId, mediaPath, info: jsonData })) return null;
+      } catch (err) {
+        logger.warn({ err, youtubeId: video.youtubeId }, 'Failed to rewrite the episode NFO for rating update');
+        return 'Database updated but NFO not regenerated (could not write the NFO file)';
+      }
+    }
+
     if (!nfoDue) return null;
     // <dateadded> is the date the video entered the library; a fresh stamp would make it look newly added.
     const dateAdded = nfoGenerator.readDateAdded(mediaPath) || video.last_downloaded_at || undefined;
@@ -514,6 +537,9 @@ class VideosModule {
         // Hardlinks staged for Sonarr and Radarr are not library files: a
         // row must never be repointed at one.
         if (entry.name === ARR_STAGING_DIR_NAME) continue;
+        // Nor is the staging copy of a folder a move copies across drives,
+        // left behind when recovery gave up.
+        if (entry.name.endsWith(NO_CLOBBER_STAGING_SUFFIX)) continue;
         await this.scanForVideoFiles(fullPath, fileMap, duplicates, problems, onFolderScanned);
         continue;
       }
@@ -670,6 +696,12 @@ class VideosModule {
     if (this._backfillRunning) {
       logger.info({ trigger }, 'Backfill already running, skipping');
       return { skipped: true, reason: 'already-running' };
+    }
+    // A move of downloaded files changes the paths the scan reads; the startup
+    // pass checks here, scheduled runs are refused by the task manager.
+    if (reorganizeLock.isActive()) {
+      logger.info({ trigger }, 'Downloads are being moved; skipping the rescan');
+      return { skipped: true, reason: reorganizeLock.REORGANIZE_BLOCK_REASON };
     }
     this._backfillRunning = true;
 
