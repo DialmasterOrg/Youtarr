@@ -94,15 +94,15 @@ export const YtdlpOptionsSection: React.FC<YtdlpOptionsSectionProps> = ({
             fullWidth
             label='Sleep Between Requests (seconds)'
             type='number'
-            inputProps={{ min: 0, max: 30, step: 1 }}
+            inputProps={{ min: 0, max: 3600, step: 1 }}
             value={config.sleepRequests ?? 1}
             onChange={(e) => {
               const value = Number(e.target.value);
-              if (value >= 0 && value <= 30) onConfigChange({ sleepRequests: value });
+              if (value >= 0 && value <= 3600) onConfigChange({ sleepRequests: value });
             }}
             helperText={
               <span style={{ display: 'flex', alignItems: 'center' }}>
-                Delay between yt-dlp API requests (0-30). Higher values prevent YouTube rate limiting but slow downloads.
+                Delay between yt-dlp API requests (0-3600). Higher values prevent YouTube rate limiting but slow downloads.
                 <InfoTooltip
                   text='A delay of 1-2 seconds usually works well. Increase to 5-10 seconds if you experience 429 errors or frequent throttling.'
                 />
