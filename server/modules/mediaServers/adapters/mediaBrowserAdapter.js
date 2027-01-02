@@ -17,6 +17,10 @@ const TICKS_PER_MS = 10000;
 
 const WATCH_STATE_FILTERS = [{ isPlayed: true }, { filters: 'IsResumable' }];
 const WATCH_STATE_PAGE_SIZE = 1000;
+// Playlist lookup used to download the whole /Items listing once per file.
+// A large server can take longer than REQUEST_TIMEOUT_MS to answer that, so
+// the listing is paged the same way watch-state sync already pages.
+const ITEM_LOOKUP_PAGE_SIZE = 1000;
 
 /**
  * Shared adapter for Jellyfin and Emby, which both descend from MediaBrowser
@@ -106,31 +110,101 @@ class MediaBrowserAdapter extends BaseAdapter {
   }
 
   async resolveItemIdByFilepath(filepath) {
-    // Match by filename across different mount views (supports Windows paths
-    // via extractBasename which splits on both / and \).
-    const target = extractBasename(filepath);
-    // Audio-only downloads are Audio items on the server, not Video.
-    const isAudio = /\.mp3$/i.test(target);
     try {
-      const params = {
-        userId: this.userId,
-        includeItemTypes: isAudio ? 'Audio' : 'Video,Movie,Episode',
-        ...this._itemListParams(),
-        recursive: true,
-        fields: 'Path',
-      };
-      const res = await axios.get(`${this.url}/Items`, { headers: this._headers(), params, timeout: REQUEST_TIMEOUT_MS });
-      const items = res.data?.Items || [];
-      const match = items.find((i) => i.Path && extractBasename(i.Path) === target);
-      return match ? match.Id : null;
+      const resolved = await this._resolveItemIdsByFilepaths([filepath]);
+      return resolved.get(filepath) || null;
     } catch (err) {
-      if (isServerUnavailableError(err)) throw new MediaServerUnavailableError(describeHttpError(err));
+      if (err instanceof MediaServerUnavailableError) throw err;
       logger.warn(
         { serverType: this.serverType, ...describeHttpError(err), filepath },
         'Could not look up media server library item by file path'
       );
       return null;
     }
+  }
+
+  // List each needed item type once per call, in pages. Callers polling
+  // for an in-flight library scan re-call this and must see fresh server state,
+  // so the listing is not cached across calls.
+  async resolveItemIdsByFilepaths(filepaths) {
+    const results = new Map();
+    const targets = filepaths || [];
+    if (targets.length === 0) return results;
+    try {
+      const resolved = await this._resolveItemIdsByFilepaths(targets);
+      for (const filepath of targets) results.set(filepath, resolved.get(filepath) || null);
+      return results;
+    } catch (err) {
+      if (err instanceof MediaServerUnavailableError) throw err;
+      logger.warn(
+        { serverType: this.serverType, ...describeHttpError(err) },
+        'Could not look up media server library items by file path'
+      );
+      for (const filepath of targets) results.set(filepath, null);
+      return results;
+    }
+  }
+
+  async _resolveItemIdsByFilepaths(filepaths) {
+    const results = new Map();
+    const targets = [...new Set(filepaths.filter(Boolean))];
+    if (targets.length === 0) return results;
+
+    // Match by filename across different mount views (supports Windows paths
+    // via extractBasename which splits on both / and \). Audio-only downloads
+    // are Audio items on the server, not Video.
+    const needAudio = targets.some((filepath) => /\.mp3$/i.test(extractBasename(filepath)));
+    const needVideo = targets.some((filepath) => !/\.mp3$/i.test(extractBasename(filepath)));
+    const items = [];
+    try {
+      if (needVideo) items.push(...await this._listItemsForLookup('Video,Movie,Episode'));
+      if (needAudio) items.push(...await this._listItemsForLookup('Audio'));
+    } catch (err) {
+      if (isServerUnavailableError(err)) throw new MediaServerUnavailableError(describeHttpError(err));
+      throw err;
+    }
+
+    const idByBasename = new Map();
+    for (const item of items) {
+      if (!item.Path) continue;
+      const base = extractBasename(item.Path);
+      if (!idByBasename.has(base)) idByBasename.set(base, item.Id);
+    }
+    for (const filepath of targets) {
+      results.set(filepath, idByBasename.get(extractBasename(filepath)) || null);
+    }
+    return results;
+  }
+
+  async _listItemsForLookup(includeItemTypes) {
+    const items = [];
+    const seen = new Set();
+    for (let startIndex = 0; ; startIndex += ITEM_LOOKUP_PAGE_SIZE) {
+      const params = {
+        userId: this.userId,
+        includeItemTypes,
+        ...this._itemListParams(),
+        recursive: true,
+        fields: 'Path',
+        startIndex,
+        limit: ITEM_LOOKUP_PAGE_SIZE,
+      };
+      const res = await axios.get(`${this.url}/Items`, { headers: this._headers(), params, timeout: REQUEST_TIMEOUT_MS });
+      const page = res.data?.Items || [];
+      let added = 0;
+      for (const item of page) {
+        if (item.Id && seen.has(item.Id)) continue;
+        if (item.Id) seen.add(item.Id);
+        items.push(item);
+        added += 1;
+      }
+      // A short page ends the listing. A longer one means the server ignored
+      // limit and returned everything. A full page that adds nothing new means
+      // the server ignored startIndex.
+      if (page.length !== ITEM_LOOKUP_PAGE_SIZE) break;
+      if (added === 0) break;
+    }
+    return items;
   }
 
   // Watch state per target user: every server user when the server's

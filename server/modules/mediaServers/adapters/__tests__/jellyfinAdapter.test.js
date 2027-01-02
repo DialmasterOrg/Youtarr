@@ -253,6 +253,64 @@ describe('JellyfinAdapter', () => {
     expect(axios.get.mock.calls[0][1].params.includeItemTypes).toBe('Video,Movie,Episode');
   });
 
+  test('resolveItemIdsByFilepaths lists the library once for every pending file', async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        Items: [
+          { Id: 'A', Path: '/youtube/ChanA/Video 1/v1.mp4' },
+          { Id: 'B', Path: '/youtube/ChanB/Video 2/v2.mp4' },
+        ],
+      },
+    });
+    const adapter = new JellyfinAdapter(cfg);
+    const resolved = await adapter.resolveItemIdsByFilepaths([
+      '/youtube/ChanA/Video 1/v1.mp4',
+      '/youtube/ChanB/Video 2/v2.mp4',
+    ]);
+    expect(resolved.get('/youtube/ChanA/Video 1/v1.mp4')).toBe('A');
+    expect(resolved.get('/youtube/ChanB/Video 2/v2.mp4')).toBe('B');
+    const itemCalls = axios.get.mock.calls.filter(([url]) => String(url).endsWith('/Items'));
+    expect(itemCalls).toHaveLength(1);
+  });
+
+  test('resolveItemIdsByFilepaths pages the item listing and matches a file on a later page', async () => {
+    const pageSize = 1000;
+    axios.get.mockImplementation(async (_url, { params }) => {
+      const start = params.startIndex || 0;
+      if (start === 0) {
+        return {
+          data: {
+            Items: Array.from({ length: pageSize }, (_, i) => ({
+              Id: `p${i}`,
+              Path: `/lib/other-${i}.mp4`,
+            })),
+          },
+        };
+      }
+      return { data: { Items: [{ Id: 'late', Path: '/lib/Chan/Late [vid].mp4' }] } };
+    });
+    const adapter = new JellyfinAdapter(cfg);
+    const resolved = await adapter.resolveItemIdsByFilepaths(['/data/Chan/Late [vid].mp4']);
+    expect(resolved.get('/data/Chan/Late [vid].mp4')).toBe('late');
+    expect(axios.get.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  test('resolveItemIdsByFilepaths stops when the server repeats a full page', async () => {
+    const pageSize = 1000;
+    axios.get.mockResolvedValue({
+      data: {
+        Items: Array.from({ length: pageSize }, (_, i) => ({
+          Id: `p${i}`,
+          Path: `/lib/other-${i}.mp4`,
+        })),
+      },
+    });
+    const adapter = new JellyfinAdapter(cfg);
+    const resolved = await adapter.resolveItemIdsByFilepaths(['/data/missing.mp4']);
+    expect(resolved.get('/data/missing.mp4')).toBeNull();
+    expect(axios.get.mock.calls.length).toBe(2);
+  });
+
   test('createPlaylist with mediaType audio sends MediaType Audio', async () => {
     axios.post.mockResolvedValueOnce({ data: { Id: 'pl1' } });
     const adapter = new JellyfinAdapter(cfg);
